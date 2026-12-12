@@ -1,0 +1,12 @@
+[package]
+name = "geotiffication"
+description = "View, edit and analyse GeoTIFF files"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+geotiffication-core.workspace = true

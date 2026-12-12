@@ -152,8 +152,31 @@ double-clicked) the window opens empty and accepts a dropped file.
 Left out: `sccache` (until build times are measured), `cargo-audit` (`cargo-deny` covers it) and the Even Better TOML
 extension (last published 2024-12).
 
+**Step 1 results (Windows, 2026-12-12): passed.**
+
+- One 33 MB program with GDAL 3.13.1 and PROJ inside. It needs only DLLs that come with Windows.
+- EPSG:4326 to EPSG:32631 matches PROJ 9.8.1 (pyproj) within a millimetre, also with every `proj.db` on the disk hidden.
+- Clean release build: 4 min 11 s on 20 threads. After a change to our code: under 3 s.
+- The C++ runtime has to be static on both sides: `.cargo/config.toml` for Rust, `cmake/windows-static.cmake` for the
+  C and C++ libraries.
+
+Problems found, still open:
+
+- Cargo cannot fetch the pinned `gdal` commit on Windows unless Git's `core.longpaths` is on: it checks out GDAL's whole
+  repository, whose test files have very long names.
+- The bundled build has no ZSTD, and its build script offers no switch for it.
+- GDAL 3.13.2 to 3.13.4 fix several heap overflows and crashes on corrupted GeoTIFFs. The pinned commit builds 3.13.1.
+- A `PROJ_DATA` variable pointing at an unusable `proj.db` breaks every coordinate conversion. Other GIS programs set
+  this variable, so ours must ignore it.
+- The program contains the build machine's folder paths, and looks there for data files before using its own.
+- GDAL prints its own errors to the console, beside ours.
+
+**Proposal, waiting for the user:** replace the pinned commit with the released `gdal` 0.19.0 and a small `gdal-src` of
+our own (a Cargo patch), which builds GDAL's official release archive. It would fix the first three problems, let us
+follow GDAL's fixes the day they come out, and give us the switches for the data-file problems.
+
 **Windows tools checked 2026-12-12:** Rust 1.100.1, Visual Studio Build Tools 18.13 (MSVC 19.52), CMake 4.4.4 and
-SQLite 3.55.0 compile and run small Rust and C++ programs. GDAL itself has not been built with them yet.
+SQLite 3.55.0.
 
 ## Phases 2 to 10: proposed content
 

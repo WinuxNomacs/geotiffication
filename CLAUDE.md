@@ -7,13 +7,24 @@ Stack: Rust, with GDAL and PROJ linked statically, and egui for the app.
 
 ## State
 
-Planning: there is no code yet. [upcoming-changes.md](upcoming-changes.md) holds the phases, the stack research and
-the decisions. Add the build and test commands here in the phase that creates them.
+Phase 1, proving the stack. [upcoming-changes.md](upcoming-changes.md) holds the phases, the stack research, the
+decisions and the results so far.
 
 ## Environment
 
 Building GDAL and PROJ from source needs more than Rust: a C++ compiler, CMake 3.22.1 or later, and the `sqlite3`
-command on `PATH`. On Windows, use the MSVC Rust toolchain with the Visual Studio Build Tools (C++ workload).
+command on `PATH`. On Windows, use the MSVC Rust toolchain with the Visual Studio Build Tools (C++ workload), and turn on Git's
+`core.longpaths`: without it Cargo cannot fetch GDAL's sources.
+
+```
+cargo build --release
+cargo nextest run
+cargo clippy --all-targets -- -D warnings
+cargo fmt --all --check
+```
+
+The first build of each profile compiles GDAL and takes minutes; later ones take seconds. `crates/core` is the engine,
+and `crates/geotiffication` is the program.
 
 ## Rules for this repo
 
