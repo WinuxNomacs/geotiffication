@@ -40,6 +40,7 @@ libraries.
 | File | Size | What it adds | Checksums | Licence |
 |---|---|---|---|---|
 | [Brighton Beach orthophoto](https://hub.dronedb.app/orgs/odm/ds/brighton-beach/download?path=odm_orthophoto/odm_orthophoto.tif) | 8.5 MB | Drone output: RGBA, 22% transparent, Deflate, no overviews, EPSG:32615 | 493, 45766, 30035, 18533 | Photos BSD-2-Clause; orthophoto not stated |
+| [Brighton Beach surface model](https://raw.githubusercontent.com/pierotofy/drone_dataset_brighton_beach/9506a9bf09c9678b7d0b80b014af5b606c8a7255/dsm.tif) | 15.4 MB | Same place as the orthophoto, but in EPSG:32610, far outside that zone: the two line up only if layers are reprojected. Float32, 59% nodata (-9999), uncompressed, range 155.70 to 171.18 | 22270 | BSD-2-Clause |
 | [swissALTI3D tile](https://data.geo.admin.ch/ch.swisstopo.swissalti3d/swissalti3d_2019_2485-1109/swissalti3d_2019_2485-1109_0.5_2056_5728.tif) | 2.7 MB | Elevation: float32 COG, 86% nodata (-9999), EPSG:2056, range 332.605 to 401.526 | 10869 | Free with credit: ©swisstopo |
 | [Bremen sea ice](https://raw.githubusercontent.com/GeoTIFF/test-data/8506204783ff26a6c49ed1f721e7e1635b2e43ee/files/bremen_sea_ice_conc_2022_9_9.tif) | 1.9 MB | NaN pixels with no nodata tag, so naive statistics return NaN; polar EPSG:3031 | 23892 | Not stated |
 | [Mount Yasur radar](https://raw.githubusercontent.com/GeoTIFF/test-data/8506204783ff26a6c49ed1f721e7e1635b2e43ee/files/umbra_mount_yasur.tiff) | 4.0 MB | Rotated geotransform, EPSG:32759 | 2496 | CC BY 4.0 |
@@ -70,9 +71,11 @@ latitudes and longitudes are not authoritative; use PROJ for those.
 
 ## WebODM's datasets
 
-[webodm.org/datasets](https://webodm.org/datasets/) lists drone photos, not GeoTIFFs. Many of the same datasets have
+[webodm.org/datasets](https://webodm.org/datasets/) lists drone photos. Of the GitHub repositories it links to, only
+Brighton Beach's was found to hold a GeoTIFF of a finished map, the surface model above. Many of the same datasets have
 a finished orthophoto on [DroneDB](https://hub.dronedb.app/r/odm), 25 when checked, from under 1 to 824 MB. None has an
-elevation model there: that needs a WebODM run with the DSM and DTM options on. Licences differ by dataset, and some state
+elevation model there. A matching surface model, terrain model and orthophoto need a WebODM run with the DSM and DTM
+options on. Licences differ by dataset, and some state
 none.
 
 In the same folders, the Brighton Beach `odm_orthophoto_render.tif` has no georeferencing: a useful check that the
