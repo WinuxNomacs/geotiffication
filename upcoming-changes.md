@@ -120,6 +120,16 @@ type, CRS and bounds. `geotiffication` with no arguments opens a window that sho
 
 **If it fails:** try the pure Rust alternative against the same list before reconsidering Go.
 
+**To decide with the user before building:**
+
+- Oldest Linux to support. Proposal: Ubuntu 22.04 (glibc 2.35). The program runs on that version and newer.
+- Where Linux builds run. Proposal: a container of that oldest version, so the glibc limit holds by construction and
+  the developer's own Linux needs no extra packages.
+- Editor setup. Proposal: recommend the `rust-analyzer` extension in a committed `.vscode/extensions.json`.
+
+**Windows tools checked 2026-12-12:** Rust 1.100.1, Visual Studio Build Tools 18.13 (MSVC 19.52), CMake 4.4.4 and
+SQLite 3.55.0 compile and run small Rust and C++ programs. GDAL itself has not been built with them yet.
+
 ## Phases 2 to 10: proposed content
 
 2. **Core library and CLI.** `info`, `stats` and `validate`, with readable and JSON output and documented exit codes.

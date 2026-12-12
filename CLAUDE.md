@@ -8,7 +8,12 @@ Stack: Rust, with GDAL and PROJ linked statically, and egui for the app.
 ## State
 
 Planning: there is no code yet. [upcoming-changes.md](upcoming-changes.md) holds the phases, the stack research and
-the decisions. Add the environment, build and test commands here in the phase that creates them.
+the decisions. Add the build and test commands here in the phase that creates them.
+
+## Environment
+
+Building GDAL and PROJ from source needs more than Rust: a C++ compiler, CMake 3.22.1 or later, and the `sqlite3`
+command on `PATH`. On Windows, use the MSVC Rust toolchain with the Visual Studio Build Tools (C++ workload).
 
 ## Rules for this repo
 
