@@ -1,12 +1,14 @@
 # CLAUDE.md
 
 geotiffication: one cross-platform program to view, edit and analyse GeoTIFF files, as a native desktop app, a CLI
-and an SDK. Windows and Linux come first, then macOS.
+and an SDK (Rust, then Python). Windows and Linux come first, then macOS.
+
+Stack: Rust, with GDAL and PROJ linked statically, and egui for the app.
 
 ## State
 
 Planning: there is no code yet. [upcoming-changes.md](upcoming-changes.md) holds the phases, the stack research and
-the open decisions. Add the environment, build and test commands here in the phase that creates them.
+the decisions. Add the environment, build and test commands here in the phase that creates them.
 
 ## Rules for this repo
 

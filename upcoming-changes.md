@@ -16,7 +16,7 @@
 **Later**
 
 6. Projects: several layers saved together
-7. SDK beyond the core library
+7. Python SDK
 8. Packaging and first release (Windows, Linux)
 9. macOS
 10. Remote files (cloud-optimized GeoTIFF over HTTP)
@@ -29,8 +29,8 @@ The order and content of phases 2 to 10 are a proposal. Each is planned with the
 
 ## Stack: Rust or Go
 
-**Recommendation: Rust**, with GDAL and PROJ compiled into the program and egui for the app. Phase 1 has to prove it
-before anything is built on top.
+**Decided by the user, 2026-12-12: Rust**, with GDAL and PROJ compiled into the program and egui for the app. Phase 1
+has to prove it before anything is built on top.
 
 ### Why
 
@@ -87,8 +87,9 @@ UI.
 
 - **The released `gdal` 0.19.0 cannot take a patched SQLite.** It requires `libsqlite3-sys` below 0.36, and
   RUSTSEC-2026-0459 (medium, local: a crafted database with its `-wal` file can leak memory) is fixed in 0.39. The
-  `gdal` main branch allows the fix and moves to GDAL 3.13 and PROJ 9.9, but is unreleased. Proposal: pin an exact
-  commit of main, and return to a release when one includes it. Leave GDAL's SQLite and GeoPackage drivers out, so
+  `gdal` development branch (`master`) allows the fix and moves to GDAL 3.13 and PROJ 9.9, but is unreleased. Proposal: pin an exact
+  commit of it, and return to a release when one includes it. Commit `0fbbd03b08` (2026-12-11) is the latest whose
+  CI passed in full, static builds on all three systems included. Leave GDAL's SQLite and GeoPackage drivers out, so
   that only PROJ's own database is opened.
 - The last `gdal` release is a year old, and GDAL parses untrusted files. Decide how we follow GDAL's fixes.
 - Building needs more than Rust: a C++ compiler, CMake, and the `sqlite3` command, which upstream's CI installs to
@@ -128,7 +129,8 @@ type, CRS and bounds. `geotiffication` with no arguments opens a window that sho
 5. **Editing and safe writes.** Metadata, CRS and nodata; crop, resample and reproject; pixel edits with undo; COG
    output.
 6. **Projects.** Several rasters with their order, styling and view saved in one file. The format is open.
-7. **SDK.** The core library is the Rust SDK from phase 2. This phase adds other languages.
+7. **Python SDK.** The core library is the Rust SDK from phase 2, with an API kept easy to wrap. This phase adds the
+   Python package.
 8. **Packaging and first release.** Downloads, checksums, signing and the release workflow. Signing can cost money, and
    workflows need the user's approval.
 9. **macOS.** Needs a Mac to check the app by hand.
@@ -137,7 +139,10 @@ type, CRS and bounds. `geotiffication` with no arguments opens a window that sho
 
 ## Open decisions
 
-- Language and raster engine: recommended above, waiting for the user.
-- Which languages the SDK must serve.
-- The project's licence: the repo is public with none, so nobody else may legally reuse it yet.
 - What a "project" contains (phase 6).
+
+## Decisions
+
+- 2026-12-12: Rust with GDAL built in, over Rust without GDAL and Go with GDAL.
+- 2026-12-12: the SDK serves Rust first, then Python.
+- 2026-12-12: licensed under MIT or Apache-2.0, at the user's choice.
