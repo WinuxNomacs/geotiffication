@@ -107,7 +107,8 @@ UI.
 **Goal:** show that the recommended stack delivers the one-file promise, or find out cheaply that it does not.
 
 **Build:** a Cargo workspace with a core library and one program. `geotiffication info <file>` prints size, bands,
-type, CRS and bounds. `geotiffication` with no arguments opens a window that shows the file.
+type, CRS and bounds. `geotiffication view <file>` opens a window that shows it. With no arguments (as when
+double-clicked) the window opens empty and accepts a dropped file.
 
 **Passes when, on both Windows and Linux:**
 
@@ -120,12 +121,36 @@ type, CRS and bounds. `geotiffication` with no arguments opens a window that sho
 
 **If it fails:** try the pure Rust alternative against the same list before reconsidering Go.
 
-**To decide with the user before building:**
+**Order of work** (each step can stop the phase early):
 
-- Oldest Linux to support. Proposal: Ubuntu 22.04 (glibc 2.35). The program runs on that version and newer.
-- Where Linux builds run. Proposal: a container of that oldest version, so the glibc limit holds by construction and
-  the developer's own Linux needs no extra packages.
-- Editor setup. Proposal: recommend the `rust-analyzer` extension in a committed `.vscode/extensions.json`.
+1. Build `gdal` at the pinned commit on Windows with only the GeoTIFF driver and its codecs. Print the GDAL version and
+   reproject one point. This is the riskiest step, so it comes first.
+2. The same in the Linux container, then run the result in a bare container.
+3. `info`, with the codec and malformed-file tests.
+4. The window, then console behaviour on Windows. Candidates to try: a console program that detaches its console, a
+   windowed program that attaches to its parent's, and the manifest setting for console allocation.
+5. Measure, record, decide go or no-go with the user.
+
+**Layout:** `crates/core` (the engine; no GDAL types in its public API, so the engine can be replaced) and
+`crates/geotiffication` (the program: CLI and app).
+
+**Decided 2026-12-12:**
+
+- Oldest Linux: glibc 2.34 (RHEL and AlmaLinux 9, Ubuntu 22.04, Debian 12 and newer).
+- Linux builds run in an AlmaLinux 9 container (security updates until May 2032, against about June 2027 for Ubuntu
+  22.04). The finished program is opened in WSL to check the window; WSL already has the graphics libraries.
+- The editor recommends `rust-analyzer` and CodeLLDB (debugging).
+
+**Tools, vetted 2026-12-12:**
+
+| Tool | Version, date | Use |
+|---|---|---|
+| `cargo-deny` | 0.22.3, 2026-12-03 | Fails on a dependency with a security advisory or an unwanted licence |
+| `cargo-nextest` | 0.9.152, 2026-11-13 | Runs each test in its own process with a timeout, so a crash in GDAL's C++ fails one test, not the run |
+| `rasterio` | 1.5.2, 2026-09-30 | An independent GDAL to check results against. Run through `uv`, never shipped |
+
+Left out: `sccache` (until build times are measured), `cargo-audit` (`cargo-deny` covers it) and the Even Better TOML
+extension (last published 2024-12).
 
 **Windows tools checked 2026-12-12:** Rust 1.100.1, Visual Studio Build Tools 18.13 (MSVC 19.52), CMake 4.4.4 and
 SQLite 3.55.0 compile and run small Rust and C++ programs. GDAL itself has not been built with them yet.
