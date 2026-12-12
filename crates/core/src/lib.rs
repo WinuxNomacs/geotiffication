@@ -64,6 +64,32 @@ mod tests {
     }
 
     #[test]
+    fn the_engine_is_the_release_this_repository_builds() {
+        assert_eq!(engine_version(), "3.13.4");
+    }
+
+    #[test]
+    fn the_engine_supports_the_common_geotiff_compressions() {
+        let driver = gdal::DriverManager::get_driver_by_name("GTiff").unwrap();
+        let options = gdal::Metadata::metadata_item(&driver, "DMD_CREATIONOPTIONLIST", "").unwrap();
+        for codec in [
+            "LZW",
+            "DEFLATE",
+            "PACKBITS",
+            "JPEG",
+            "ZSTD",
+            "LERC",
+            "LERC_DEFLATE",
+            "LERC_ZSTD",
+        ] {
+            assert!(
+                options.contains(&format!("<Value>{codec}</Value>")),
+                "{codec} is missing"
+            );
+        }
+    }
+
+    #[test]
     fn an_unknown_epsg_code_is_an_error() {
         assert!(transform_point(4326, 999_999, 3.0, 45.0).is_err());
     }
