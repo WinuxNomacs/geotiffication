@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/gdal-src", "crates/geotiffication", "crates/xtask"]
+members = ["crates/core", "crates/gdal-src", "crates/geotiffication", "crates/test-files", "crates/xtask"]
 
 [workspace.package]
 version = "0.1.0"
@@ -12,8 +12,11 @@ publish = false
 
 [workspace.dependencies]
 geotiffication-core = { path = "crates/core" }
+test-files = { path = "crates/test-files" }
 gdal = "=0.19.0"
 gdal-sys = { version = "=0.12.0", features = ["bundled"] }
+clap = { version = "=4.6.10", features = ["derive", "string"] }
+tempfile = "=3.27.0"
 
 [patch.crates-io]
 gdal-src = { path = "crates/gdal-src" }

@@ -12,3 +12,7 @@ publish.workspace = true
 gdal.workspace = true
 # Only for its "bundled" feature, which makes `gdal` link the GDAL built by crates/gdal-src.
 gdal-sys.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+test-files.workspace = true

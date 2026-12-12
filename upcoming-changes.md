@@ -173,11 +173,20 @@ the fixes for corrupted GeoTIFFs in GDAL 3.13.2 to 3.13.4.
 - PROJ and GDAL use only their embedded data. A broken `proj.db` named by `PROJ_DATA`, or lying in the current folder, is
   ignored (tested).
 
+**Step 3 results (Windows and Linux, 2026-12-12): passed.**
+
+- `geotiffication info <file>` describes a file. Exit codes: 0 for success, 1 for a failure, 2 for a wrong command line.
+- Every pixel reads back exactly in all eight lossless compressions, and files written by rasterio (GDAL 3.12.2) are
+  described correctly.
+- Damaged and truncated files give one error line: no crash and no hang in about 9,000 damaged variants, the slowest
+  0.6 s. A file claiming 2,000,000,000 pixels a side is refused before memory is reserved.
+- Not supported by this build: WebP, LZMA and JPEG XL compression, each of which needs one more library. Such a file
+  gives an error that names the codec (seen with WebP). Decide with the user in phase 2.
+
 Still open:
 
 - PROJ can no longer read datum grids from disk, so conversions that need one (such as NAD27) can be less
   accurate. Decide with the user before phase 5 how to offer grids.
-- GDAL prints its own errors to the console, beside ours (step 3).
 - Error messages inside the program hold source paths from the build machine. Release builds must not run in a folder
   with a personal name (phase 8).
 

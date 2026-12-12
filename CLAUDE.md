@@ -39,6 +39,7 @@ docker run --rm -v "${PWD}:/src:ro" -v geotiffication-cargo-el9:/cache geotiffic
 - `crates/geotiffication`: the program.
 - `crates/gdal-src`: builds GDAL's official release and replaces the crates.io package of that name. To update GDAL,
   change the version and checksum in its `archive.rs`.
+- `crates/test-files`: writes the synthetic GeoTIFFs the tests use.
 - `crates/xtask`: development commands.
 - `cmake/toolchain.cmake`: settings for every C and C++ library, read through `.cargo/config.toml`.
 

@@ -1,0 +1,225 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use gdal::errors::GdalError;
+use gdal::raster::ResampleAlg;
+use gdal::{Dataset, DatasetOptions, GdalOpenFlags, Metadata};
+
+use crate::crs::{self, Crs};
+use crate::engine;
+use crate::error::{Error, Result, printable};
+
+/// The most pixels one read returns. Larger areas are read in parts, or at a lower resolution.
+pub const MAX_PIXELS_PER_READ: usize = 64 * 1024 * 1024;
+
+/// The largest block (a tile or a strip) the engine decodes. The size comes from the file's header, so it is checked
+/// before any memory is reserved for it.
+const MAX_BLOCK_BYTES: usize = 1024 * 1024 * 1024;
+
+/// An open GeoTIFF file, for reading.
+pub struct Raster {
+    dataset: Dataset,
+    info: RasterInfo,
+}
+
+/// What a raster file says about itself.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RasterInfo {
+    pub path: PathBuf,
+    pub file_size: u64,
+    /// In pixels.
+    pub width: usize,
+    /// In pixels.
+    pub height: usize,
+    pub bands: Vec<BandInfo>,
+    /// Such as `DEFLATE`; `None` when the pixels are stored as they are.
+    pub compression: Option<String>,
+    pub crs: Option<Crs>,
+    pub placement: Option<Placement>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct BandInfo {
+    /// Such as `UInt8` or `Float32`.
+    pub data_type: String,
+    /// The value that marks a pixel without data.
+    pub nodata: Option<f64>,
+    /// The size in pixels of the tiles or strips the band is stored in.
+    pub block_size: (usize, usize),
+    /// The number of smaller copies stored for display.
+    pub overviews: usize,
+}
+
+/// Where a raster lies, in the units of its coordinate system.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Placement {
+    pub west: f64,
+    pub south: f64,
+    pub east: f64,
+    pub north: f64,
+    pub pixel_width: f64,
+    pub pixel_height: f64,
+    /// Longitude and latitude in WGS 84, when the coordinate system can be converted.
+    pub centre: Option<(f64, f64)>,
+}
+
+/// A rectangle of pixels, from the top left corner of the raster.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Window {
+    pub x: usize,
+    pub y: usize,
+    pub width: usize,
+    pub height: usize,
+}
+
+impl Raster {
+    /// Opens a GeoTIFF file. Reads its description, not its pixels.
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        let path = path.as_ref();
+        open(path).map_err(|error| error.context(format_args!("cannot open {}", path.display())))
+    }
+
+    pub fn info(&self) -> &RasterInfo {
+        &self.info
+    }
+
+    /// Reads part of a band, counted from 1, resized to `width` by `height` pixels with the nearest value.
+    ///
+    /// When the result is smaller than the window, GDAL reads from an overview if the file has one.
+    pub fn read(
+        &self,
+        band: usize,
+        window: Window,
+        width: usize,
+        height: usize,
+    ) -> Result<Vec<f64>> {
+        let pixels = width
+            .checked_mul(height)
+            .filter(|&pixels| pixels > 0 && pixels <= MAX_PIXELS_PER_READ);
+        if pixels.is_none() {
+            return Err(Error::new(format!(
+                "cannot read {width} x {height} pixels at once"
+            )));
+        }
+        let fits = |start: usize, length: usize, whole: usize| {
+            length > 0 && start.checked_add(length).is_some_and(|end| end <= whole)
+        };
+        if !fits(window.x, window.width, self.info.width)
+            || !fits(window.y, window.height, self.info.height)
+        {
+            return Err(Error::new("the area to read is not inside the raster"));
+        }
+        let Some(band_info) = band
+            .checked_sub(1)
+            .and_then(|index| self.info.bands.get(index))
+        else {
+            return Err(Error::new(format!("there is no band {band}")));
+        };
+        check_block_size(band_info.block_size)?;
+        let buffer = self.dataset.rasterband(band)?.read_as::<f64>(
+            (window.x as isize, window.y as isize),
+            (window.width, window.height),
+            (width, height),
+            Some(ResampleAlg::NearestNeighbour),
+        )?;
+        Ok(buffer.into_shape_and_vec().1)
+    }
+}
+
+fn open(path: &Path) -> Result<Raster> {
+    engine::start();
+    // GDAL gives names such as "/vsizip/..." or "GTIFF_DIR:1:..." a meaning of their own. An absolute path to a file
+    // that exists is only ever that file.
+    let metadata = fs::metadata(path).map_err(|error| Error::new(error.to_string()))?;
+    if !metadata.is_file() {
+        return Err(Error::new("not a file"));
+    }
+    let path = std::path::absolute(path).map_err(|error| Error::new(error.to_string()))?;
+    let dataset = Dataset::open_ex(
+        &path,
+        DatasetOptions {
+            open_flags: GdalOpenFlags::GDAL_OF_READONLY | GdalOpenFlags::GDAL_OF_RASTER,
+            allowed_drivers: Some(&["GTiff"]),
+            ..Default::default()
+        },
+    )
+    .map_err(|error| match error {
+        // No message: the GeoTIFF driver looked at the file and did not recognise it.
+        GdalError::NullPointer { msg, .. } if msg.is_empty() => Error::new("not a GeoTIFF file"),
+        error => error.into(),
+    })?;
+    let info = describe(&dataset, path, metadata.len())?;
+    Ok(Raster { dataset, info })
+}
+
+fn describe(dataset: &Dataset, path: PathBuf, file_size: u64) -> Result<RasterInfo> {
+    let (width, height) = dataset.raster_size();
+    let mut bands = Vec::new();
+    for band in dataset.rasterbands() {
+        let band = band?;
+        bands.push(BandInfo {
+            data_type: band.band_type().name(),
+            nodata: band.no_data_value(),
+            block_size: band.block_size(),
+            overviews: band.overview_count()?.try_into().unwrap_or(0),
+        });
+    }
+    let srs = dataset.spatial_ref().ok();
+    let crs = srs.as_ref().map(Crs::of);
+    let placement = dataset.geo_transform().ok().map(|transform| {
+        let corner = |x: f64, y: f64| {
+            (
+                transform[0] + x * transform[1] + y * transform[2],
+                transform[3] + x * transform[4] + y * transform[5],
+            )
+        };
+        let (w, h) = (width as f64, height as f64);
+        let corners = [
+            corner(0.0, 0.0),
+            corner(w, 0.0),
+            corner(0.0, h),
+            corner(w, h),
+        ];
+        let (x, y) = corner(w / 2.0, h / 2.0);
+        Placement {
+            west: corners.iter().map(|c| c.0).fold(f64::INFINITY, f64::min),
+            south: corners.iter().map(|c| c.1).fold(f64::INFINITY, f64::min),
+            east: corners
+                .iter()
+                .map(|c| c.0)
+                .fold(f64::NEG_INFINITY, f64::max),
+            north: corners
+                .iter()
+                .map(|c| c.1)
+                .fold(f64::NEG_INFINITY, f64::max),
+            pixel_width: transform[1].hypot(transform[4]),
+            pixel_height: transform[2].hypot(transform[5]),
+            centre: srs.and_then(|mut srs| crs::transform(&mut srs, 4326, x, y).ok()),
+        }
+    });
+    Ok(RasterInfo {
+        path,
+        file_size,
+        width,
+        height,
+        bands,
+        compression: dataset
+            .metadata_item("COMPRESSION", "IMAGE_STRUCTURE")
+            .map(|name| printable(&name)),
+        crs,
+        placement,
+    })
+}
+
+/// Counts 8 bytes a pixel, the most a band of real numbers uses.
+fn check_block_size((width, height): (usize, usize)) -> Result<()> {
+    match width
+        .checked_mul(height)
+        .and_then(|pixels| pixels.checked_mul(8))
+    {
+        Some(bytes) if bytes <= MAX_BLOCK_BYTES => Ok(()),
+        _ => Err(Error::new(format!(
+            "the file stores its pixels in blocks of {width} x {height}, which is too large"
+        ))),
+    }
+}

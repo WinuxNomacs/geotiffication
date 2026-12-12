@@ -2,51 +2,15 @@
 //!
 //! GDAL is an implementation detail: none of its types appear in this crate's public API.
 
-use std::fmt;
+mod crs;
+mod engine;
+mod error;
+mod raster;
 
-use gdal::spatial_ref::{AxisMappingStrategy, CoordTransform, SpatialRef};
-
-/// What went wrong, in words meant for the person using the program.
-#[derive(Debug)]
-pub struct Error(String);
-
-impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for Error {}
-
-impl From<gdal::errors::GdalError> for Error {
-    fn from(error: gdal::errors::GdalError) -> Self {
-        Error(error.to_string())
-    }
-}
-
-/// The version of the raster engine linked into this build, such as `3.13.1`.
-pub fn engine_version() -> String {
-    gdal::version::version_info("RELEASE_NAME")
-}
-
-/// Converts a point between two coordinate systems given as EPSG codes.
-///
-/// `x` is always the easting or longitude and `y` the northing or latitude, whatever axis order the coordinate system
-/// itself declares.
-pub fn transform_point(from_epsg: u32, to_epsg: u32, x: f64, y: f64) -> Result<(f64, f64), Error> {
-    let from = spatial_ref(from_epsg)?;
-    let to = spatial_ref(to_epsg)?;
-    let transform = CoordTransform::new(&from, &to)?;
-    let (mut xs, mut ys) = ([x], [y]);
-    transform.transform_coords(&mut xs, &mut ys, &mut [])?;
-    Ok((xs[0], ys[0]))
-}
-
-fn spatial_ref(epsg: u32) -> Result<SpatialRef, Error> {
-    let mut srs = SpatialRef::from_epsg(epsg)?;
-    srs.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
-    Ok(srs)
-}
+pub use crs::{Crs, transform_point};
+pub use engine::engine_version;
+pub use error::{Error, Result};
+pub use raster::{BandInfo, MAX_PIXELS_PER_READ, Placement, Raster, RasterInfo, Window};
 
 #[cfg(test)]
 mod tests {
@@ -64,33 +28,17 @@ mod tests {
     }
 
     #[test]
+    fn an_unknown_epsg_code_is_an_error() {
+        assert!(transform_point(4326, 999_999, 3.0, 45.0).is_err());
+    }
+
+    #[test]
     fn the_engine_is_the_release_this_repository_builds() {
         assert_eq!(engine_version(), "3.13.4");
     }
 
     #[test]
-    fn the_engine_supports_the_common_geotiff_compressions() {
-        let driver = gdal::DriverManager::get_driver_by_name("GTiff").unwrap();
-        let options = gdal::Metadata::metadata_item(&driver, "DMD_CREATIONOPTIONLIST", "").unwrap();
-        for codec in [
-            "LZW",
-            "DEFLATE",
-            "PACKBITS",
-            "JPEG",
-            "ZSTD",
-            "LERC",
-            "LERC_DEFLATE",
-            "LERC_ZSTD",
-        ] {
-            assert!(
-                options.contains(&format!("<Value>{codec}</Value>")),
-                "{codec} is missing"
-            );
-        }
-    }
-
-    #[test]
-    fn an_unknown_epsg_code_is_an_error() {
-        assert!(transform_point(4326, 999_999, 3.0, 45.0).is_err());
+    fn text_from_a_file_cannot_drive_the_terminal() {
+        assert_eq!(error::printable("\u{1b}[2Jname\r\n"), "[2Jname");
     }
 }

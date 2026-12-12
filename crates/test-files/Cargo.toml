@@ -1,0 +1,12 @@
+[package]
+name = "test-files"
+description = "Writes synthetic GeoTIFF files for the tests"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+gdal.workspace = true
+gdal-sys.workspace = true
