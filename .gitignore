@@ -1,0 +1,21 @@
+# Request inbox and personal notes: local only
+/new.md
+/CLAUDE.local.md
+/.claude/settings.local.json
+
+# Build output
+/target/
+/dist/
+
+# Local test rasters (real data can identify real places)
+/data/
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# OS and editors
+.DS_Store
+Thumbs.db
+*.swp
