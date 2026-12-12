@@ -12,7 +12,8 @@ publish.workspace = true
 links = "gdal_src"
 
 [dependencies]
-link-cplusplus = "1.0"
+# "nothing": this repository chooses how the C++ runtime is linked (.cargo/config.toml, and build.rs for macOS).
+link-cplusplus = { version = "=1.0.12", features = ["nothing"] }
 proj-sys = { version = "=0.28.0", features = ["bundled_proj"] }
 # Versions before 0.39 contain the SQLite of RUSTSEC-2026-0459. "bundled" also makes PROJ link it statically.
 libsqlite3-sys = { version = "=0.40.0", features = ["bundled"] }

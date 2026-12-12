@@ -38,7 +38,7 @@ fn main() {
         .unpack(&out)
         .expect("cannot unpack the GDAL archive");
 
-    let windows = required_env("CARGO_CFG_TARGET_OS") == "windows";
+    let system = required_env("CARGO_CFG_TARGET_OS");
     let msvc = required_env("CARGO_CFG_TARGET_ENV") == "msvc";
     let proj = PathBuf::from(required_env("DEP_PROJ_ROOT"));
     let zstd = PathBuf::from(required_env("DEP_ZSTD_ROOT"));
@@ -86,7 +86,11 @@ fn main() {
         library.parent().expect("a file has a folder").display()
     );
     println!("cargo:rustc-link-lib=static=gdal");
-    if windows {
+    if system == "macos" {
+        // Part of the system, so always there.
+        println!("cargo:rustc-link-lib=c++");
+    }
+    if system == "windows" {
         for system_library in [
             "wbemuuid", "ole32", "oleaut32", "shell32", "ws2_32", "psapi",
         ] {
