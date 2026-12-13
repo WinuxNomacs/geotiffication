@@ -8,7 +8,7 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Up next**
 
-1. Styling: to be planned with the user
+1. Styling, in three parts: planned with the user on 2026-12-13, [below](#next-styling)
 
 **Then, up to the first release**
 
@@ -118,6 +118,78 @@ UI.
   distribution version to choose.
 - Upstream's CI config does not cover 64-bit ARM Linux, so treat it as untested.
 - GEOS is LGPL, and linking it statically affects the program's licence. Leave it out unless a feature needs it.
+
+## Next: styling
+
+**Goal:** choose how the values of a layer become colours, see the change at once, and keep it.
+
+**Decided by the user, 2026-12-13:**
+
+- **Where:** a third panel, "Style", opened with "Style" in a layer's menu in the Layers panel. It starts docked on the right,
+  floats and docks like the others, and can be closed.
+- **First look of a file with one band:** grey, from the value that 2% of the pixels lie below to the one that 98% do.
+- **Keeping a style:** only when the user saves it. A button in the Style panel writes it beside the raster
+  (`map.tif.style.json`), and the file opens with it from then on. A style can also be saved elsewhere and loaded for
+  another layer.
+
+**Build, in three parts, each merged when tested:**
+
+Part 1, colours and ranges:
+
+1. The style belongs to the layer in the core library and replaces `Look`. Every drawing follows it: the window, the saved
+   picture and later the command.
+2. Kinds: three bands as red, green and blue; one band in grey; one band with a colour ramp, also reversed; the file's own
+   palette.
+3. Ranges, for each band: lowest to highest, percentiles (2 and 98 at first), mean and standard deviations, or typed in, each
+   from the whole file or from the current view. In a large file they come from overviews or samples, and the panel says
+   that they are estimates.
+4. First look: the palette when the file has one; colour when it has red, green and blue bands by their roles, or else three
+   bands or more, with 8-bit values as they are and others from 2% to 98%; otherwise the first band in grey.
+5. The Style panel, and a legend under each layer in the Layers panel.
+
+Part 2, classes and relief:
+
+1. Classes with equal steps or equal numbers of pixels, whose limits, colours and names can be changed.
+2. Unique values, each with a colour and a name. The number of them is limited.
+3. Hillshade, alone or over a colour ramp: direction and height of the light, and exaggeration. It is computed in the pixels
+   of the raster, with a margin around each tile so that no seams show, and with the size of a pixel in metres.
+
+Part 3, finishing:
+
+1. Brightness, contrast, gamma and saturation. Smoothing (nearest, bilinear, cubic). Extra values shown as transparent.
+2. Copy a style to another layer, save it, load it, and go back to the first look.
+3. A command, `picture <file> <result.png>`, with `--style`.
+
+**What can go wrong:**
+
+| What | What happens |
+|---|---|
+| A style file is damaged, huge, or of a later version | The raster opens in its first look, and the layer says why. The size of the file and its lists are limited before they are read |
+| A style names a band that the file does not have | It is not applied, and a message says which band |
+| The style cannot be written beside the raster | A message. The style stays on the layer, and can be saved elsewhere |
+| A style file exists already | It is replaced through `new_file.rs`, so a failed write leaves the old one |
+| A band holds no data, one single value, or complex numbers | The layer says so. Nothing is divided by zero |
+| A typed range has its ends swapped, or is not a number | The field says so, and the last good range stays |
+| A block is damaged while a range or classes are computed | They come from what can be read, as today |
+| A style changes while tiles are being drawn | Old tiles show until the new ones are ready, and never replace them |
+
+Each row gets a test that makes it happen.
+
+### Checked before planning
+
+On 2026-12-13:
+
+- Today a palette and 16-bit colour both show as grey, and colour always takes the first three bands, whatever their roles
+  (`picture.rs`).
+- Drawing a tile again takes 5 to 6 ms with one Float32 band and 7 to 8 ms with three 8-bit bands, on one thread (Deflate,
+  files of 3072 x 3072 pixels). So a changed style can be drawn from the file again, and values need no memory of their own.
+- viridis, magma, inferno and plasma are under CC0 (the licence file in `BIDS/colormap`). Crameri's Scientific colour maps
+  9.0.0 (2026-11-18) are under MIT (Zenodo's record) and have ramps for heights, for differences around a middle, and for
+  directions. Their values go into the program as tables, with their notice among the third-party ones. ColorBrewer is not
+  needed.
+- QGIS 4.4.0 opens one band in grey from lowest to highest, 8-bit colour as it is, and other colour from 2% to 98% (read in
+  its source).
+- `serde_json`, used by the command line already, reads and writes the style file.
 
 ## Done: proof of the stack
 
@@ -449,8 +521,7 @@ On 2026-12-13, with rasterio 1.5.2 on 20 threads, on a generated 40,000 x 40,000
 
 Each is planned in detail with the user before it is built.
 
-1. **Styling.** Band choice, grey, colour ramps, classes, palettes, hillshade, stretch, nodata, smoothing, brightness
-   and contrast, legend, and copying a style.
+1. **Styling.** Planned in detail [above](#next-styling).
 2. **Convert and process files.** Save as, cloud-optimized GeoTIFF, reproject, resize, clip, merge, band stacking,
    filling gaps and overviews, each in the app and as a command. Opening formats that need no extra library (PNG, JPEG,
    ERDAS Imagine, ASCII grid): more formats also means more code that reads untrusted files. Datum grids are an open
@@ -498,3 +569,5 @@ QGIS is GPL-2.0 and this program is MIT or Apache-2.0: follow its behaviour, but
 - 2026-12-12: `convert` is the first long job. Formats other than GeoTIFF come with the convert phase.
 - 2026-12-13: the map view: overviews beside the file, dropped files as layers, a 3D grid where there is no data, and panels
   that float or dock ([details](#done-map-view)).
+- 2026-12-13: styling: a Style panel on the right, one band opens in grey from 2% to 98%, and a style is kept beside the file
+  only when the user saves it ([details](#next-styling)).
