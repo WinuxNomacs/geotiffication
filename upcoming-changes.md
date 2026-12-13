@@ -8,7 +8,7 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Up next**
 
-1. Convert and process files. To be planned with the user, [proposed content](#open-phases-proposed-content)
+1. Convert and process files, in three parts. Planned with the user, [below](#next-convert-and-process-files)
 
 **Then, up to the first release**
 
@@ -127,6 +127,88 @@ UI.
   distribution version to choose.
 - Upstream's CI config does not cover 64-bit ARM Linux, so treat it as untested.
 - GEOS is LGPL, and linking it statically affects the program's licence. Leave it out unless a feature needs it.
+
+## Next: convert and process files
+
+**Goal:** make a new file from one or several others: another area, coordinate system, pixel size, set of bands, kind of
+number or way of storing. Each tool is in the window and is also a command.
+
+**Decided by the user, 2026-12-13:**
+
+- **Window:** one form, "Export", opened with "Export" in a layer's "..." menu in the Layers panel. It is a panel that docks
+  on the right at first, like Style. Everything starts as "same as the file", and all changes happen in one go.
+- **Datum grids:** the common ones are built into the program: USA, Canada, Britain, France, Spain, Germany, New Zealand and
+  the older Australian datums. Elsewhere the program says how accurate a result is. This needs a trial first: ask the
+  user again if it fails.
+- **Compression that loses detail:** offered and clearly marked, JPEG with a quality for photos and rounding to a chosen step
+  for heights (LERC). Deflate stays the default.
+
+**Build, in three parts, each merged when tested:**
+
+Part 1, export:
+
+1. One job in the core library that clips, reprojects, resizes, picks and reorders bands, and changes the kind of number,
+   so that pixels are resampled once. `convert` gets the same options, and works as today without them.
+2. Area: the whole file, what the map shows, a rectangle or polygon drawn on the map, typed limits, or the polygons of a
+   GeoJSON or Shapefile. Outside a polygon there is no data: the file's nodata value, or else a mask.
+3. Resampling: nearest for palettes and for bands that hold classes, bilinear for others, and the average when pixels become
+   larger. It can be changed.
+4. Kind of number: values that do not fit are an error that says how many there are, unless the user asks for them to be
+   cut off or for a range to be stretched over the new kind.
+5. JPEG and LERC. JPEG cannot hold an opacity band, so transparency goes into a mask without loss.
+6. The form shows the size of the result before it starts. Progress, a stop button, and the result added as a layer.
+
+Part 2, coordinates:
+
+1. Trial: PROJ can embed grids from a folder (`EMBED_RESOURCE_DIRECTORY`), but reads these files only with libtiff, which our
+   build of it leaves out. Try that, and the older grid formats that need no libtiff.
+2. The grids, with their licences checked and their notices among the third-party ones.
+3. The form, the command and `info --json` say how accurate a conversion is, and when a grid that is missing would do better.
+
+Part 3, more tools and formats:
+
+1. Commands `merge` (several files into one, later ones on top), `stack` (files as bands), `fill` (gaps without data, up to a
+   distance) and `overviews`, and the same in the window. In the window, merging follows the order of the layers.
+2. Opening PNG, JPEG, ERDAS Imagine and ASCII grid files, each measured for the size it adds and tried with damaged files.
+   Only these and GeoTIFF are ever opened.
+
+**How a result is checked** before it takes its name: where nothing is resampled or rounded, every pixel is compared with the
+source, as today. With LERC every pixel must lie within the chosen step. Otherwise every block is read back, and size,
+position, coordinate system, kinds of numbers and nodata must be what was asked for. Tests compare with GDAL's own tools.
+
+**What can go wrong:**
+
+| What | What happens |
+|---|---|
+| The disk is full, the folder cannot be written, the program is stopped or killed | As for `convert` today: the old result stays, and no half file has its name |
+| The area lies outside the file, or is empty | An error before anything is written |
+| A tiny pixel size or a faraway coordinate system asks for a huge result | The form shows the size. More than fits on the disk, or than TIFF can hold, is an error before writing |
+| A polygon file is damaged, huge, has no coordinate system, or holds lines or points | An error that names the file and what is wrong. Its size and number of corners are limited |
+| A polygon crosses itself | An error, since without GEOS nothing can repair it |
+| Part of the area cannot be shown in the new coordinate system | Those pixels hold no data. If none can, it is an error |
+| A value equals the nodata value after changing the kind of number | It is moved to the nearest other value, so that the pixel does not vanish |
+| Files to merge differ in bands, kind of number or coordinate system | Coordinate systems are converted. Other differences are an error that names the file |
+| A source is damaged, found halfway | An error that names it, and no result |
+| The result is a source, or a file that a layer shows | A source is always refused. For another layer's file the message says which |
+
+Each row gets a test that makes it happen.
+
+### Checked before planning
+
+On 2026-12-13:
+
+- Without a grid, old datums are off by metres, with it by about one. Moved by the grid, measured with PROJ 9.8.1: NAD27 5.1 m
+  in Ohio and 0.5 m in Kansas, NZGD49 3.4 m, OSGB36 2.0 m, NTF 0.8 m, ED50 in Spain 0.4 m, DHDN 0.2 m, AGD66 0.2 m. WGS 84
+  needs none.
+- The grids at cdn.proj.org: 462 files with 910 MB. The chosen ones have about 14 MB: Canada 7.8, Britain 3.0, AGD66 2.4, and
+  0.5 or less each for the others. Left out: GDA94 to GDA2020 with 27 MB.
+- JPEG and LERC are compiled in. On the committed pieces of the Aukerman survey (512 x 512 pixels): the photo has 414 KB with
+  Deflate, 67 KB as JPEG 90 (1.9 of 255 levels off on average), 39 KB as JPEG 75 and 26 KB as WebP 75. The surface has 386 KB
+  with Deflate, 239 KB rounded to 1 mm and 130 KB rounded to 1 cm.
+- GDAL's functions for warping, translating, building a virtual raster and filling gaps are in `gdal-sys` 0.12.0. The drivers
+  for GeoJSON and Shapefile are in our build, those for PNG, JPEG, ERDAS Imagine and ASCII grid are switched off.
+- Clipping to a polygon with GDAL uses GEOS only to check that the polygon is valid (read in `gdalwarp_lib.cpp`). The engine
+  already knows whether a drawn polygon crosses itself (`ruler.rs`).
 
 ## Done: styling
 
@@ -372,7 +454,7 @@ Still open:
 
 - The program carries egui's fonts and other libraries whose notices must ship with it (packaging).
 - PROJ can no longer read datum grids from disk, so conversions that need one (such as NAD27) can be less
-  accurate. Decide with the user before the convert phase how to offer grids.
+  accurate. Decided 2026-12-13: the common ones are built in ([plan](#next-convert-and-process-files)).
 - Error messages inside the program hold source paths from the build machine. Release builds must not run in a folder
   with a personal name (packaging).
 
@@ -589,10 +671,7 @@ On 2026-12-13, with rasterio 1.5.2 on 20 threads, on a generated 40,000 x 40,000
 
 Each is planned in detail with the user before it is built.
 
-1. **Convert and process files.** Save as, cloud-optimized GeoTIFF, reproject, resize, clip, merge, band stacking,
-   filling gaps and overviews, each in the app and as a command. Opening formats that need no extra library (PNG, JPEG,
-   ERDAS Imagine, ASCII grid): more formats also means more code that reads untrusted files. Datum grids are an open
-   decision.
+1. **Convert and process files.** Planned in detail [above](#next-convert-and-process-files).
 2. **Analysis.** Raster calculator with our own formula reader (muparser is the fallback), histogram, profile, terrain
    tools, contours, zonal statistics, reclassify, volumes, and removing small patches.
 3. **Editing with undo.** Pixel values, CRS, nodata, metadata, scale and offset. Saving replaces the file only after the
@@ -619,9 +698,8 @@ QGIS is GPL-2.0 and this program is MIT or Apache-2.0: follow its behaviour, but
 ## Open decisions
 
 - What a "project" contains, beyond layers, order, styles and view (projects phase).
-- WebP, LZMA and JPEG XL compression, each of which needs one more library (convert phase; JPEG XL and WebP files are marked
-  "Later" in the feature list).
-- How to offer datum grids (convert phase).
+- WebP, LZMA and JPEG XL compression, each of which needs one more library (after the first release: JPEG XL and WebP files
+  are marked "Later" in the feature list).
 - Whether `min`, `max` and other functions of the raster calculator skip missing values (analysis phase).
 
 ## Decisions
@@ -638,3 +716,5 @@ QGIS is GPL-2.0 and this program is MIT or Apache-2.0: follow its behaviour, but
   that float or dock ([details](#done-map-view)).
 - 2026-12-13: styling: a Style panel on the right, one band opens in grey from 2% to 98%, and a style is kept beside the file
   only when the user saves it ([details](#done-styling)).
+- 2026-12-13: converting: one Export form on the right, the common datum grids built in, and JPEG and rounded heights offered
+  beside exact compression ([details](#next-convert-and-process-files)).

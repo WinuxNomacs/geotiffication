@@ -74,7 +74,7 @@ yet, and the Rust `gdal` crate does not offer them: reaching them takes a small 
 | Change CRS, nodata, metadata, scale and offset | First | GDAL | GDAL edits the file in place, so ours must work on a copy |
 | Save as: compression, tiles, pixel type | First | GDAL | |
 | Save as a cloud-optimized GeoTIFF | First | GDAL | |
-| Reproject | First | GDAL | Datum grids are still an open decision |
+| Reproject | First | GDAL | With the common datum grids built in |
 | Resize or change the resolution | First | GDAL | |
 | Clip to a rectangle | First | GDAL | |
 | Clip to a polygon from a file | First | GDAL | Reads GeoJSON and Shapefile already |
