@@ -19,3 +19,6 @@
 .DS_Store
 Thumbs.db
 *.swp
+
+# Downloaded sources (`cargo xtask fetch`)
+/third_party/

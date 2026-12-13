@@ -1,0 +1,29 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/gdal-src", "crates/geotiffication", "crates/test-files", "crates/xtask"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/WinuxNomacs/geotiffication"
+publish = false
+
+[workspace.dependencies]
+geotiffication-core = { path = "crates/core" }
+test-files = { path = "crates/test-files" }
+gdal = "=0.19.0"
+gdal-sys = { version = "=0.12.0", features = ["bundled"] }
+eframe = "=0.38.0"
+egui_kittest = { version = "=0.38.0", features = ["wgpu"] }
+windows-sys = { version = "=0.61.2", features = ["Win32_System_Console"] }
+clap = { version = "=4.6.10", features = ["derive", "string"] }
+tempfile = "=3.27.0"
+
+[patch.crates-io]
+gdal-src = { path = "crates/gdal-src" }
+
+[profile.release]
+# On Linux: 53 MB instead of 64 MB.
+strip = "symbols"

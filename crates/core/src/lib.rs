@@ -1,0 +1,46 @@
+//! The raster engine behind the geotiffication app, command line and SDK.
+//!
+//! GDAL is an implementation detail: none of its types appear in this crate's public API.
+
+mod crs;
+mod engine;
+mod error;
+mod picture;
+mod raster;
+
+pub use crs::{Crs, transform_point};
+pub use engine::engine_version;
+pub use error::{Error, Result};
+pub use picture::Picture;
+pub use raster::{BandInfo, MAX_PIXELS_PER_READ, Placement, Raster, RasterInfo, Window};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Reference values from pyproj 3 with PROJ 9.8.1, `always_xy=True`.
+    const REFERENCE: (f64, f64) = (500_000.000_000_000_7, 4_982_950.400_226_552);
+    const MILLIMETRE: f64 = 0.001;
+
+    #[test]
+    fn converts_longitude_latitude_to_utm_like_proj_does() {
+        let (x, y) = transform_point(4326, 32631, 3.0, 45.0).unwrap();
+        assert!((x - REFERENCE.0).abs() < MILLIMETRE, "easting {x}");
+        assert!((y - REFERENCE.1).abs() < MILLIMETRE, "northing {y}");
+    }
+
+    #[test]
+    fn an_unknown_epsg_code_is_an_error() {
+        assert!(transform_point(4326, 999_999, 3.0, 45.0).is_err());
+    }
+
+    #[test]
+    fn the_engine_is_the_release_this_repository_builds() {
+        assert_eq!(engine_version(), "3.13.4");
+    }
+
+    #[test]
+    fn text_from_a_file_cannot_drive_the_terminal() {
+        assert_eq!(error::printable("\u{1b}[2Jname\r\n"), "[2Jname");
+    }
+}

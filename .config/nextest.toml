@@ -1,0 +1,3 @@
+# A test that hangs, for instance inside GDAL on a malformed file, is stopped and reported instead of blocking the run.
+[profile.default]
+slow-timeout = { period = "20s", terminate-after = 3 }

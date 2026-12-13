@@ -1,0 +1,13 @@
+[alias]
+xtask = "run --quiet --package xtask --"
+
+# Link the C++ runtime into the program, so that Windows users need no redistributable installed.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+# The same on Linux. This has to come last on the linker's command line, after every library that needs it.
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-C", "link-arg=-l:libstdc++.a"]
+
+[env]
+CMAKE_TOOLCHAIN_FILE = { value = "cmake/toolchain.cmake", relative = true }

@@ -7,13 +7,43 @@ Stack: Rust, with GDAL and PROJ linked statically, and egui for the app.
 
 ## State
 
-Planning: there is no code yet. [upcoming-changes.md](upcoming-changes.md) holds the phases, the stack research and
-the decisions. Add the build and test commands here in the phase that creates them.
+The stack is proven. [upcoming-changes.md](upcoming-changes.md) holds the phases, the stack research, the
+decisions and the results so far.
 
 ## Environment
 
 Building GDAL and PROJ from source needs more than Rust: a C++ compiler, CMake 3.22.1 or later, and the `sqlite3`
 command on `PATH`. On Windows, use the MSVC Rust toolchain with the Visual Studio Build Tools (C++ workload).
+
+```
+cargo xtask fetch                            # once: downloads GDAL's source archive
+cargo build --release
+cargo nextest run
+cargo clippy --all-targets -- -D warnings
+cargo fmt --all --check
+cargo deny check
+```
+
+The first build of each profile compiles GDAL and takes minutes; later ones take seconds.
+
+Linux builds and tests run in a container of the oldest supported system, from PowerShell or bash at the repo root:
+
+```
+docker build -t geotiffication-build:el9 docker/build-el9
+docker run --rm -v "${PWD}:/src:ro" -v geotiffication-cargo-el9:/cache geotiffication-build:el9 cargo nextest run --release --locked
+```
+
+After a change to the app, use the `check-window` skill: the tests draw without a real window and miss driver crashes.
+
+## Structure
+
+- `crates/core`: the engine. No GDAL types in its public API.
+- `crates/geotiffication`: the program: command line (`main.rs`, `info.rs`) and window (`app.rs`).
+- `crates/gdal-src`: builds GDAL's official release and replaces the crates.io package of that name. To update GDAL,
+  change the version and checksum in its `archive.rs`.
+- `crates/test-files`: writes the synthetic GeoTIFFs the tests use.
+- `crates/xtask`: development commands.
+- `cmake/toolchain.cmake`: settings for every C and C++ library, read through `.cargo/config.toml`.
 
 ## Rules for this repo
 

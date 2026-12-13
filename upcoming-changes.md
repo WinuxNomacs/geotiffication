@@ -4,33 +4,35 @@
 
 **Up next**
 
-1. Proof of the stack: one program, on Windows and Linux, that opens a GeoTIFF with nothing else installed
+1. Core library and CLI: open and inspect
 
 **Then**
 
-2. Core library and CLI: open and inspect
-3. Viewer
-4. Analysis
-5. Editing and safe writes
+2. Viewer
+3. Analysis
+4. Editing and safe writes
 
 **Later**
 
-6. Projects: several layers saved together
-7. Python SDK
-8. Packaging and first release (Windows, Linux)
-9. macOS
-10. Remote files (cloud-optimized GeoTIFF over HTTP)
+5. Projects: several layers saved together
+6. Python SDK
+7. Packaging and first release (Windows, Linux)
+8. macOS
+9. Remote files (cloud-optimized GeoTIFF over HTTP)
 
 **Done**
 
+- Proof of the stack (2026-12-12): one program, on Windows and Linux, that opens a GeoTIFF with nothing else installed.
+  Code in `crates/`, tests in `crates/core/tests` and `crates/geotiffication/tests`, results
+  [below](#done-proof-of-the-stack).
 - Project setup and stack research (2026-12-12): this file, `CLAUDE.md`, `README.md`.
 
-The order and content of phases 2 to 10 are a proposal. Each is planned with the user before it is built.
+The order and content of the open phases are a proposal. Each is planned with the user before it is built.
 
 ## Stack: Rust or Go
 
-**Decided by the user, 2026-12-12: Rust**, with GDAL and PROJ compiled into the program and egui for the app. Phase 1
-has to prove it before anything is built on top.
+**Decided by the user, 2026-12-12: Rust**, with GDAL and PROJ compiled into the program and egui for the app. The
+proof of the stack passed on both systems the same day.
 
 ### Why
 
@@ -78,22 +80,17 @@ UI.
 ### Alternatives to bundling GDAL
 
 - **Pure Rust (`geotiff-rust` and `proj4rs`):** smaller, faster to build, no C++. The codec is under a year old with
-  one author, and `proj4rs` does not cover the full feature set of PROJ. This is the fallback if phase 1 fails.
+  one author, and `proj4rs` does not cover the full feature set of PROJ. This was the fallback if the proof had failed.
 - **Our own codec:** full control and no outside debt, but the cost is in the long tail of real files (compressions,
   predictors, odd CRS keys), which GDAL already handles. Not recommended now. Keeping the engine behind the core
   library's own types leaves this open.
 
-### Risks phase 1 must settle
+### Risks the proof had to settle
 
-- **The released `gdal` 0.19.0 cannot take a patched SQLite.** It requires `libsqlite3-sys` below 0.36, and
-  RUSTSEC-2026-0459 (medium, local: a crafted database with its `-wal` file can leak memory) is fixed in 0.39. The
-  `gdal` development branch (`master`) allows the fix and moves to GDAL 3.13 and PROJ 9.9, but is unreleased. Proposal: pin an exact
-  commit of it, and return to a release when one includes it. Commit `0fbbd03b08` (2026-12-11) is the latest whose
-  CI passed in full, static builds on all three systems included. Leave GDAL's SQLite and GeoPackage drivers out, so
-  that only PROJ's own database is opened.
-- The last `gdal` release is a year old, and GDAL parses untrusted files. Decide how we follow GDAL's fixes.
+- **Following security fixes.** The `gdal` crate's own bundled build lags behind GDAL and is held to a SQLite with
+  RUSTSEC-2026-0459. Settled by building GDAL ourselves (see the proof of the stack). Someone still has to watch GDAL's releases.
 - Building needs more than Rust: a C++ compiler, CMake, and the `sqlite3` command, which upstream's CI installs to
-  build PROJ. That CI also sets `CMAKE_POLICY_VERSION_MINIMUM=3.5`.
+  build PROJ.
 - Build time and program size with GDAL inside are unknown: measure them.
 - On Windows one program is either a console or a windowed one. Starting the app must not flash a console, and the CLI
   must still print and return exit codes.
@@ -102,12 +99,13 @@ UI.
 - Upstream's CI config does not cover 64-bit ARM Linux, so treat it as untested.
 - GEOS is LGPL, and linking it statically affects the program's licence. Leave it out unless a feature needs it.
 
-## Phase 1: proof of the stack
+## Done: proof of the stack
 
 **Goal:** show that the recommended stack delivers the one-file promise, or find out cheaply that it does not.
 
 **Build:** a Cargo workspace with a core library and one program. `geotiffication info <file>` prints size, bands,
-type, CRS and bounds. `geotiffication` with no arguments opens a window that shows the file.
+type, CRS and bounds. `geotiffication view <file>` opens a window that shows it. With no arguments (as when
+double-clicked) the window opens empty and accepts a dropped file.
 
 **Passes when, on both Windows and Linux:**
 
@@ -120,39 +118,132 @@ type, CRS and bounds. `geotiffication` with no arguments opens a window that sho
 
 **If it fails:** try the pure Rust alternative against the same list before reconsidering Go.
 
-**To decide with the user before building:**
+**Order of work** (each step can stop the phase early):
 
-- Oldest Linux to support. Proposal: Ubuntu 22.04 (glibc 2.35). The program runs on that version and newer.
-- Where Linux builds run. Proposal: a container of that oldest version, so the glibc limit holds by construction and
-  the developer's own Linux needs no extra packages.
-- Editor setup. Proposal: recommend the `rust-analyzer` extension in a committed `.vscode/extensions.json`.
+1. Build GDAL on Windows with only the GeoTIFF driver and its codecs. Print the GDAL version and reproject one point.
+   This is the riskiest step, so it comes first.
+2. The same in the Linux container, then run the result in a bare container.
+3. `info`, with the codec and malformed-file tests.
+4. The window, then console behaviour on Windows. Candidates to try: a console program that detaches its console, a
+   windowed program that attaches to its parent's, and the manifest setting for console allocation.
+5. Measure, record, decide go or no-go with the user.
+
+**Layout:** `crates/core` (the engine; no GDAL types in its public API, so the engine can be replaced) and
+`crates/geotiffication` (the program: CLI and app).
+
+**Decided 2026-12-12:**
+
+- Oldest Linux: glibc 2.34 (RHEL and AlmaLinux 9, Ubuntu 22.04, Debian 12 and newer).
+- Linux builds run in an AlmaLinux 9 container (security updates until May 2032, against about June 2027 for Ubuntu
+  22.04). The finished program is opened in WSL to check the window; WSL already has the graphics libraries.
+- The editor recommends `rust-analyzer` and CodeLLDB (debugging).
+
+**Tools, vetted 2026-12-12:**
+
+| Tool | Version, date | Use |
+|---|---|---|
+| `cargo-deny` | 0.22.3, 2026-12-03 | Fails on a dependency with a security advisory or an unwanted licence |
+| `cargo-nextest` | 0.9.152, 2026-11-13 | Runs each test in its own process with a timeout, so a crash in GDAL's C++ fails one test, not the run |
+| `rasterio` | 1.5.2, 2026-09-30 | An independent GDAL to check results against. Run through `uv`, never shipped |
+
+Left out: `sccache` (until build times are measured), `cargo-audit` (`cargo-deny` covers it) and the Even Better TOML
+extension (last published 2024-12).
+
+**Step 1 results (Windows, 2026-12-12): passed.**
+
+- One 33 MB program with GDAL 3.13.1 and PROJ inside. It needs only DLLs that come with Windows.
+- EPSG:4326 to EPSG:32631 matches PROJ 9.8.1 (pyproj) within a millimetre, also with every `proj.db` on the disk hidden.
+- Clean release build: 4 min 11 s on 20 threads. After a change to our code: under 3 s.
+- The C++ runtime has to be static on both sides: `.cargo/config.toml` for Rust, `cmake/toolchain.cmake` for the C
+  and C++ libraries.
+
+**Where GDAL comes from (decided 2026-12-12):** the released `gdal` 0.19.0, with a `gdal-src` of our own patched in
+(`crates/gdal-src`). It builds GDAL's official release archive, which `cargo xtask fetch` downloads and checks. The first
+try, a pinned commit of `gdal`, could not be fetched on Windows without Git's `core.longpaths`, had no ZSTD, and lacked
+the fixes for corrupted GeoTIFFs in GDAL 3.13.2 to 3.13.4.
+
+**Step 2 results (Windows and Linux, 2026-12-12): passed.**
+
+| | Windows | Linux |
+|---|---|---|
+| Program size | 33 MB | 20 MB |
+| Clean release build, 20 threads | 4 min 26 s | 2 min 46 s |
+| Needs from the system | Windows' own DLLs | glibc 2.34, `libgcc_s` |
+
+- The Linux program is built on AlmaLinux 9 and runs in bare AlmaLinux 9 and Ubuntu 24.04 containers with no network.
+- GDAL reports LZW, Deflate, PackBits, JPEG, ZSTD and LERC. Reading files in them is tested in step 3.
+- PROJ and GDAL use only their embedded data. A broken `proj.db` named by `PROJ_DATA`, or lying in the current folder, is
+  ignored (tested).
+
+**Step 3 results (Windows and Linux, 2026-12-12): passed.**
+
+- `geotiffication info <file>` describes a file. Exit codes: 0 for success, 1 for a failure, 2 for a wrong command line.
+- Every pixel reads back exactly in all eight lossless compressions, and files written by rasterio (GDAL 3.12.2) are
+  described correctly.
+- Damaged and truncated files give one error line: no crash and no hang in about 9,000 damaged variants, the slowest
+  0.6 s. A file claiming 2,000,000,000 pixels a side is refused before memory is reserved.
+- Not supported by this build: WebP, LZMA and JPEG XL compression, each of which needs one more library. Such a file
+  gives an error that names the codec (seen with WebP). Decide with the user when planning the CLI.
+
+**Step 4 results (Windows 11 and WSL, 2026-12-12): passed.**
+
+- `view <file>` and the empty window work, and closing them gives exit code 0. Files are read on their own thread.
+- Windows: no console appears when the program is started from the desktop, and commands still print and return exit codes
+  in a terminal. `windows.manifest` does this on Windows 11 24H2 and later. Earlier versions use a fallback in
+  `console.rs`, which has not been tried on such a system.
+- **The first version crashed on start, inside AMD's OpenGL driver**, with every automated test passing. egui starts all
+  graphics systems by default; each works alone on that laptop, together they crash. On Windows only DirectX 12 is used
+  now. The skill `.claude/skills/check-window` repeats the check of the real window.
+- Linux: without a display, `view` gives one error line and exit code 1.
+
+**Final measurements, with the app (20 threads):**
+
+| | Windows | Linux |
+|---|---|---|
+| Program size | 49 MB | 53 MB |
+| Clean release build | 6 min 15 s | 3 min 46 s |
+| Build after a change to our code | under 4 s | not measured |
+| Window open | 0.7 s | not measured |
+
+Not checked: a Windows machine without developer tools (only the list of system DLLs was), Linux desktops other than
+WSL, and dropping a file with a real mouse (the test does it inside the program).
+
+Still open:
+
+- No "Open file" button yet, and a hole without data looks like a dark area (viewer).
+- The program carries egui's fonts and other libraries whose notices must ship with it (packaging).
+- PROJ can no longer read datum grids from disk, so conversions that need one (such as NAD27) can be less
+  accurate. Decide with the user before the editing phase how to offer grids.
+- Error messages inside the program hold source paths from the build machine. Release builds must not run in a folder
+  with a personal name (packaging).
 
 **Windows tools checked 2026-12-12:** Rust 1.100.1, Visual Studio Build Tools 18.13 (MSVC 19.52), CMake 4.4.4 and
-SQLite 3.55.0 compile and run small Rust and C++ programs. GDAL itself has not been built with them yet.
+SQLite 3.55.0.
 
-## Phases 2 to 10: proposed content
+## Open phases: proposed content
 
-2. **Core library and CLI.** `info`, `stats` and `validate`, with readable and JSON output and documented exit codes.
-3. **Viewer.** Pan and zoom on files larger than memory, overviews, band choice, stretch, colour maps, nodata, and the
+1. **Core library and CLI.** `info`, `stats` and `validate`, with readable and JSON output and documented exit codes.
+2. **Viewer.** Pan and zoom on files larger than memory, overviews, band choice, stretch, colour maps, nodata, and the
    value and coordinates under the cursor.
-4. **Analysis.** Histogram, profile along a line, band maths, hillshade, slope and aspect, zonal statistics.
-5. **Editing and safe writes.** Metadata, CRS and nodata; crop, resample and reproject; pixel edits with undo; COG
+3. **Analysis.** Histogram, profile along a line, band maths, hillshade, slope and aspect, zonal statistics.
+4. **Editing and safe writes.** Metadata, CRS and nodata; crop, resample and reproject; pixel edits with undo; COG
    output.
-6. **Projects.** Several rasters with their order, styling and view saved in one file. The format is open.
-7. **Python SDK.** The core library is the Rust SDK from phase 2, with an API kept easy to wrap. This phase adds the
+5. **Projects.** Several rasters with their order, styling and view saved in one file. The format is open.
+6. **Python SDK.** The core library is the Rust SDK from phase 1, with an API kept easy to wrap. This phase adds the
    Python package.
-8. **Packaging and first release.** Downloads, checksums, signing and the release workflow. Signing can cost money, and
+7. **Packaging and first release.** Downloads, checksums, signing and the release workflow. Signing can cost money, and
    workflows need the user's approval.
-9. **macOS.** Needs a Mac to check the app by hand.
-10. **Remote files.** Reading by HTTP range. Needs limits on where it may connect, since a file or project could name
+8. **macOS.** Needs a Mac to check the app by hand.
+9. **Remote files.** Reading by HTTP range. Needs limits on where it may connect, since a file or project could name
     an internal address.
 
 ## Open decisions
 
-- What a "project" contains (phase 6).
+- What a "project" contains (phase 5).
 
 ## Decisions
 
 - 2026-12-12: Rust with GDAL built in, over Rust without GDAL and Go with GDAL.
 - 2026-12-12: the SDK serves Rust first, then Python.
 - 2026-12-12: licensed under MIT or Apache-2.0, at the user's choice.
+- 2026-12-12: go ahead with this stack; the proof passed its checks on Windows and Linux.
