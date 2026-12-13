@@ -3,11 +3,11 @@
 use std::collections::HashMap;
 
 use eframe::egui::{self, Color32, DragAndDrop, Id, RichText, Ui};
-use geotiffication_core::{Crs, LayerData, LayerId, Map, RasterInfo};
+use geotiffication_core::{Crs, LayerData, LayerId, Map, RasterInfo, Style};
 
 use super::jobs::Build;
 use super::panels::name;
-use super::{Overviews, Shown};
+use super::{Overviews, Shown, legend};
 
 /// What the user asked for. Done once the panels are drawn.
 pub enum Action {
@@ -21,6 +21,11 @@ pub enum Action {
     ChooseCrs,
     UseCrs(Crs),
     GiveUpOpening,
+    /// Opens the panel with the style of a layer.
+    ShowStyle(LayerId),
+    ChangeStyle(LayerId, Style),
+    /// Finds the ranges of a layer again, in what the map shows now.
+    LookAgain(LayerId),
 }
 
 /// The layer whose name is being changed, and the new name.
@@ -90,6 +95,7 @@ impl Panel<'_> {
                     for (text, action) in [
                         ("Zoom to layer", Some(Action::ZoomTo(id))),
                         ("Actual size", Some(Action::ActualSize(id))),
+                        ("Style", Some(Action::ShowStyle(id))),
                         ("Move up", up),
                         ("Move down", down),
                         ("Reload", Some(Action::Reload(id))),
@@ -119,10 +125,11 @@ impl Panel<'_> {
         if ui.add(slider).on_hover_text("Opacity").changed() {
             layer.opacity = percent / 100.0;
         }
-        if let LayerData::Raster(info) = &layer.data {
-            let text = RichText::new(summary(info)).weak().small();
+        if let LayerData::Raster(raster) = &layer.data {
+            let text = RichText::new(summary(&raster.info)).weak().small();
             ui.add(egui::Label::new(text).wrap())
-                .on_hover_text(info.path.display().to_string());
+                .on_hover_text(raster.info.path.display().to_string());
+            legend::show(ui, raster);
         }
         if let Some(shown) = self.shown.get(&id) {
             self.notes(ui, id, shown, has_map_crs);
@@ -269,7 +276,7 @@ fn show_name(ui: &mut Ui, id: LayerId, layer_name: &mut String, renaming: &mut R
     }
 }
 
-fn note(ui: &mut Ui, text: &str) {
+pub fn note(ui: &mut Ui, text: &str) {
     ui.add(egui::Label::new(RichText::new(text).small()).wrap());
 }
 

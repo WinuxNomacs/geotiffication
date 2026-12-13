@@ -10,7 +10,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
-use geotiffication_core::{Area, Crs, LayerId, Look, Picture, PlacedRaster, TemporaryOverviews};
+use geotiffication_core::{Area, Crs, LayerId, Picture, PlacedRaster, Style, TemporaryOverviews};
 
 /// The side of a tile, in pixels.
 pub const TILE: usize = 512;
@@ -37,12 +37,21 @@ pub struct Wanted {
     pub area: Area,
 }
 
-/// How to read and draw a layer. A change gets a new number, so that what was drawn before can be told apart.
+/// Tells what was drawn before a change from what was drawn after it. Each change gets a higher number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Version {
+    /// The file is opened again when this changes.
+    pub file: u64,
+    /// The file stays open when only this changes, with what has been read of it.
+    pub style: u64,
+}
+
+/// How to read and draw a layer.
 pub struct Source {
-    pub number: u64,
+    pub version: Version,
     pub file: PathBuf,
     pub overviews: Option<Arc<TemporaryOverviews>>,
-    pub look: Look,
+    pub style: Style,
     pub map: Option<Crs>,
     /// The file is stored in wide blocks, such as whole rows. Each is decoded whole, so neighbours are drawn together.
     pub has_wide_blocks: bool,
@@ -51,7 +60,7 @@ pub struct Source {
 pub struct Drawn {
     pub key: TileKey,
     /// Of the [`Source`] it was drawn from.
-    pub number: u64,
+    pub version: Version,
     pub result: Result<Picture, String>,
 }
 
@@ -186,7 +195,8 @@ impl Closer {
 }
 
 struct Open {
-    source: Arc<Source>,
+    /// As in [`Version`].
+    file: u64,
     raster: PlacedRaster,
 }
 
@@ -202,7 +212,7 @@ fn work(shared: &Shared, sender: &Sender<Drawn>, context: &egui::Context, draw: 
                 state
                     .sources
                     .get(layer)
-                    .is_none_or(|source| source.number != open.source.number)
+                    .is_none_or(|source| source.version.file != open.file)
             };
             let old: Vec<LayerId> = open
                 .iter()
@@ -280,7 +290,7 @@ fn work(shared: &Shared, sender: &Sender<Drawn>, context: &egui::Context, draw: 
             // Fails only when the window is gone.
             let _ = sender.send(Drawn {
                 key: tile.key,
-                number: source.number,
+                version: source.version,
                 result,
             });
         }
@@ -344,8 +354,8 @@ fn draw(
         let raster = super::open_raster(&source.file, source.overviews.as_deref())?;
         let raster =
             PlacedRaster::new(raster, source.map.as_ref()).map_err(|error| error.to_string())?;
-        let source = source.clone();
-        place.insert(Open { source, raster });
+        let file = source.version.file;
+        place.insert(Open { file, raster });
     }
     let raster = &open[&layer].raster;
     let area = tiles
@@ -354,7 +364,7 @@ fn draw(
         .reduce(|all, area| all.with(&area))
         .expect("there is a tile");
     let drawing = raster
-        .draw(&source.look, area, TILE * tiles.len(), TILE)
+        .draw(&source.style, area, TILE * tiles.len(), TILE)
         .map_err(|error| error.to_string())?;
     if tiles.len() == 1 {
         return Ok(vec![drawing.picture]);
@@ -379,9 +389,15 @@ fn draw(
 
 #[cfg(test)]
 mod tests {
-    use geotiffication_core::Raster;
+    use geotiffication_core::{LayerData, Map, Raster, RasterLayer};
 
     use super::*;
+
+    fn layer(raster: &Raster) -> LayerId {
+        let (info, style) = (raster.info().clone(), raster.first_style().unwrap());
+        let data = LayerData::Raster(Box::new(RasterLayer { info, style }));
+        Map::default().add("map", data)
+    }
 
     #[test]
     fn a_panic_while_drawing_is_reported_and_the_next_tile_is_drawn() {
@@ -394,13 +410,10 @@ mod tests {
             assert!(tiles[0].key.x != 0, "on purpose");
             pictures
         });
-        let layer = geotiffication_core::Map::default().add(
-            "map",
-            geotiffication_core::LayerData::Raster(Box::new(raster.info().clone())),
-        );
+        let layer = layer(&raster);
         let source = Source {
-            number: 1,
-            look: raster.look().unwrap(),
+            version: Version { file: 1, style: 1 },
+            style: raster.first_style().unwrap(),
             file,
             overviews: None,
             map: None,
@@ -436,17 +449,14 @@ mod tests {
         test_files::write_large(&file);
         let raster = Raster::open(&file).unwrap();
         let source = Arc::new(Source {
-            number: 1,
-            look: raster.look().unwrap(),
+            version: Version { file: 1, style: 1 },
+            style: raster.first_style().unwrap(),
             file,
             overviews: None,
             map: None,
             has_wide_blocks: true,
         });
-        let layer = geotiffication_core::Map::default().add(
-            "large",
-            geotiffication_core::LayerData::Raster(Box::new(raster.info().clone())),
-        );
+        let layer = layer(&raster);
         let side = TILE as f64;
         let tile = |x: i64| Wanted {
             key: TileKey {

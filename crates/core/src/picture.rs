@@ -1,7 +1,8 @@
 use std::iter;
 
-use crate::error::{Error, Result};
-use crate::raster::{BandInfo, Raster, Window};
+use crate::error::Result;
+use crate::raster::{Raster, Window};
+use crate::style::{MIDDLE, Style};
 
 /// A raster made ready for the screen.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -12,79 +13,17 @@ pub struct Picture {
     pub rgba: Vec<u8>,
 }
 
-/// How the values of a raster become colours. Bands are counted from 1.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Look {
-    /// Three 8-bit bands, as red, green and blue.
-    Colour([usize; 3]),
-    /// One band in grey, from `low` in black to `high` in white.
-    Grey { band: usize, low: f64, high: f64 },
-}
-
-/// Enough pixels to find the range of values in.
-const RANGE_SIDE: usize = 1024;
-
 /// The most pixels worth decoding for one picture. More than this takes over a second, so samples have to do.
 pub(crate) const MAX_DECODED: usize = 32 * 1024 * 1024;
 
 /// The side of the square read for each sample.
 const PATCH_SIDE: usize = 32;
 
-impl Look {
-    fn bands(&self) -> &[usize] {
-        match self {
-            Look::Colour(bands) => bands,
-            Look::Grey { band, .. } => std::slice::from_ref(band),
-        }
-    }
-}
-
 impl Raster {
-    /// A look that suits the file: three or more 8-bit bands in colour, anything else by its first band in grey, from its
-    /// lowest value to its highest. In a large file without overviews the range comes from samples, and in a damaged one
-    /// from those that can be read.
-    pub fn look(&self) -> Result<Look> {
-        let info = self.info();
-        let mut candidates = (1..=info.bands.len()).filter(|&band| info.opacity_band != Some(band));
-        let Some(first) = candidates.next() else {
-            return Err(Error::new("the file has no bands to show"));
-        };
-        if let (Some(second), Some(third)) = (candidates.next(), candidates.next()) {
-            let bands = [first, second, third];
-            if bands
-                .iter()
-                .all(|&band| info.bands[band - 1].data_type == "Byte")
-            {
-                return Ok(Look::Colour(bands));
-            }
-        }
-
-        let (whole, width, height) = self.reduced(RANGE_SIDE);
-        let mut range = Range::default();
-        let is_quick = self.decoded_pixels(whole, width, height) <= MAX_DECODED;
-        if !is_quick || range.add(self, first, whole, width, height).is_err() {
-            let (mut any_read, mut problem) = (false, None);
-            for patch in self.patches(whole, MAX_DECODED) {
-                match range.add(self, first, patch, patch.width, patch.height) {
-                    Ok(()) => any_read = true,
-                    Err(error) => problem = Some(error),
-                }
-            }
-            if let (false, Some(problem)) = (any_read, problem) {
-                return Err(problem);
-            }
-        }
-        Ok(Look::Grey {
-            band: first,
-            low: range.low,
-            high: range.high,
-        })
-    }
-
-    /// Draws the whole raster so that its longer side is at most `longest_side` pixels.
+    /// Draws the whole raster in its first style, so that its longer side is at most `longest_side` pixels.
     pub fn picture(&self, longest_side: usize) -> Result<Picture> {
         let (whole, width, height) = self.reduced(longest_side);
-        self.draw_window(&self.look()?, whole, width, height)
+        self.draw_window(&self.first_style()?, whole, width, height)
     }
 
     /// The whole raster, and the size that brings its longer side down to `longest_side` pixels.
@@ -111,34 +50,44 @@ impl Raster {
     /// Draws part of the raster in `width` by `height` pixels.
     pub(crate) fn draw_window(
         &self,
-        look: &Look,
+        style: &Style,
         window: Window,
         width: usize,
         height: usize,
     ) -> Result<Picture> {
-        let values = look
+        style.check(self.info())?;
+        let values = style
             .bands()
-            .iter()
-            .map(|&band| self.read(band, window, width, height))
+            .into_iter()
+            .map(|band| self.read(band, window, width, height))
             .collect::<Result<Vec<_>>>()?;
         let opacity = self.opacity(window, width, height)?;
-        Ok(self.paint(look, &values, opacity.as_deref(), width, height))
+        Ok(self.paint(style, &values, opacity.as_deref(), width, height))
     }
 
     /// Draws part of the raster roughly, from samples: one colour for each, in as many as can be read quickly.
-    pub(crate) fn draw_roughly(&self, look: &Look, window: Window) -> Result<Picture> {
+    pub(crate) fn draw_roughly(&self, style: &Style, window: Window) -> Result<Picture> {
+        style.check(self.info())?;
+        let bands = style.bands();
         let patches = self.patches(window, MAX_DECODED / 8);
         let (columns, rows) = (patches.columns, patches.rows);
-        let mut values = vec![Vec::with_capacity(columns * rows); look.bands().len()];
+        let mut values = vec![Vec::with_capacity(columns * rows); bands.len()];
         let mut opacities = Vec::with_capacity(columns * rows);
         for patch in patches {
             let (width, height) = (patch.width, patch.height);
             let opacity = self.opacity(patch, width, height)?;
             let seen = |index: usize| opacity.as_ref().map_or(1.0, |opacity| opacity[index]);
-            for (&band, means) in look.bands().iter().zip(&mut values) {
+            for (&band, means) in bands.iter().zip(&mut values) {
                 let info = &self.info().bands[band - 1];
+                let pixels = self.read(band, patch, width, height)?;
+                if matches!(style, Style::Palette { .. }) {
+                    // Between two entries of a palette lies no meaning.
+                    let middle = height / 2 * width + width / 2;
+                    means.push(pixels[middle]);
+                    continue;
+                }
                 let (mut sum, mut count) = (0.0, 0.0);
-                for (index, value) in self.read(band, patch, width, height)?.iter().enumerate() {
+                for (index, value) in pixels.iter().enumerate() {
                     if seen(index) > 0.0 && !info.is_missing(*value) {
                         sum += value;
                         count += 1.0;
@@ -149,12 +98,12 @@ impl Raster {
             let pixels = width * height;
             opacities.push((0..pixels).map(seen).sum::<f64>() / pixels as f64);
         }
-        Ok(self.paint(look, &values, Some(&opacities), columns, rows))
+        Ok(self.paint(style, &values, Some(&opacities), columns, rows))
     }
 
     fn paint(
         &self,
-        look: &Look,
+        style: &Style,
         values: &[Vec<f64>],
         opacity: Option<&[f64]>,
         width: usize,
@@ -167,22 +116,43 @@ impl Raster {
                 pixel[3] = (opacity * 255.0).round() as u8;
             }
         }
-        for (channel, (&band, values)) in iter::zip(look.bands(), values).enumerate() {
-            let band: &BandInfo = &self.info().bands[band - 1];
-            for (pixel, &value) in iter::zip(&mut *pixels, values) {
-                if band.is_missing(value) {
-                    pixel[3] = 0;
-                }
-                match look {
-                    Look::Colour(_) => pixel[channel] = value as u8,
-                    Look::Grey { low, high, .. } => {
-                        let level = if high > low {
-                            ((value - low) / (high - low) * 255.0).round() as u8
-                        } else {
-                            128
-                        };
-                        pixel[..3].fill(level);
+        for (index, (band, values)) in iter::zip(style.bands(), values).enumerate() {
+            let band = &self.info().bands[band - 1];
+            let mut paint = |colour: &dyn Fn(&mut [u8; 4], f64)| {
+                for (pixel, &value) in iter::zip(&mut *pixels, values) {
+                    if band.is_missing(value) {
+                        pixel[3] = 0;
+                    } else {
+                        colour(pixel, value);
                     }
+                }
+            };
+            let range = style
+                .channels()
+                .get(index)
+                .and_then(|channel| channel.range);
+            let level = |value: f64| range.map_or(MIDDLE, |range| range.level(value));
+            match style {
+                Style::Colour(_) => paint(&|pixel, value| pixel[index] = level(value)),
+                Style::Ramp {
+                    ramp, is_reversed, ..
+                } => {
+                    let colours = ramp.colours();
+                    let turned = if *is_reversed { 255 } else { 0 };
+                    paint(&|pixel, value| {
+                        let colour = colours[usize::from(level(value) ^ turned)];
+                        pixel[..3].copy_from_slice(&colour);
+                    });
+                }
+                Style::Palette { .. } => {
+                    let palette = band.palette.as_deref().unwrap_or_default();
+                    paint(&|pixel, value| match palette.get(value as usize) {
+                        Some([red, green, blue, opacity]) if value >= 0.0 => {
+                            let seen = u16::from(pixel[3]) * u16::from(*opacity);
+                            *pixel = [*red, *green, *blue, (seen / 255) as u8];
+                        }
+                        _ => pixel[3] = 0,
+                    });
                 }
             }
         }
@@ -215,7 +185,7 @@ impl Raster {
 
     /// Small squares spread evenly over `window`, each inside one block, so that at most `decoded` pixels have to be
     /// decoded for all of them.
-    fn patches(&self, window: Window, decoded: usize) -> Patches {
+    pub(crate) fn patches(&self, window: Window, decoded: usize) -> Patches {
         let (block_width, block_height) = self
             .info()
             .bands
@@ -233,48 +203,8 @@ impl Raster {
     }
 }
 
-/// The lowest and highest value that can be seen.
-struct Range {
-    low: f64,
-    high: f64,
-}
-
-impl Default for Range {
-    fn default() -> Self {
-        Range {
-            low: f64::INFINITY,
-            high: f64::NEG_INFINITY,
-        }
-    }
-}
-
-impl Range {
-    fn add(
-        &mut self,
-        raster: &Raster,
-        band: usize,
-        window: Window,
-        width: usize,
-        height: usize,
-    ) -> Result<()> {
-        let values = raster.read(band, window, width, height)?;
-        let opacity = raster.opacity(window, width, height)?;
-        let info = &raster.info().bands[band - 1];
-        for (index, &value) in values.iter().enumerate() {
-            let hidden = opacity
-                .as_ref()
-                .is_some_and(|opacity| (opacity[index] * 255.0).round() == 0.0);
-            if !hidden && !info.is_missing(value) {
-                self.low = self.low.min(value);
-                self.high = self.high.max(value);
-            }
-        }
-        Ok(())
-    }
-}
-
 /// Row by row, from the top left.
-struct Patches {
+pub(crate) struct Patches {
     window: Window,
     columns: usize,
     rows: usize,

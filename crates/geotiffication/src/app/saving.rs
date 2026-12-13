@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use geotiffication_core::{Area, Crs, Drawn, Look, PlacedRaster, TemporaryOverviews, draw_map};
+use geotiffication_core::{Area, Crs, Drawn, PlacedRaster, Style, TemporaryOverviews, draw_map};
 
 use super::view::View;
 
@@ -20,7 +20,7 @@ pub struct Order {
 pub struct Part {
     pub file: PathBuf,
     pub overviews: Option<Arc<TemporaryOverviews>>,
-    pub look: Look,
+    pub style: Style,
     pub opacity: f32,
 }
 
@@ -70,7 +70,7 @@ pub fn save(order: &Order, file: &Path, overwrite: bool) -> Result<String, Strin
         .zip(&rasters)
         .map(|(part, raster)| Drawn {
             raster,
-            look: &part.look,
+            style: &part.style,
             opacity: part.opacity,
         })
         .collect();

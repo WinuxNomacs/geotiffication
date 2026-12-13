@@ -96,7 +96,7 @@ impl Raster {
     }
 }
 
-fn short(text: &str) -> Option<String> {
+pub(crate) fn short(text: &str) -> Option<String> {
     let text = printable(text);
     match text.char_indices().nth(LONGEST_TEXT) {
         _ if text.is_empty() => None,

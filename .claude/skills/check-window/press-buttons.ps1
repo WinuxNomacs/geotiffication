@@ -25,9 +25,13 @@ public static class Shot {
       if (s.ToString() == "Edit" && IsWindowVisible(c)) { field = c; return false; } return true; }, IntPtr.Zero);
     if (field == IntPtr.Zero) return false;
     SendMessage(field, 0xC, IntPtr.Zero, file); PostMessage(d, 0x111, (IntPtr)1, IntPtr.Zero); return true; }
+  [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr h, ref Point p);
+  public static Point Inside(IntPtr h, int x, int y) { var p = new Point(x, y); ScreenToClient(h, ref p); return p; }
   public static void Move(IntPtr h, int x, int y) { PostMessage(h, 0x200, IntPtr.Zero, (IntPtr)((y << 16) | x)); }
+  // While the real mouse is elsewhere, Windows says right after a movement that the mouse has left the window, which ends a
+  // click. So everything is sent at once.
   public static void Click(IntPtr h, int x, int y) { var at = (IntPtr)((y << 16) | x);
-    PostMessage(h, 0x201, (IntPtr)1, at); System.Threading.Thread.Sleep(40); PostMessage(h, 0x202, IntPtr.Zero, at); }
+    Move(h, x, y); PostMessage(h, 0x201, (IntPtr)1, at); PostMessage(h, 0x202, IntPtr.Zero, at); }
   public static void Save(IntPtr h, string p) { R r; GetWindowRect(h, out r);
     using (var b = new Bitmap(r.Rt - r.L, r.B - r.T)) { using (var g = Graphics.FromImage(b)) { IntPtr dc = g.GetHdc(); PrintWindow(h, dc, 2); g.ReleaseHdc(dc); } b.Save(p); } }
 }
@@ -41,10 +45,17 @@ while($p.MainWindowTitle -ne 'geotiffication' -and $clock.ElapsedMilliseconds -l
 $h=$p.MainWindowHandle; $w=$A::FromHandle($h)
 function Find($n){ $c=New-Object Windows.Automation.PropertyCondition($A::NameProperty,$n); for($i=0;$i -lt 40;$i++){ $e=$w.FindFirst($T::Descendants,$c); if($e){return $e}; Start-Sleep -Milliseconds 100 }; throw "not found: $n" }
 function Press($n){ $e=Find $n; $toggle=$null; if($e.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern,[ref]$toggle)){$toggle.Toggle()}else{$e.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}; "pressed $n"; Start-Sleep -Milliseconds 700 }
-function Click($x,$y){ [Shot]::Move($h,$x,$y); Start-Sleep -Milliseconds 100; [Shot]::Click($h,$x,$y); Start-Sleep -Milliseconds 700 }
+function ClickOn($e){ $r=$e.Current.BoundingRectangle; $at=[Shot]::Inside($h,[int]($r.X+$r.Width/2),[int]($r.Y+$r.Height/2)); Click $at.X $at.Y }
+# Opens the list behind a label, and chooses from it.
+function Choose($list,$entry){ $type=New-Object Windows.Automation.PropertyCondition($A::ControlTypeProperty,[Windows.Automation.ControlType]::ComboBox)
+  $name=New-Object Windows.Automation.PropertyCondition($A::NameProperty,$list); $both=New-Object Windows.Automation.AndCondition($type,$name)
+  $e=$w.FindFirst($T::Descendants,$both); if(-not $e){throw "no list: $list"}; ClickOn $e
+  [Shot]::Save($h,"$Out\list-$entry.png"); ClickOn (Find $entry); "chose $entry" }
+function Click($x,$y){ [Shot]::Click($h,$x,$y); Start-Sleep -Milliseconds 700 }
 try {
   Start-Sleep -Seconds 2
   Click 1200 700; [Shot]::Save($h,"$Out\values.png"); 'clicked on the map'
+  Press 'More for hills'; Press 'Style'; Choose 'Colours:' 'batlow'; Choose 'Range:' 'Lowest to highest'; [Shot]::Save($h,"$Out\style.png"); Press 'Close the panel Style'
   Press 'Measure area'; Click 900 500; Click 1300 500; Click 1300 800; [Shot]::Move($h,900,800); Start-Sleep -Milliseconds 400
   [Shot]::Save($h,"$Out\area.png"); Press 'Measure area'
   Remove-Item "$Out\saved.png" -ErrorAction SilentlyContinue

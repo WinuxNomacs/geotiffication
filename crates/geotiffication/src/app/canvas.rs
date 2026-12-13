@@ -117,7 +117,7 @@ impl App {
                     layer: layer.id(),
                     extent: shown.position.as_ref().ok()?.extent,
                     opacity: layer.opacity,
-                    number: shown.number,
+                    version: shown.version,
                 })
             })
             .collect();

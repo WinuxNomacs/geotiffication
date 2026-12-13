@@ -6,13 +6,14 @@ use std::path::Path;
 
 use crate::error::{Error, Result};
 use crate::new_file::NewFile;
-use crate::picture::{Look, Picture};
+use crate::picture::Picture;
 use crate::placed::{Area, Drawing, PlacedRaster};
+use crate::style::Style;
 
 /// A raster that is part of the picture.
 pub struct Drawn<'a> {
     pub raster: &'a PlacedRaster,
-    pub look: &'a Look,
+    pub style: &'a Style,
     /// From 0, which is see-through, to 1.
     pub opacity: f32,
 }
@@ -48,7 +49,7 @@ pub fn draw_map(layers: &[Drawn], area: Area, width: usize, height: usize) -> Re
         for layer in layers {
             let drawing = layer
                 .raster
-                .draw(layer.look, part, width, bottom - top)
+                .draw(layer.style, part, width, bottom - top)
                 .map_err(|error| {
                     let file = &layer.raster.raster().info().path;
                     error.context(format_args!("cannot draw {}", file.display()))

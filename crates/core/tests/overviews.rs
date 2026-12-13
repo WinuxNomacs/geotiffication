@@ -49,8 +49,8 @@ fn a_large_raster_gets_overviews_beside_it_and_is_then_drawn_whole() {
     assert!(!raster.needs_overviews() && !raster.has_old_overviews());
     assert_eq!(raster.info().bands[0].overviews, 5);
     let raster = PlacedRaster::new(raster, None).unwrap();
-    let look = raster.raster().look().unwrap();
-    let drawing = raster.draw(&look, raster.extent(), 512, 512).unwrap();
+    let style = raster.raster().first_style().unwrap();
+    let drawing = raster.draw(&style, raster.extent(), 512, 512).unwrap();
     assert!(!drawing.is_rough);
     let opacity = |x: usize, y: usize| drawing.picture.rgba[(y * 512 + x) * 4 + 3];
     assert_eq!(opacity(127, 127), 0);
@@ -133,8 +133,8 @@ fn a_file_that_only_claims_to_be_large_is_refused() {
     assert!(refused.err().unwrap().to_string().contains("almost empty"));
     assert_eq!(names(folder.path()), ["map.tif"]);
     let raster = PlacedRaster::new(raster, None).unwrap();
-    let look = raster.raster().look().unwrap();
-    raster.draw(&look, raster.extent(), 256, 256).unwrap();
+    let style = raster.raster().first_style().unwrap();
+    raster.draw(&style, raster.extent(), 256, 256).unwrap();
 }
 
 /// Takes away the right to write in a folder, and gives it back on drop.
@@ -192,8 +192,8 @@ fn in_a_folder_that_cannot_be_written_they_are_kept_elsewhere_for_a_while() {
     assert_eq!(with.info().compression, raster.info().compression);
     let drawn = |raster: Raster| {
         let raster = PlacedRaster::new(raster, None).unwrap();
-        let look = raster.raster().look().unwrap();
-        raster.draw(&look, raster.extent(), 512, 512).unwrap()
+        let style = raster.raster().first_style().unwrap();
+        raster.draw(&style, raster.extent(), 512, 512).unwrap()
     };
     assert!(drawn(raster).is_rough);
     assert!(!drawn(with).is_rough);

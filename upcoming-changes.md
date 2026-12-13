@@ -8,7 +8,7 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Up next**
 
-1. Styling, in three parts: planned with the user on 2026-12-13, [below](#next-styling)
+1. Styling, parts 2 and 3: classes and relief, then finishing. Planned with the user, [below](#next-styling)
 
 **Then, up to the first release**
 
@@ -31,6 +31,9 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Done**
 
+- Styling, part 1 (2026-12-13): bands, colour ramps, palettes and ranges, the Style panel and the legend. Code in
+  `crates/core/src` (`style.rs`, `ranges.rs`, `ramps.rs`, `picture.rs`) and `crates/geotiffication/src/app` (`styling.rs`,
+  `legend.rs`), tests beside them and in `crates/core/tests/styling.rs`, results [below](#results-of-styling-part-1).
 - Map view, part 2 (2026-12-13): the status bar, the values at a click, measuring, and saving the map as a picture. Code in
   `crates/core/src` (`identify.rs`, `ruler.rs`, `map_picture.rs`) and `crates/geotiffication/src/app`, tests beside them and
   in `crates/core/tests/map_tools.rs`, results [below](#results-of-part-2).
@@ -134,7 +137,7 @@ UI.
 
 **Build, in three parts, each merged when tested:**
 
-Part 1, colours and ranges:
+Part 1, colours and ranges (done):
 
 1. The style belongs to the layer in the core library and replaces `Look`. Every drawing follows it: the window, the saved
    picture and later the command.
@@ -174,6 +177,25 @@ Part 3, finishing:
 | A style changes while tiles are being drawn | Old tiles show until the new ones are ready, and never replace them |
 
 Each row gets a test that makes it happen.
+
+### Results of styling, part 1
+
+Passed on Windows and Linux, 2026-12-13.
+
+- Ranges by percentiles, extremes and standard deviations match numpy, on generated files and on the drone survey's heights.
+- A changed style is drawn without opening the file again: 3 to 5 ms for each tile on one thread. While a slider is dragged,
+  tiles in the styles between are shown too.
+- A file of 10,000 x 10,000 pixels with four 16-bit bands and no overviews gets its first style in 0.2 s. Rasters up to 4
+  million pixels are read whole for a range, larger ones are estimated, and the panel says so.
+- Grey is the first of 16 ramps and not a kind of its own. For differences and for heights around the sea a button puts 0 in
+  the middle.
+- When nearly all pixels have the same value, percentiles would hide the others. Then the lowest and highest values are used.
+- A range from the current view stays while the map moves, until the user asks for it again. Otherwise every move would change
+  the colours and draw everything anew.
+- Of complex numbers only the real part is shown, and the panel says so.
+- Found on the way: a panel that moved to the other side was drawn twice in one frame. Fixed.
+
+Not checked: the Style panel in a real window on Linux.
 
 ### Checked before planning
 

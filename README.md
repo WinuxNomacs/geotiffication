@@ -25,6 +25,10 @@ and made see-through. Layers in other coordinate systems are placed where they b
 - Drag to move, turn the wheel to zoom. The arrow keys, `+`, `-` and Home (show everything) work too.
 - Click to see the values of every layer at that place. "Measure length" and "Measure area" measure on the curved earth, not on
   the flat map. "Save picture" writes what the map shows to a PNG file.
+- "Style" in the "..." menu of a layer opens a panel to choose how it looks: three bands in colour, one band in grey or in
+  one of 15 colour ramps, or the palette of the file. The values at which the first and the last colour begin come from the
+  whole file or from what the map shows, with or without outliers, or are typed in. Below each layer a legend shows what
+  its colours stand for.
 - The bar at the bottom shows where the pointer is, the scale, and the coordinate system, which can be changed there.
 - The panels can float over the map or dock on its left or right side: drag them by their title, or use their "..." menu.
 - A file of 50 million pixels or more gets smaller copies of itself (overviews) the first time it is opened, so that it
@@ -51,5 +55,9 @@ in `target/release`.
 - **Platforms, in order of priority:** Windows and Linux, then macOS.
 
 ## Licence
+
+The colour ramps viridis, magma, inferno and plasma are by Nathaniel Smith and Stefan van der Walt (CC0), the others by Fabio
+Crameri ([Scientific colour maps 9.0.0](https://doi.org/10.5281/zenodo.24343380), MIT). Their notices are in
+[ramps.txt](crates/core/src/ramps.txt).
 
 Licensed under either the [Apache License 2.0](LICENSE-APACHE) or the [MIT licence](LICENSE-MIT), at your option.

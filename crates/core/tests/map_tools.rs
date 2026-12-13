@@ -218,16 +218,16 @@ fn a_damaged_pixel_is_an_error_and_the_others_can_be_read() {
 fn a_large_picture_of_the_map_has_no_seams() {
     let (_folder, path) = file(|path| test_files::write(path, "ZSTD"));
     let raster = placed(&path, None);
-    let look = raster.raster().look().unwrap();
+    let style = raster.raster().first_style().unwrap();
     let area = raster.extent();
     let layers = [Drawn {
         raster: &raster,
-        look: &look,
+        style: &style,
         opacity: 1.0,
     }];
     let (width, height) = (WIDTH * 10, HEIGHT * 10);
     let picture = draw_map(&layers, area, width, height).unwrap().picture;
-    assert!(picture == raster.draw(&look, area, width, height).unwrap().picture);
+    assert!(picture == raster.draw(&style, area, width, height).unwrap().picture);
 }
 
 #[test]
@@ -235,9 +235,9 @@ fn a_picture_of_the_map_holds_its_layers_and_is_see_through_elsewhere() {
     let (_folder, path) = file(test_files::write_world);
     let (_other, hills) = file(|path| test_files::write(path, "ZSTD"));
     let (world, hills) = (placed(&path, Some(32631)), placed(&hills, None));
-    let looks = [
-        world.raster().look().unwrap(),
-        hills.raster().look().unwrap(),
+    let styles = [
+        world.raster().first_style().unwrap(),
+        hills.raster().first_style().unwrap(),
     ];
     let extent = hills.extent();
     let area = Area {
@@ -247,12 +247,12 @@ fn a_picture_of_the_map_holds_its_layers_and_is_see_through_elsewhere() {
     let draw = |layers: &[Drawn]| draw_map(layers, area, 2 * WIDTH, HEIGHT).unwrap().picture;
     let below = Drawn {
         raster: &world,
-        look: &looks[0],
+        style: &styles[0],
         opacity: 1.0,
     };
     let above = |opacity| Drawn {
         raster: &hills,
-        look: &looks[1],
+        style: &styles[1],
         opacity,
     };
     let pixel = |picture: &geotiffication_core::Picture, x: usize| {
