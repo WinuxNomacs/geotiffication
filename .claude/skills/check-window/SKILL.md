@@ -24,8 +24,10 @@ Expect `console windows: none` and `exit code 0x0`. `0xC0000005` is a crash: the
 Then read the pictures: two bright hills, the grid around them and through a round hole at the top right, the panels
 "Layers" and "Results" on the left. `press-buttons.ps1` clicks on the map (`values.png`), gives the hills the ramp
 batlow in the panel "Style" (`style.png`, and the lists it opens in `list-*.png`), shades them (`shaded.png`), shows
-them as classes, unique values (grey, since nearly every pixel has its own) and relief (`as-*.png`), measures an area (`area.png`),
-saves a picture (`saved.png`, see-through around the hills) and opens the file dialog. Expect "saved.png exists: True" and
+them as classes, unique values (grey, since nearly every pixel has its own) and relief (`as-*.png`), opens "Finishing" (`finishing.png`), saves
+the style beside the file (`kept.png`) and elsewhere, loads it again (`loaded.png`, the relief), measures an area (`area.png`),
+saves a picture (`saved.png`, see-through around the hills) and opens the file dialog. Expect "style file exists: True",
+"style saved elsewhere: True", "saved.png exists: True" and
 "dialog: Open GeoTIFF files", and "Results" floating at the end (`after.png`).
 
 ## Linux

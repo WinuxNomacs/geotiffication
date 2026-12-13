@@ -60,6 +60,22 @@ impl Classes {
         classes
     }
 
+    /// Gives new classes what was saved of others. `None` when that makes no sense.
+    pub(crate) fn restore(
+        mut self,
+        is_reversed: bool,
+        limits: Vec<f64>,
+        classes: Vec<Class>,
+    ) -> Option<Self> {
+        let is_possible = limits.len() + 1 == classes.len()
+            && classes.len() <= MOST_CLASSES
+            && limits.iter().all(|limit| limit.is_finite())
+            && limits.is_sorted();
+        self.is_reversed = is_reversed;
+        (self.limits, self.classes) = (limits, classes);
+        is_possible.then_some(self)
+    }
+
     pub fn ramp(&self) -> Ramp {
         self.ramp
     }
@@ -276,6 +292,31 @@ impl UniqueValues {
             is_estimate: false,
             found: 0,
         }
+    }
+
+    /// The values that were saved, each with its colour and its name. `None` when they make no sense.
+    pub(crate) fn restore(
+        band: usize,
+        ramp: Option<Ramp>,
+        is_reversed: bool,
+        saved: Vec<(f64, [u8; 4], String)>,
+    ) -> Option<Self> {
+        let values = saved.into_iter().map(|(value, colour, name)| UniqueValue {
+            value,
+            colour,
+            name,
+        });
+        let values: Vec<_> = values.collect();
+        let is_possible = values.len() <= MOST_VALUES
+            && values.iter().all(|it| it.value.is_finite())
+            && values.is_sorted_by(|one, next| one.value < next.value);
+        is_possible.then(|| UniqueValues {
+            ramp,
+            is_reversed,
+            found: values.len(),
+            values,
+            ..UniqueValues::new(band)
+        })
     }
 
     /// `None` for colours that differ as much as possible, or those of the file itself.

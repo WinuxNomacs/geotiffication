@@ -1,6 +1,7 @@
 use crate::crs::{Conversion, Crs};
 use crate::error::{Error, Result};
 use crate::identify::Pixel;
+use crate::map_picture::{Drawn, draw_map};
 use crate::picture::{MAX_DECODED, Picture};
 use crate::raster::{Raster, Window};
 use crate::style::Style;
@@ -246,6 +247,20 @@ impl PlacedRaster {
         Ok(drawing)
     }
 
+    /// Draws the whole raster, with its longer side at most `longest_side` pixels, and no finer than the raster itself.
+    pub fn draw_whole(&self, style: &Style, longest_side: usize) -> Result<Drawing> {
+        let across = self.extent.width() / self.pixel_size;
+        let down = self.extent.height() / self.pixel_size;
+        let scale = (longest_side as f64 / across.max(down)).min(1.0);
+        let side = |length: f64| ((length * scale).round() as usize).clamp(1, longest_side.max(1));
+        let drawn = Drawn {
+            raster: self,
+            style,
+            opacity: 1.0,
+        };
+        draw_map(&[drawn], self.extent, side(across), side(down))
+    }
+
     fn net(&self, area: Area, width: usize, height: usize) -> Net {
         // Without a conversion everything is a straight line.
         let step = match self.to_raster {
@@ -279,8 +294,9 @@ impl PlacedRaster {
         drawing: &mut Drawing,
     ) -> Result<()> {
         let info = self.raster.info();
-        // A slope follows from the pixels around it, also at the edge of the drawing.
-        let around = u8::from(style.light().is_some());
+        // A slope and a smooth colour follow from the pixels around, also at the edge of the drawing.
+        let smoothing = style.finish.smoothing;
+        let around = u8::from(style.light().is_some()) + smoothing.reach();
         let cells: Vec<Cell> = net.cells(part).collect();
         let corners = cells.iter().flat_map(|cell| cell.corners);
         let Some(seen) = Area::around(corners) else {
@@ -355,10 +371,8 @@ impl PlacedRaster {
                         continue;
                     }
                     // The bend between the points of the net can lie just outside what was read.
-                    let x = ((x - window.x as f64) * across).max(0.0) as usize;
-                    let y = ((y - window.y as f64) * down).max(0.0) as usize;
-                    to[row * row_length + column] =
-                        from[y.min(source.height - 1) * source.width + x.min(source.width - 1)];
+                    let place = ((x - window.x as f64) * across, (y - window.y as f64) * down);
+                    to[row * row_length + column] = smoothing.colour(from, source.width, place);
                 }
             }
         }

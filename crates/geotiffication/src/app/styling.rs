@@ -2,8 +2,9 @@
 
 use eframe::egui::{self, ComboBox, DragValue, Key, RichText, Ui, vec2};
 use geotiffication_core::{
-    BandInfo, Channel, Classes, LayerData, LayerId, Light, MOST_CLASSES, Map, Purpose, Ramp, Range,
-    RasterInfo, RasterLayer, Rule, Split, Style, UniqueValues, Within,
+    BandInfo, Channel, Classes, Colours, Finish, LayerData, LayerId, Light, MOST_CLASSES,
+    MOST_HIDDEN, Map, Purpose, Ramp, Range, RasterInfo, RasterLayer, Rule, Smoothing, Split, Style,
+    UniqueValues, Within,
 };
 
 use super::layers::{Action, note, warning};
@@ -17,6 +18,8 @@ pub struct Styling {
     typed: Option<Typed>,
     /// A value to be added to a list.
     added: String,
+    /// The values to hide that the user is typing, and whether they make no sense.
+    hidden: Option<(LayerId, String, bool)>,
 }
 
 /// The ends of a range that the user is typing.
@@ -41,13 +44,13 @@ enum Kind {
 
 impl Kind {
     fn of(style: &Style) -> Self {
-        match style {
-            Style::Colour(_) => Kind::Colour,
-            Style::Ramp { .. } => Kind::Ramp,
-            Style::Classes(_) => Kind::Classes,
-            Style::Values(_) => Kind::Values,
-            Style::Relief { .. } => Kind::Relief,
-            Style::Palette { .. } => Kind::Palette,
+        match &style.colours {
+            Colours::Bands(_) => Kind::Colour,
+            Colours::Ramp { .. } => Kind::Ramp,
+            Colours::Classes(_) => Kind::Classes,
+            Colours::Values(_) => Kind::Values,
+            Colours::Relief { .. } => Kind::Relief,
+            Colours::Palette { .. } => Kind::Palette,
         }
     }
 
@@ -91,13 +94,13 @@ impl Styling {
         let mut style = raster.style.clone();
         self.show_kind(ui, &raster.info, &mut style);
         ui.separator();
-        match &mut style {
-            Style::Colour(channels) => {
+        match &mut style.colours {
+            Colours::Bands(channels) => {
                 for (channel, colour) in channels.iter_mut().zip(["Red:", "Green:", "Blue:"]) {
                     choose_band(ui, colour, &raster.info, &mut channel.band, |_| true);
                 }
             }
-            Style::Ramp {
+            Colours::Ramp {
                 channel,
                 ramp,
                 is_reversed,
@@ -105,7 +108,8 @@ impl Styling {
             } => {
                 choose_band(ui, "Band:", &raster.info, &mut channel.band, |_| true);
                 choose_ramp(ui, ramp);
-                show_ramp(ui, *ramp, *is_reversed, vec2(ui.available_width(), 14.0));
+                let size = vec2(ui.available_width(), 14.0);
+                show_ramp(ui, *ramp, *is_reversed, &style.finish, size);
                 ui.checkbox(is_reversed, "The other way round");
                 let mut is_lit = light.is_some();
                 let hint = "Light and shadow on the slopes, for a band that holds heights";
@@ -116,7 +120,7 @@ impl Styling {
                     show_light(ui, light, &raster.info);
                 }
             }
-            Style::Classes(classes) => {
+            Colours::Classes(classes) => {
                 choose_band(ui, "Band:", &raster.info, &mut classes.channel.band, |_| {
                     true
                 });
@@ -128,7 +132,7 @@ impl Styling {
                     classes.set_ramp(ramp, is_reversed);
                 }
             }
-            Style::Values(values) => {
+            Colours::Values(values) => {
                 let before = values.band;
                 choose_band(ui, "Band:", &raster.info, &mut values.band, |_| true);
                 if values.band != before {
@@ -137,25 +141,25 @@ impl Styling {
                 let palette = raster.info.bands[values.band - 1].palette.as_deref();
                 choose_value_colours(ui, values, palette);
             }
-            Style::Relief { band, light } => {
+            Colours::Relief { band, light } => {
                 choose_band(ui, "Band:", &raster.info, band, |_| true);
                 show_light(ui, light, &raster.info);
             }
-            Style::Palette { band, .. } => {
+            Colours::Palette { band, .. } => {
                 let has_palette = |band: &BandInfo| band.palette.is_some();
                 choose_band(ui, "Band:", &raster.info, band, has_palette);
             }
         }
         let is_finding = finding.contains(&&id);
-        let has_range = match &style {
-            Style::Classes(classes) => classes.split == Split::EqualSteps,
+        let has_range = match &style.colours {
+            Colours::Classes(classes) => classes.split == Split::EqualSteps,
             _ => !style.channels().is_empty(),
         };
         if has_range {
             ui.separator();
             self.show_ranges(ui, id, &raster.info, &mut style, actions);
         }
-        if let Style::Classes(classes) = &mut style
+        if let Colours::Classes(classes) = &mut style.colours
             && classes.split == Split::EqualCounts
         {
             ui.separator();
@@ -163,20 +167,63 @@ impl Styling {
             choose_where(ui, channels, || actions.push(Action::LookAgain(id)));
         }
         show_notes(ui, &raster.info, &style, is_finding);
-        match &mut style {
-            Style::Classes(classes) => {
+        match &mut style.colours {
+            Colours::Classes(classes) => {
                 ui.separator();
                 show_classes(ui, classes);
             }
-            Style::Values(values) => {
+            Colours::Values(values) => {
                 ui.separator();
                 self.show_values(ui, id, &raster.info, values, is_finding, actions);
             }
             _ => {}
         }
+        ui.separator();
+        egui::CollapsingHeader::new("Finishing")
+            .id_salt("finishing")
+            .show(ui, |ui| self.show_finish(ui, id, &mut style.finish));
+        ui.separator();
+        ui.horizontal_wrapped(|ui| {
+            for (text, hint, action) in [
+                (
+                    "Save",
+                    "Keeps the style beside the file, which opens in it from then on",
+                    Action::SaveStyle(id),
+                ),
+                (
+                    "Save as",
+                    "Writes the style to a file of your choice",
+                    Action::SaveStyleAs(id),
+                ),
+                (
+                    "Load",
+                    "Gives the layer a style that was saved",
+                    Action::LoadStyle(id),
+                ),
+                (
+                    "First look",
+                    "Shows the layer as if nothing had been chosen",
+                    Action::FirstStyle(id),
+                ),
+            ] {
+                if ui.button(text).on_hover_text(hint).clicked() {
+                    actions.push(action);
+                }
+            }
+            if rasters.len() > 1 {
+                ui.menu_button("Copy to", |ui| {
+                    for (other, name, _) in rasters.iter().filter(|(other, ..)| *other != id) {
+                        if ui.button(*name).clicked() {
+                            actions.push(Action::UseStyle(*other, Box::new(raster.style.clone())));
+                            ui.close();
+                        }
+                    }
+                });
+            }
+        });
         // Drawn anew only when something is different.
         if style != raster.style {
-            actions.push(Action::ChangeStyle(id, style));
+            actions.push(Action::ChangeStyle(id, Box::new(style)));
         }
     }
 
@@ -206,7 +253,7 @@ impl Styling {
         // Stays with the band that was seen.
         let band = style.bands().first().copied().unwrap_or(1);
         let light = style.light().copied().unwrap_or(Light::USUAL);
-        *style = match (kind, with_palette) {
+        style.colours = match (kind, with_palette) {
             (Kind::Colour, _) => {
                 let last = info.bands.len().max(1);
                 let bands = [1, 2, 3].map(|band: usize| band.min(last));
@@ -214,19 +261,19 @@ impl Styling {
                     true => Rule::AsStored,
                     false => Rule::USUAL,
                 };
-                Style::Colour(bands.map(|band| Channel::new(band, rule)))
+                Colours::Bands(bands.map(|band| Channel::new(band, rule)))
             }
-            (Kind::Palette, Some(index)) => Style::Palette {
+            (Kind::Palette, Some(index)) => Colours::Palette {
                 band: index + 1,
                 found: Vec::new(),
             },
             (Kind::Classes, _) => {
                 let channel = Channel::new(band, Rule::Extremes);
-                Style::Classes(Classes::new(channel, Split::EqualSteps, 5, Ramp::Viridis))
+                Colours::Classes(Classes::new(channel, Split::EqualSteps, 5, Ramp::Viridis))
             }
-            (Kind::Values, _) => Style::Values(UniqueValues::new(band)),
-            (Kind::Relief, _) => Style::Relief { band, light },
-            _ => Style::grey(Channel::new(band, Rule::USUAL)),
+            (Kind::Values, _) => Colours::Values(UniqueValues::new(band)),
+            (Kind::Relief, _) => Colours::Relief { band, light },
+            _ => Style::grey(Channel::new(band, Rule::USUAL)).colours,
         };
     }
 
@@ -239,8 +286,8 @@ impl Styling {
         actions: &mut Vec<Action>,
     ) {
         let is_byte = (style.channels().iter()).all(|channel| holds_bytes(info, channel.band));
-        let can_centre = match style {
-            Style::Ramp { ramp, .. } => {
+        let can_centre = match &style.colours {
+            Colours::Ramp { ramp, .. } => {
                 matches!(ramp.purpose(), Purpose::Differences | Purpose::Heights)
             }
             _ => false,
@@ -274,6 +321,86 @@ impl Styling {
             channels[0].range = Range::new(-far, far);
             channels[0].rule = Rule::Typed;
         }
+    }
+
+    fn show_finish(&mut self, ui: &mut Ui, layer: LayerId, finish: &mut Finish) {
+        for (label, value) in [
+            ("Brightness:", &mut finish.brightness),
+            ("Contrast:", &mut finish.contrast),
+            ("Saturation:", &mut finish.saturation),
+        ] {
+            labelled(ui, label, |ui, label| {
+                let slider = egui::Slider::new(value, Finish::PERCENT)
+                    .suffix(" %")
+                    .fixed_decimals(0);
+                ui.add(slider).labelled_by(label);
+            });
+        }
+        labelled(ui, "Gamma:", |ui, label| {
+            let slider = egui::Slider::new(&mut finish.gamma, Finish::GAMMA)
+                .logarithmic(true)
+                .fixed_decimals(2);
+            ui.add(slider).labelled_by(label).on_hover_text(
+                "Above 1 the dark colours become lighter, below 1 the light ones darker",
+            );
+        });
+        let name = |smoothing: Smoothing| match smoothing {
+            Smoothing::None => "None",
+            Smoothing::Bilinear => "Soft (bilinear)",
+            Smoothing::Cubic => "Sharp (cubic)",
+        };
+        choice(ui, "Smoothing:", name(finish.smoothing), |ui| {
+            for smoothing in [Smoothing::None, Smoothing::Bilinear, Smoothing::Cubic] {
+                ui.selectable_value(&mut finish.smoothing, smoothing, name(smoothing));
+            }
+        });
+        self.show_hidden(ui, layer, finish);
+        let plain = Finish::default();
+        let button = egui::Button::new("Reset");
+        if ui.add_enabled(*finish != plain, button).clicked() {
+            *finish = plain;
+            self.hidden = None;
+        }
+    }
+
+    /// What is typed counts once it makes sense, and until then the old values stay hidden.
+    fn show_hidden(&mut self, ui: &mut Ui, layer: LayerId, finish: &mut Finish) {
+        let typed = self.hidden.take_if(|(here, ..)| *here == layer);
+        let shown = hidden_text(&finish.hidden);
+        let (mut text, mut is_wrong) = match typed {
+            Some((_, text, is_wrong)) => (text, is_wrong),
+            None => (shown.clone(), false),
+        };
+        let mut is_entered = false;
+        labelled(ui, "Hide:", |ui, label| {
+            let field = egui::TextEdit::singleline(&mut text)
+                .hint_text("-9999; 250 to 255")
+                .desired_width(ui.available_width());
+            let field = ui.add(field).labelled_by(label).on_hover_text(
+                "Values that count as no data. In colour, a pixel is hidden when all three bands hold one of them",
+            );
+            is_wrong &= !field.changed();
+            is_entered = field.lost_focus();
+        });
+        if text == shown || is_entered && ui.input(|input| input.key_pressed(Key::Escape)) {
+            return;
+        }
+        if is_entered {
+            match hidden_values(&text) {
+                Some(hidden) => {
+                    finish.hidden = hidden;
+                    return;
+                }
+                None => is_wrong = true,
+            }
+        }
+        if is_wrong {
+            warning(
+                ui,
+                "It has to be numbers or ranges with ; between them, such as -9999; 250 to 255",
+            );
+        }
+        self.hidden = Some((layer, text, is_wrong));
     }
 
     fn show_values(
@@ -407,14 +534,38 @@ impl Styling {
     }
 }
 
+fn hidden_text(hidden: &[Range]) -> String {
+    let texts = hidden
+        .iter()
+        .map(|range| match range.low() == range.high() {
+            true => range.low().to_string(),
+            false => format!("{} to {}", range.low(), range.high()),
+        });
+    texts.collect::<Vec<_>>().join("; ")
+}
+
+/// `None` when some of it is no number, or there are too many.
+fn hidden_values(text: &str) -> Option<Vec<Range>> {
+    let parts = text
+        .split(';')
+        .map(str::trim)
+        .filter(|part| !part.is_empty());
+    let range = |part: &str| {
+        let (low, high) = part.split_once(" to ").unwrap_or((part, part));
+        Range::new(low.trim().parse().ok()?, high.trim().parse().ok()?)
+    };
+    let hidden: Vec<Range> = parts.map(range).collect::<Option<_>>()?;
+    (hidden.len() <= MOST_HIDDEN).then_some(hidden)
+}
+
 /// What colours the pixels of a style, and what it could not find.
 fn show_notes(ui: &mut Ui, info: &RasterInfo, style: &Style, is_finding: bool) {
     if is_finding {
         ui.horizontal(|ui| {
             ui.spinner();
-            ui.small(match style {
-                Style::Values(_) => "Looking for the values",
-                Style::Classes(_) => "Looking for the limits",
+            ui.small(match style.colours {
+                Colours::Values(_) => "Looking for the values",
+                Colours::Classes(_) => "Looking for the limits",
                 _ => "Looking for the range",
             });
         });
@@ -429,8 +580,8 @@ fn show_notes(ui: &mut Ui, info: &RasterInfo, style: &Style, is_finding: bool) {
 
 fn show_findings(ui: &mut Ui, info: &RasterInfo, style: &Style) {
     const NO_DATA: &str = "The file has no pixels with data.";
-    match style {
-        Style::Values(values) => {
+    match &style.colours {
+        Colours::Values(values) => {
             let (listed, found) = (values.values().len(), values.found());
             if listed == 0 {
                 warning(ui, NO_DATA);
@@ -446,8 +597,8 @@ fn show_findings(ui: &mut Ui, info: &RasterInfo, style: &Style) {
             }
             return;
         }
-        Style::Classes(classes) if classes.split == Split::Typed => return,
-        Style::Classes(classes) if classes.channel.range.is_some() => {
+        Colours::Classes(classes) if classes.split == Split::Typed => return,
+        Colours::Classes(classes) if classes.channel.range.is_some() => {
             let count = classes.classes().len();
             if count < classes.count() {
                 let text = "There are fewer classes than asked for, since many pixels have the same value.";
@@ -613,7 +764,7 @@ fn choose_value_colours(ui: &mut Ui, values: &mut UniqueValues, palette: Option<
 fn labelled(ui: &mut Ui, label: &str, show: impl FnOnce(&mut Ui, egui::Id)) {
     ui.horizontal(|ui| {
         // All begin in line.
-        let start = ui.cursor().left() + 72.0;
+        let start = ui.cursor().left() + 80.0;
         let label = ui.label(label);
         ui.add_space((start - ui.cursor().left()).max(0.0));
         show(ui, label.id);
@@ -691,7 +842,7 @@ fn list_ramps(ui: &mut Ui, mut show: impl FnMut(&mut Ui, Ramp)) {
             ui.label(RichText::new(text).weak().small());
         }
         ui.horizontal(|ui| {
-            show_ramp(ui, ramp, false, vec2(90.0, 12.0));
+            show_ramp(ui, ramp, false, &Finish::default(), vec2(90.0, 12.0));
             show(ui, ramp);
         });
     }
@@ -779,5 +930,25 @@ fn choose_where(ui: &mut Ui, channels: &mut [Channel], look_again: impl FnOnce()
     }
     for channel in channels {
         channel.within = within;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn values_to_hide_are_read_as_they_are_shown() {
+        for text in ["", "-9999", "-9999; 250 to 255", "-3 to -1.5; 0.1"] {
+            assert_eq!(hidden_text(&hidden_values(text).unwrap()), text);
+        }
+        assert_eq!(
+            hidden_text(&hidden_values(" 1;;  2   to 3 ;").unwrap()),
+            "1; 2 to 3"
+        );
+        for text in ["none", "3 to 1", "1 to", "1, 2", "NaN", "inf"] {
+            assert!(hidden_values(text).is_none(), "{text}");
+        }
+        assert!(hidden_values(&"1;".repeat(MOST_HIDDEN + 1)).is_none());
     }
 }

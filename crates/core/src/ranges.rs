@@ -2,9 +2,10 @@
 
 use crate::classes::Split;
 use crate::error::{Error, Result};
+use crate::finish::Finish;
 use crate::picture::MAX_DECODED;
 use crate::raster::{Raster, Window};
-use crate::style::{Channel, Range, Rule, Style, Within};
+use crate::style::{Channel, Colours, Range, Rule, Style, Within};
 
 /// A raster of no more pixels than this is read whole.
 const MOST_READ: usize = 4 * 1024 * 1024;
@@ -37,7 +38,7 @@ impl Raster {
         let roles = [with_role("Red"), with_role("Green"), with_role("Blue")];
         let style = if info.bands[first - 1].palette.is_some() {
             let found = Vec::new();
-            Style::Palette { band: first, found }
+            Colours::Palette { band: first, found }
         } else if shown.len() >= 3 {
             let bands = match roles {
                 [Some(red), Some(green), Some(blue)] => [red, green, blue],
@@ -49,11 +50,11 @@ impl Raster {
             } else {
                 Rule::USUAL
             };
-            Style::Colour(bands.map(|band| Channel::new(band, rule)))
+            Colours::Bands(bands.map(|band| Channel::new(band, rule)))
         } else {
-            Style::grey(Channel::new(first, Rule::USUAL))
+            return self.find_ranges(&Style::grey(Channel::new(first, Rule::USUAL)));
         };
-        self.find_ranges(&style)
+        self.find_ranges(&style.into())
     }
 
     /// The style with the ranges that follow from the whole file. Those that were found in a view stay as they are.
@@ -72,18 +73,18 @@ impl Raster {
     ) -> Result<Style> {
         style.check(self.info())?;
         let mut style = style.clone();
-        if let Style::Palette { band, found } = &mut style {
-            let mut values = self.sample(*band, self.whole())?.values;
+        if let Colours::Palette { band, found } = &mut style.colours {
+            let mut values = self.sample(*band, self.whole(), &style.finish)?.values;
             values.sort_unstable_by(f64::total_cmp);
             values.dedup();
             *found = values.into_iter().map(|value| value as usize).collect();
         }
-        if let Style::Values(values) = &mut style {
-            let sample = self.sample_codes(values.band)?;
+        if let Colours::Values(values) = &mut style.colours {
+            let sample = self.sample_codes(values.band, &style.finish)?;
             let palette = self.info().bands[values.band - 1].palette.as_deref();
             values.add_found(sample.values, sample.is_part, palette);
         }
-        if let Style::Classes(classes) = &mut style
+        if let Colours::Classes(classes) = &mut style.colours
             && let Some(within) = classes.needs_values()
         {
             let window = match (within, view) {
@@ -91,14 +92,15 @@ impl Raster {
                 (Within::View, Some(window)) => window,
                 (Within::View, None) => return Ok(style),
             };
-            let mut sample = self.sample_in(classes.channel.band, window)?;
+            let mut sample = self.sample_in(classes.channel.band, window, &style.finish)?;
             classes.channel.is_estimate = sample.is_part;
             classes.divide_values(&mut sample.values);
             return Ok(style);
         }
-        if matches!(&style, Style::Classes(classes) if classes.split == Split::Typed) {
+        if matches!(&style.colours, Colours::Classes(classes) if classes.split == Split::Typed) {
             return Ok(style);
         }
+        let finish = style.finish.clone();
         for channel in style.channels_mut() {
             if matches!(channel.rule, Rule::Typed) {
                 continue;
@@ -113,11 +115,11 @@ impl Raster {
                 (Within::View, Some(window)) => window,
                 (Within::View, None) => continue,
             };
-            let sample = self.sample_in(channel.band, window)?;
+            let sample = self.sample_in(channel.band, window, &finish)?;
             channel.is_estimate = sample.is_part;
             channel.range = range(sample.values, channel.rule);
         }
-        if let Style::Classes(classes) = &mut style {
+        if let Colours::Classes(classes) = &mut style.colours {
             classes.divide_range();
         }
         Ok(style)
@@ -132,9 +134,9 @@ impl Raster {
         }
     }
 
-    fn sample_in(&self, band: usize, window: Option<Window>) -> Result<Sample> {
+    fn sample_in(&self, band: usize, window: Option<Window>, finish: &Finish) -> Result<Sample> {
         match window {
-            Some(window) => self.sample(band, window),
+            Some(window) => self.sample(band, window, finish),
             None => Ok(Sample {
                 values: Vec::new(),
                 is_part: false,
@@ -143,11 +145,11 @@ impl Raster {
     }
 
     /// Never from overviews, which hold means of values that stand for something else.
-    fn sample_codes(&self, band: usize) -> Result<Sample> {
+    fn sample_codes(&self, band: usize, finish: &Finish) -> Result<Sample> {
         let whole = self.whole();
         match whole.width.saturating_mul(whole.height) > MOST_READ {
-            true => self.sample_patches(band, whole),
-            false => self.sample(band, whole),
+            true => self.sample_patches(band, whole, finish),
+            false => self.sample(band, whole, finish),
         }
     }
 
@@ -160,7 +162,7 @@ impl Raster {
         if info.bands.len() != 1 || !is_whole(&info.bands[0].data_type) {
             return false;
         }
-        let Ok(mut sample) = self.sample_codes(1) else {
+        let Ok(mut sample) = self.sample_codes(1, &Finish::default()) else {
             return false;
         };
         sample.values.sort_unstable_by(f64::total_cmp);
@@ -168,7 +170,7 @@ impl Raster {
         sample.values.len() <= MOST
     }
 
-    fn sample(&self, band: usize, window: Window) -> Result<Sample> {
+    fn sample(&self, band: usize, window: Window, finish: &Finish) -> Result<Sample> {
         let longest = window.width.max(window.height);
         let is_part = window.width.saturating_mul(window.height) > MOST_READ;
         let reduced = |length: usize| match is_part {
@@ -177,17 +179,17 @@ impl Raster {
         };
         let (width, height) = (reduced(window.width), reduced(window.height));
         if self.decoded_pixels(window, width, height) <= MAX_DECODED
-            && let Ok(values) = self.visible_values(band, window, width, height)
+            && let Ok(values) = self.visible_values(band, window, width, height, finish)
         {
             return Ok(Sample { values, is_part });
         }
-        self.sample_patches(band, window)
+        self.sample_patches(band, window, finish)
     }
 
-    fn sample_patches(&self, band: usize, window: Window) -> Result<Sample> {
+    fn sample_patches(&self, band: usize, window: Window, finish: &Finish) -> Result<Sample> {
         let (mut values, mut any_read, mut problem) = (Vec::new(), false, None);
         for patch in self.patches(window, MAX_DECODED) {
-            match self.visible_values(band, patch, patch.width, patch.height) {
+            match self.visible_values(band, patch, patch.width, patch.height, finish) {
                 Ok(more) => {
                     any_read = true;
                     values.extend(more);
@@ -210,6 +212,7 @@ impl Raster {
         window: Window,
         width: usize,
         height: usize,
+        finish: &Finish,
     ) -> Result<Vec<f64>> {
         let mut values = self.read(band, window, width, height)?;
         let opacity = self.opacity(window, width, height)?;
@@ -220,7 +223,7 @@ impl Raster {
                 .as_ref()
                 .is_some_and(|opacity| (opacity[index] * 255.0).round() == 0.0);
             index += 1;
-            !hidden && !info.is_missing(value)
+            !hidden && !info.is_missing(value) && !finish.hides(info, value)
         });
         Ok(values)
     }

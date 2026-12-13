@@ -1,4 +1,4 @@
-//! Colours for values from low to high.
+//! Table for values from low to high.
 
 use std::sync::LazyLock;
 
@@ -35,12 +35,12 @@ pub enum Purpose {
     Directions,
 }
 
-pub type Colours = [[u8; 3]; 256];
+pub type Table = [[u8; 3]; 256];
 
-static GREY: LazyLock<Colours> = LazyLock::new(|| std::array::from_fn(|level| [level as u8; 3]));
+static GREY: LazyLock<Table> = LazyLock::new(|| std::array::from_fn(|level| [level as u8; 3]));
 
 /// Those in the file, in its order.
-static TABLES: LazyLock<Vec<(&str, Colours)>> = LazyLock::new(|| {
+static TABLES: LazyLock<Vec<(&str, Table)>> = LazyLock::new(|| {
     include_str!("ramps.txt")
         .lines()
         .filter(|line| !line.starts_with('#'))
@@ -79,6 +79,10 @@ impl Ramp {
         Ramp::VikO,
     ];
 
+    pub fn named(name: &str) -> Option<Self> {
+        Ramp::ALL.into_iter().find(|ramp| ramp.name() == name)
+    }
+
     /// As its author wrote it.
     pub fn name(self) -> &'static str {
         match self {
@@ -110,7 +114,7 @@ impl Ramp {
         }
     }
 
-    pub fn colours(self) -> &'static Colours {
+    pub fn colours(self) -> &'static Table {
         let name = self.name();
         (TABLES.iter())
             .find(|(other, _)| *other == name)

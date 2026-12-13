@@ -1,7 +1,9 @@
 //! What the colours of a layer stand for.
 
 use eframe::egui::{self, Color32, Mesh, Rect, RichText, Sense, Shape, Ui, Vec2, vec2};
-use geotiffication_core::{Channel, Classes, Ramp, Range, RasterInfo, RasterLayer, Style};
+use geotiffication_core::{
+    Channel, Classes, Colours, Finish, Ramp, Range, RasterInfo, RasterLayer,
+};
 
 /// More colours than this are shown only when the user asks for them.
 const MOST_UNASKED: usize = 12;
@@ -10,31 +12,33 @@ const MOST_UNASKED: usize = 12;
 const MOST_LISTED: usize = 1000;
 
 pub fn show(ui: &mut Ui, raster: &RasterLayer) {
-    match &raster.style {
-        Style::Colour(channels) => {
+    let finish = &raster.style.finish;
+    match &raster.style.colours {
+        Colours::Bands(channels) => {
             let [red, green, blue] = channels.each_ref().map(|channel| channel.band);
             let text = format!("Bands {red}, {green} and {blue} as red, green and blue");
             ui.add(egui::Label::new(RichText::new(text).weak().small()).wrap());
         }
-        Style::Ramp {
+        Colours::Ramp {
             channel,
             ramp,
             is_reversed,
             ..
         } => {
-            show_ramp(ui, *ramp, *is_reversed, vec2(ui.available_width(), 10.0));
+            let size = vec2(ui.available_width(), 10.0);
+            show_ramp(ui, *ramp, *is_reversed, finish, size);
             show_ends(ui, channel);
         }
-        Style::Classes(classes) => {
+        Colours::Classes(classes) => {
             let names = class_names(classes);
             let entries = classes.classes().iter().zip(names);
             let entries = entries.map(|(class, range)| match class.name.trim() {
                 "" => (class.colour, range),
                 name => (class.colour, name.to_owned()),
             });
-            show_entries(ui, "class", "classes", entries.collect());
+            show_entries(ui, "class", "classes", finish, entries.collect());
         }
-        Style::Values(values) => {
+        Colours::Values(values) => {
             let entries = values.values().iter().map(|value| {
                 let text = match value.name.trim() {
                     "" => value_name(&raster.info, values.band, value.value()),
@@ -42,13 +46,13 @@ pub fn show(ui: &mut Ui, raster: &RasterLayer) {
                 };
                 (value.colour, text)
             });
-            show_entries(ui, "value", "values", entries.collect());
+            show_entries(ui, "value", "values", finish, entries.collect());
         }
-        Style::Relief { light, .. } => {
+        Colours::Relief { light, .. } => {
             let text = format!("Relief, with light from {}°", light.direction);
             ui.add(egui::Label::new(RichText::new(text).weak().small()).wrap());
         }
-        Style::Palette { band, found } => {
+        Colours::Palette { band, found } => {
             let Some(palette) =
                 (raster.info.bands.get(band - 1)).and_then(|it| it.palette.as_ref())
             else {
@@ -67,7 +71,10 @@ pub fn show(ui: &mut Ui, raster: &RasterLayer) {
                 .default_open(found.len() <= MOST_UNASKED)
                 .show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
-                        for (value, [red, green, blue, _]) in colours {
+                        for (value, colour) in colours {
+                            let mut colour = [colour];
+                            finish.adjust(&mut colour);
+                            let [[red, green, blue, _]] = colour;
                             let (place, _) =
                                 ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
                             let colour = Color32::from_rgb(red, green, blue);
@@ -80,7 +87,13 @@ pub fn show(ui: &mut Ui, raster: &RasterLayer) {
     }
 }
 
-fn show_entries(ui: &mut Ui, one: &str, many: &str, entries: Vec<([u8; 4], String)>) {
+fn show_entries(
+    ui: &mut Ui,
+    one: &str,
+    many: &str,
+    finish: &Finish,
+    entries: Vec<([u8; 4], String)>,
+) {
     let count = entries.len();
     if count == 0 {
         return;
@@ -96,7 +109,9 @@ fn show_entries(ui: &mut Ui, one: &str, many: &str, entries: Vec<([u8; 4], Strin
             ui.spacing_mut().interact_size.y = 13.0;
             for (colour, text) in entries.into_iter().take(MOST_LISTED) {
                 ui.horizontal(|ui| {
-                    show_colour(ui, colour);
+                    let mut colour = [colour];
+                    finish.adjust(&mut colour);
+                    show_colour(ui, colour[0]);
                     ui.add(egui::Label::new(RichText::new(text).small()).truncate());
                 });
             }
@@ -164,12 +179,22 @@ fn show_ends(ui: &mut Ui, channel: &Channel) {
 }
 
 /// A strip with every colour of a ramp.
-pub fn show_ramp(ui: &mut Ui, ramp: Ramp, is_reversed: bool, size: Vec2) -> egui::Response {
+pub fn show_ramp(
+    ui: &mut Ui,
+    ramp: Ramp,
+    is_reversed: bool,
+    finish: &Finish,
+    size: Vec2,
+) -> egui::Response {
     let (place, response) = ui.allocate_exact_size(size, Sense::hover());
     if ui.is_rect_visible(place) {
         let mut strip = Mesh::default();
         let width = place.width() / 256.0;
-        for (index, &[red, green, blue]) in ramp.colours().iter().enumerate() {
+        let mut colours = ramp
+            .colours()
+            .map(|[red, green, blue]| [red, green, blue, 255]);
+        finish.adjust(&mut colours);
+        for (index, [red, green, blue, _]) in colours.into_iter().enumerate() {
             let index = if is_reversed { 255 - index } else { index };
             let left = place.left() + index as f32 * width;
             let part = Rect::from_x_y_ranges(left..=left + width, place.y_range());

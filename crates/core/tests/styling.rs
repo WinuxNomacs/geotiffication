@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use geotiffication_core::{
-    Area, Channel, Crs, Drawing, PlacedRaster, Ramp, Range, Raster, Rule, Style, Within,
+    Area, Channel, Colours, Crs, Drawing, PlacedRaster, Ramp, Range, Raster, Rule, Style, Within,
 };
 use tempfile::TempDir;
 use test_files::{HEIGHT, WIDTH, value};
@@ -37,7 +37,7 @@ fn colours_follow_what_the_bands_show_and_not_their_order() {
     let info = raster.raster().info();
     assert_eq!(info.bands[3].role.as_deref(), Some("NIR"));
     let style = raster.raster().first_style().unwrap();
-    let Style::Colour(channels) = &style else {
+    let Colours::Bands(channels) = &style.colours else {
         panic!("{style:?}");
     };
     assert_eq!([0, 1, 2].map(|index| channels[index].band), [3, 2, 1]);
@@ -59,7 +59,9 @@ fn colours_of_8_bits_are_shown_as_they_are() {
     let (_folder, path) = file(test_files::write_multispectral);
     let raster = placed(&path, None);
     let style = raster.raster().first_style().unwrap();
-    assert!(matches!(&style, Style::Colour(channels) if channels[0].rule == Rule::AsStored));
+    assert!(
+        matches!(&style.colours, Colours::Bands(channels) if channels[0].rule == Rule::AsStored)
+    );
     let drawing = raster.draw(&style, raster.extent(), WIDTH, HEIGHT).unwrap();
     assert_eq!(pixel(&drawing, WIDTH - 1, 0), [1, 2, 3, 255]);
     assert_eq!(pixel(&drawing, 0, 0)[3], 0);
@@ -72,7 +74,7 @@ fn a_palette_gives_each_value_its_colour_also_in_samples_of_a_large_file() {
     let raster = placed(&path, None);
     let style = raster.raster().first_style().unwrap();
     let found = vec![10, 90];
-    assert_eq!(style, Style::Palette { band: 1, found });
+    assert_eq!(style.colours, Colours::Palette { band: 1, found });
     let drawing = raster.draw(&style, raster.extent(), WIDTH, HEIGHT).unwrap();
     assert_eq!([0, 1].map(|column| pixel(&drawing, column, 7)), colours);
 
@@ -96,12 +98,12 @@ fn a_ramp_runs_from_the_lowest_value_to_the_highest_or_back() {
             range,
             ..Channel::new(1, Rule::Typed)
         };
-        let style = Style::Ramp {
+        let style = Style::from(Colours::Ramp {
             channel,
             ramp: Ramp::Viridis,
             is_reversed,
             light: None,
-        };
+        });
         raster.draw(&style, raster.extent(), WIDTH, HEIGHT).unwrap()
     };
     let (there, back) = (draw(false), draw(true));
@@ -225,10 +227,11 @@ fn a_style_for_another_file_is_an_error() {
     let (_folder, path) = file(|path| test_files::write(path, "ZSTD"));
     let raster = placed(&path, None);
     let style = |band| Style::grey(Channel::new(band, Rule::USUAL));
-    let palette = Style::Palette {
+    let palette = Colours::Palette {
         band: 1,
         found: Vec::new(),
-    };
+    }
+    .into();
     for (style, problem) in [
         (style(2), "band 2, which the file does not have"),
         (style(0), "band 0"),

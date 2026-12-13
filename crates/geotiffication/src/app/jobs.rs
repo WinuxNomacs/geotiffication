@@ -79,8 +79,11 @@ impl Position {
 
 pub struct Opened {
     pub info: RasterInfo,
-    /// The one that was given, with its ranges found again, if it suits the file. Otherwise its first one.
+    /// The one that was given, with its ranges found again, if it suits the file. Otherwise the one kept beside the file, or
+    /// else its first one.
     pub style: Style,
+    /// Why the style kept beside the file is not used.
+    pub style_problem: Option<String>,
     /// On the map, or the reason why it has none there.
     pub position: Result<Position, String>,
     pub has_position: bool,
@@ -98,9 +101,17 @@ pub fn open(
 ) -> Result<Opened, String> {
     let raster = open_raster(file, overviews)?;
     let info = raster.info().clone();
+    let mut style_problem = None;
     let style = match style.filter(|style| style.check(&info).is_ok()) {
         Some(style) => raster.find_ranges(style),
-        None => raster.first_style(),
+        None => match raster.saved_style() {
+            Some(Ok(style)) => Ok(style),
+            Some(Err(error)) => {
+                style_problem = Some(error.to_string());
+                raster.first_style()
+            }
+            None => raster.first_style(),
+        },
     }
     .map_err(|error| format!("cannot read {}: {error}", file.display()))?;
     let needs_overviews = raster.needs_overviews();
@@ -113,6 +124,7 @@ pub fn open(
     Ok(Opened {
         info,
         style,
+        style_problem,
         position,
         has_position,
         needs_overviews,
@@ -136,6 +148,13 @@ pub fn find_ranges(
         }
     }
     .map_err(|error| format!("cannot read {}: {error}", file.display()))
+}
+
+/// The style that a file has when nothing has been chosen for it.
+pub fn first_style(file: &Path, overviews: Option<&TemporaryOverviews>) -> Result<Style, String> {
+    open_raster(file, overviews)?
+        .first_style()
+        .map_err(|error| format!("cannot read {}: {error}", file.display()))
 }
 
 /// Finds out where a layer lies on a map with another coordinate system.

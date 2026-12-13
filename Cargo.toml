@@ -24,7 +24,9 @@ libc = "=0.2.191"
 log = "=0.4.35"
 png = "=0.18.1"
 rfd = { version = "=0.18.0", default-features = false, features = ["xdg-portal"] }
-serde_json = { version = "=1.0.157", features = ["preserve_order"] }
+serde = { version = "=1.0.230", features = ["derive"] }
+# Without "float_roundtrip" the last digit of a number can change when it is read.
+serde_json = { version = "=1.0.157", features = ["float_roundtrip", "preserve_order"] }
 tempfile = "=3.27.0"
 
 [patch.crates-io]
