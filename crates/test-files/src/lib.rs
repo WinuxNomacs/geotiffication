@@ -46,3 +46,100 @@ pub fn write(path: &Path, compression: &str) {
     .unwrap();
     dataset.close().unwrap();
 }
+
+/// How a file says that a pixel is not to be seen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hiding {
+    /// A last band with the opacity of each pixel.
+    Opacity,
+    /// A mask stored inside the file, which is not one of its bands.
+    Mask,
+}
+
+/// Writes a one-band 16-bit GeoTIFF whose left half is hidden and holds 60000. The right half holds 100 in its first
+/// column and 200 in the others. With an opacity band, the last column is half see-through.
+pub fn write_half_hidden(path: &Path, hiding: Hiding) {
+    let opacity = hiding == Hiding::Opacity;
+    let driver = DriverManager::get_driver_by_name("GTiff").unwrap();
+    let mut options = RasterCreationOptions::new();
+    if opacity {
+        options.set_name_value("ALPHA", "YES").unwrap();
+    }
+    let dataset = driver
+        .create_with_band_type_with_options::<u16, _>(
+            path,
+            WIDTH,
+            HEIGHT,
+            if opacity { 2 } else { 1 },
+            &options,
+        )
+        .unwrap();
+    let rows = |value: fn(usize) -> u16| {
+        let values = (0..HEIGHT).flat_map(|_| (0..WIDTH).map(value)).collect();
+        Buffer::new((WIDTH, HEIGHT), values)
+    };
+    let size = (WIDTH, HEIGHT);
+    let mut grey = rows(|x| match x {
+        _ if x < WIDTH / 2 => 60_000,
+        _ if x == WIDTH / 2 => 100,
+        _ => 200,
+    });
+    let mut band = dataset.rasterband(1).unwrap();
+    band.write((0, 0), size, &mut grey).unwrap();
+    if opacity {
+        let mut opacity = rows(|x| match x {
+            _ if x < WIDTH / 2 => 0,
+            _ if x == WIDTH - 1 => 32_768,
+            _ => 65_535,
+        });
+        let mut band = dataset.rasterband(2).unwrap();
+        band.write((0, 0), size, &mut opacity).unwrap();
+    } else {
+        band.create_mask_band(true).unwrap();
+        let mut mask = rows(|x| if x < WIDTH / 2 { 0 } else { 255 });
+        let mut band = band.open_mask_band().unwrap();
+        band.write((0, 0), size, &mut mask).unwrap();
+    }
+    dataset.close().unwrap();
+}
+
+/// Writes five 8-bit bands as a multispectral camera does: red, green, blue, near infrared and opacity. Each band holds
+/// its own number in every pixel, and the opacity is 0 in the left half and 255 in the right.
+pub fn write_multispectral(path: &Path) {
+    let driver = DriverManager::get_driver_by_name("GTiff").unwrap();
+    let dataset = driver
+        .create_with_band_type_with_options::<u8, _>(
+            path,
+            WIDTH,
+            HEIGHT,
+            5,
+            &RasterCreationOptions::from_iter(["PHOTOMETRIC=RGB"]),
+        )
+        .unwrap();
+    // The `gdal` crate has no name for near infrared.
+    const NEAR_INFRARED: i32 = 20;
+    const OPACITY: i32 = 6;
+    for (number, role) in [(4, NEAR_INFRARED), (5, OPACITY)] {
+        let band = dataset.rasterband(number).unwrap();
+        // SAFETY: the handle belongs to `band`, which outlives the call.
+        let outcome =
+            unsafe { gdal_sys::GDALSetRasterColorInterpretation(band.c_rasterband(), role as _) };
+        assert_eq!(outcome, gdal_sys::CPLErr::CE_None);
+    }
+    for number in 1..=5 {
+        let pixel = |x: usize| match number {
+            5 if x < WIDTH / 2 => 0,
+            5 => 255,
+            _ => number as u8,
+        };
+        let values = (0..HEIGHT).flat_map(|_| (0..WIDTH).map(pixel)).collect();
+        let mut band = dataset.rasterband(number).unwrap();
+        band.write(
+            (0, 0),
+            (WIDTH, HEIGHT),
+            &mut Buffer::new((WIDTH, HEIGHT), values),
+        )
+        .unwrap();
+    }
+    dataset.close().unwrap();
+}

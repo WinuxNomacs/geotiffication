@@ -65,10 +65,16 @@ fn describe(info: &RasterInfo) -> String {
         if let Some(nodata) = band.nodata {
             write!(value, ", nodata {nodata}").expect("a String takes any text");
         }
+        if info.opacity_band == Some(index + 1) {
+            value.push_str(", opacity");
+        }
         if band.overviews > 0 {
             write!(value, ", {} overviews", band.overviews).expect("a String takes any text");
         }
         line(&format!("Band {}", index + 1), value);
+    }
+    if info.has_mask {
+        line("Mask", "marks pixels without data".into());
     }
     text
 }

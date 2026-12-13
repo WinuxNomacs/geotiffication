@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use gdal::errors::GdalError;
-use gdal::raster::ResampleAlg;
+use gdal::raster::{RasterBand, ResampleAlg};
 use gdal::{Dataset, DatasetOptions, GdalOpenFlags, Metadata};
 
 use crate::crs::{self, Crs};
@@ -32,6 +32,10 @@ pub struct RasterInfo {
     /// In pixels.
     pub height: usize,
     pub bands: Vec<BandInfo>,
+    /// The band, counted from 1, that says how opaque each pixel is.
+    pub opacity_band: Option<usize>,
+    /// Whether a mask that is not one of the bands marks pixels without data.
+    pub has_mask: bool,
     /// Such as `DEFLATE`; `None` when the pixels are stored as they are.
     pub compression: Option<String>,
     pub crs: Option<Crs>,
@@ -93,6 +97,50 @@ impl Raster {
         width: usize,
         height: usize,
     ) -> Result<Vec<f64>> {
+        if band == 0 || band > self.info.bands.len() {
+            return Err(Error::new(format!("there is no band {band}")));
+        }
+        self.read_from(&self.dataset.rasterband(band)?, window, width, height)
+    }
+
+    /// How opaque each pixel is, from 0 to 1, by the file's opacity band and its mask. `None` when it has neither.
+    pub(crate) fn opacity(
+        &self,
+        window: Window,
+        width: usize,
+        height: usize,
+    ) -> Result<Option<Vec<f64>>> {
+        let mut opacity = None;
+        if let Some(band) = self.info.opacity_band {
+            let highest = match self.info.bands[band - 1].data_type.as_str() {
+                "Byte" => 255.0,
+                "UInt16" => 65_535.0,
+                _ => 1.0,
+            };
+            let mut values = self.read(band, window, width, height)?;
+            for value in &mut values {
+                *value = (*value / highest).clamp(0.0, 1.0);
+            }
+            opacity = Some(values);
+        }
+        if self.info.has_mask {
+            let band = self.dataset.rasterband(1)?;
+            let mask = self.read_from(&band.open_mask_band()?, window, width, height)?;
+            let values = opacity.get_or_insert_with(|| vec![1.0; mask.len()]);
+            for (value, shown) in values.iter_mut().zip(mask) {
+                *value *= shown / 255.0;
+            }
+        }
+        Ok(opacity)
+    }
+
+    fn read_from(
+        &self,
+        band: &RasterBand,
+        window: Window,
+        width: usize,
+        height: usize,
+    ) -> Result<Vec<f64>> {
         let pixels = width
             .checked_mul(height)
             .filter(|&pixels| pixels > 0 && pixels <= MAX_PIXELS_PER_READ);
@@ -109,14 +157,8 @@ impl Raster {
         {
             return Err(Error::new("the area to read is not inside the raster"));
         }
-        let Some(band_info) = band
-            .checked_sub(1)
-            .and_then(|index| self.info.bands.get(index))
-        else {
-            return Err(Error::new(format!("there is no band {band}")));
-        };
-        check_block_size(band_info.block_size)?;
-        let buffer = self.dataset.rasterband(band)?.read_as::<f64>(
+        check_block_size(band.block_size())?;
+        let buffer = band.read_as::<f64>(
             (window.x as isize, window.y as isize),
             (window.width, window.height),
             (width, height),
@@ -155,8 +197,12 @@ fn open(path: &Path) -> Result<Raster> {
 fn describe(dataset: &Dataset, path: PathBuf, file_size: u64) -> Result<RasterInfo> {
     let (width, height) = dataset.raster_size();
     let mut bands = Vec::new();
-    for band in dataset.rasterbands() {
+    let mut opacity_band = None;
+    for (index, band) in dataset.rasterbands().enumerate() {
         let band = band?;
+        if holds_opacity(&band) {
+            opacity_band = Some(index + 1);
+        }
         bands.push(BandInfo {
             data_type: band.band_type().name(),
             nodata: band.no_data_value(),
@@ -164,6 +210,15 @@ fn describe(dataset: &Dataset, path: PathBuf, file_size: u64) -> Result<RasterIn
             overviews: band.overview_count()?.try_into().unwrap_or(0),
         });
     }
+    let has_mask = match dataset.rasterband(1) {
+        Ok(band) => {
+            let flags = band.mask_flags()?;
+            // A nodata value of the band itself, and an opacity band, are known already.
+            let nodata = flags.is_nodata() && !flags.is_per_dataset();
+            !(flags.is_all_valid() || flags.is_alpha() || nodata)
+        }
+        Err(_) => false,
+    };
     let srs = dataset.spatial_ref().ok();
     let crs = srs.as_ref().map(Crs::of);
     let placement = dataset.geo_transform().ok().map(|transform| {
@@ -203,12 +258,21 @@ fn describe(dataset: &Dataset, path: PathBuf, file_size: u64) -> Result<RasterIn
         width,
         height,
         bands,
+        opacity_band,
+        has_mask,
         compression: dataset
             .metadata_item("COMPRESSION", "IMAGE_STRUCTURE")
             .map(|name| printable(&name)),
         crs,
         placement,
     })
+}
+
+fn holds_opacity(band: &RasterBand) -> bool {
+    // Not `band.color_interpretation()`, which panics on the roles GDAL 3.10 added, such as near infrared.
+    // SAFETY: the handle belongs to `band`, which outlives the call.
+    let role = unsafe { gdal_sys::GDALGetRasterColorInterpretation(band.c_rasterband()) };
+    role == gdal_sys::GDALColorInterp::GCI_AlphaBand
 }
 
 /// Counts 8 bytes a pixel, the most a band of real numbers uses.

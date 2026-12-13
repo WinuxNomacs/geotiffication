@@ -66,7 +66,7 @@ enum State {
         result: Receiver<Result<Loaded, String>>,
     },
     Shown {
-        info: RasterInfo,
+        info: Box<RasterInfo>,
         texture: egui::TextureHandle,
     },
     Failed(String),
@@ -122,7 +122,7 @@ impl App {
                     ..egui::TextureOptions::LINEAR
                 };
                 State::Shown {
-                    info,
+                    info: Box::new(info),
                     texture: context.load_texture("raster", image, options),
                 }
             }

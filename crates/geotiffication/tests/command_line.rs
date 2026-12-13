@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use tempfile::TempDir;
+use test_files::Hiding;
 
 fn geotiffication() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_geotiffication"));
@@ -42,6 +43,24 @@ fn assert_describes_the_sample(output: &Output) {
 fn info_describes_a_file() {
     let (_folder, path) = sample("sample.tif");
     assert_describes_the_sample(&geotiffication().arg("info").arg(&path).output().unwrap());
+}
+
+#[test]
+fn info_says_what_makes_pixels_see_through() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("hidden.tif");
+    for (hiding, expected) in [
+        (
+            Hiding::Opacity,
+            "Band 2      UInt16, blocks of 300 x 6, opacity",
+        ),
+        (Hiding::Mask, "Mask        marks pixels without data"),
+    ] {
+        test_files::write_half_hidden(&path, hiding);
+        let output = geotiffication().arg("info").arg(&path).output().unwrap();
+        let text = stdout(&output);
+        assert!(text.lines().any(|line| line == expected), "{text}");
+    }
 }
 
 #[test]
