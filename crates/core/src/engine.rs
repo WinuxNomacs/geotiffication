@@ -4,6 +4,10 @@ use std::sync::Once;
 
 use crate::error::{Error, printable};
 
+/// The memory GDAL keeps decoded blocks in, for all files together. Its own choice, a part of the machine's memory, made
+/// building overviews twice as slow on a machine with much of it.
+const CACHE_BYTES: i64 = 512 * 1024 * 1024;
+
 /// Prepares GDAL. Every public function that reaches GDAL calls this first.
 pub(crate) fn start() {
     static START: Once = Once::new();
@@ -16,6 +20,8 @@ pub(crate) fn start() {
             gdal_TIFFSetErrorHandler(Some(keep_system_error));
             gdal_TIFFSetWarningHandler(None);
         }
+        // SAFETY: only sets a number.
+        unsafe { gdal_sys::GDALSetCacheMax64(CACHE_BYTES) };
         gdal::DriverManager::register_all();
     });
 }

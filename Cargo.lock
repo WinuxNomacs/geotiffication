@@ -1441,6 +1441,7 @@ version = "0.3.100"
 dependencies = [
  "cmake",
  "flate2",
+ "libdeflate-sys",
  "libsqlite3-sys",
  "link-cplusplus",
  "proj-sys",
@@ -2003,6 +2004,15 @@ name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+
+[[package]]
+name = "libdeflate-sys"
+version = "1.26.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d7870e5fbd2766179a937c725fb11f4ca0ef025d982beb61bd3ce755425bd19c"
+dependencies = [
+ "cc",
+]
 
 [[package]]
 name = "libloading"
@@ -3484,6 +3494,7 @@ version = "0.1.0"
 dependencies = [
  "gdal",
  "gdal-sys",
+ "tempfile",
 ]
 
 [[package]]

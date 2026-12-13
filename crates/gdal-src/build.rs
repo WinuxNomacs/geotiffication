@@ -42,6 +42,7 @@ fn main() {
     let msvc = required_env("CARGO_CFG_TARGET_ENV") == "msvc";
     let proj = PathBuf::from(required_env("DEP_PROJ_ROOT"));
     let zstd = PathBuf::from(required_env("DEP_ZSTD_ROOT"));
+    let deflate = PathBuf::from(required_env("DEP_LIBDEFLATE_ROOT"));
     let zstd_include = required_env("DEP_ZSTD_INCLUDE");
 
     let mut config = cmake::Config::new(out.join(format!("gdal-{}", archive::VERSION)));
@@ -62,6 +63,7 @@ fn main() {
         // Never load code from a folder on the user's machine.
         ("GDAL_AUTOLOAD_PLUGINS", "OFF"),
         ("GDAL_USE_ZSTD", "ON"),
+        ("GDAL_USE_DEFLATE", "ON"),
         ("GDAL_FIND_PACKAGE_PROJ_MODE", "MODULE"),
         ("ACCEPT_MISSING_LINUX_FS_HEADER", "ON"),
     ] {
@@ -70,6 +72,11 @@ fn main() {
     config
         .define("PROJ_INCLUDE_DIR", cmake_path(&proj.join("include")))
         .define("PROJ_LIBRARY", cmake_path(&static_library(&proj, "proj")))
+        .define("Deflate_INCLUDE_DIR", cmake_path(&deflate.join("include")))
+        .define(
+            "Deflate_LIBRARY_RELEASE",
+            cmake_path(&static_library(&deflate, "deflate")),
+        )
         .define("ZSTD_INCLUDE_DIR", cmake_path(Path::new(&zstd_include)))
         .define("ZSTD_LIBRARY", cmake_path(&static_library(&zstd, "zstd")));
     if msvc {
