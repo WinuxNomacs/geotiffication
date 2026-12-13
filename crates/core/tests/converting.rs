@@ -6,12 +6,6 @@ use geotiffication_core::{Compression, ConvertOptions, Layout, Raster, Window, c
 use tempfile::TempDir;
 use test_files::Hiding;
 
-const OPTIONS: ConvertOptions = ConvertOptions {
-    compression: Compression::Deflate,
-    layout: Layout::Tiles,
-    overwrite: false,
-};
-
 fn sample() -> (TempDir, PathBuf) {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("sample.tif");
@@ -73,8 +67,9 @@ fn every_choice_keeps_the_pixels_and_their_meaning() {
                     compression,
                     layout,
                     overwrite: true,
+                    ..Default::default()
                 };
-                convert(&source, &result, options, &mut go_on).expect(&what);
+                convert(&source, &result, &options, &mut go_on).expect(&what);
                 let copy = Raster::open(&result).unwrap();
                 let (old, new) = (source.info(), copy.info());
                 assert_eq!(new.compression.as_deref(), stored, "{what}");
@@ -100,7 +95,7 @@ fn progress_runs_from_start_to_end_and_never_back() {
     convert(
         &source,
         &folder.path().join("a.tif"),
-        OPTIONS,
+        &ConvertOptions::default(),
         &mut |done| {
             steps.push(done);
             ControlFlow::Continue(())
@@ -120,7 +115,7 @@ fn cancelling_at_any_point_leaves_no_trace() {
         let error = convert(
             &source,
             &folder.path().join("a.tif"),
-            OPTIONS,
+            &ConvertOptions::default(),
             &mut |done| match done >= point {
                 true => ControlFlow::Break(()),
                 false => ControlFlow::Continue(()),
@@ -138,7 +133,7 @@ fn a_panic_in_the_callers_code_passes_through_and_leaves_no_trace() {
     let source = Raster::open(&path).unwrap();
     let result = folder.path().join("a.tif");
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        convert(&source, &result, OPTIONS, &mut |_| {
+        convert(&source, &result, &ConvertOptions::default(), &mut |_| {
             panic!("from the caller")
         })
     }));
@@ -155,10 +150,10 @@ fn a_damaged_source_is_an_error_that_names_it_and_keeps_the_old_result() {
     fs::write(&result, "old").unwrap();
     let options = ConvertOptions {
         overwrite: true,
-        ..OPTIONS
+        ..Default::default()
     };
     let source = Raster::open(&path).unwrap();
-    let error = convert(&source, &result, options, &mut go_on).unwrap_err();
+    let error = convert(&source, &result, &options, &mut go_on).unwrap_err();
     assert!(error.to_string().contains("sample.tif"), "{error}");
     assert_eq!(names(folder.path()), ["a.tif", "sample.tif"]);
     assert_eq!(fs::read(&result).unwrap(), b"old");
@@ -177,7 +172,7 @@ fn a_result_that_cannot_be_written_is_refused_before_the_work() {
         (folder.path().join("missing").join("a.tif"), "no folder"),
     ] {
         let mut begun = false;
-        let error = convert(&source, &result, OPTIONS, &mut |_| {
+        let error = convert(&source, &result, &ConvertOptions::default(), &mut |_| {
             begun = true;
             ControlFlow::Continue(())
         })
@@ -204,10 +199,10 @@ fn a_result_in_use_stays_as_it_was() {
         .unwrap();
     let options = ConvertOptions {
         overwrite: true,
-        ..OPTIONS
+        ..Default::default()
     };
     let source = Raster::open(&path).unwrap();
-    let error = convert(&source, &result, options, &mut go_on).unwrap_err();
+    let error = convert(&source, &result, &options, &mut go_on).unwrap_err();
     assert!(!error.is_cancelled(), "{error}");
     drop(in_use);
     assert_eq!(names(folder.path()), ["a.tif", "sample.tif"]);

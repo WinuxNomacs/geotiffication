@@ -1,0 +1,589 @@
+//! Writing a file whose pixels are computed from those of another.
+
+use std::ffi::{c_int, c_void};
+use std::iter;
+use std::path::Path;
+
+use gdal::cpl::CslStringList;
+use gdal::raster::RasterBand;
+use gdal::spatial_ref::SpatialRef;
+use gdal::{Dataset, DriverManager, Metadata};
+use gdal_sys::{CPLErr, GDALDataType, GDALRWFlag};
+
+use crate::convert::{Fit, check_blocks, same_place};
+use crate::crs::are_same;
+use crate::cut::Fill;
+use crate::engine;
+use crate::error::{Error, Result};
+use crate::job::{OnProgress, report};
+use crate::numbers::Numbers;
+use crate::parts::Parts;
+use crate::raster::{BandInfo, Raster, Window};
+use crate::style::Range;
+use crate::translate::name_of;
+
+/// The most values held in memory at once, for all bands together, unless one block of each band holds more.
+const VALUES_AT_ONCE: usize = 16 * 1024 * 1024;
+
+/// GDAL's `GMF_PER_DATASET`.
+const ONE_FOR_ALL_BANDS: c_int = 2;
+
+/// How the new file says which pixels hold no data.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Marking {
+    /// None are missing.
+    None,
+    /// The opacity band of the source stays one.
+    Opacity,
+    Nodata(f64),
+    /// A pixel is hidden when all its bands miss a value.
+    Mask,
+}
+
+/// Everything that says what the new pixels are.
+pub(crate) struct Computed<'a> {
+    pub(crate) source: &'a Raster,
+    /// That of the result.
+    pub(crate) crs: Option<SpatialRef>,
+    /// Where the top left pixel of the result lies, unless nothing says so.
+    pub(crate) transform: Option<[f64; 6]>,
+    /// The pixels to write, in the new grid, or in the source when that keeps its own.
+    pub(crate) window: Window,
+    /// The source on the new grid: its colours, then a band that is 0 where a pixel is hidden, if there is one. It reads
+    /// from the second raster, so it is closed first.
+    pub(crate) warped: Option<(Dataset, Dataset)>,
+    /// The bands of the source to write, in their new order.
+    pub(crate) picked: Vec<usize>,
+    /// Those of them that do not hold the opacity.
+    pub(crate) colours: Vec<usize>,
+    /// The band of the source that says how opaque pixels are, also when it is not written.
+    pub(crate) opacity: Option<usize>,
+    /// What to keep, in the grid of `window`.
+    pub(crate) fill: Option<Fill>,
+    pub(crate) numbers: Numbers,
+    pub(crate) fit: Fit,
+    pub(crate) marking: Marking,
+}
+
+/// Part of the source as it lies on the new grid.
+#[derive(Default)]
+struct Pixels {
+    /// One band after the other: the colours, then the opacity if there is one.
+    values: Vec<f64>,
+    /// Whatever their values are.
+    hidden: Vec<bool>,
+}
+
+/// Takes values from a range to all that a kind of whole number can hold from 0 on.
+#[derive(Clone, Copy)]
+struct Stretch {
+    low: f64,
+    /// How much of the old values one step of the new ones is.
+    step: f64,
+    highest: f64,
+}
+
+impl Stretch {
+    fn new(range: Range, numbers: Numbers) -> Self {
+        let (_, highest) = numbers.limits();
+        let step = (range.high() - range.low()) / highest;
+        Stretch {
+            low: range.low(),
+            // All values are the same, and become 0.
+            step: if step > 0.0 { step } else { 1.0 },
+            highest,
+        }
+    }
+
+    fn apply(&self, value: f64) -> f64 {
+        ((value - self.low) / self.step).clamp(0.0, self.highest)
+    }
+}
+
+/// Values that the new kind of number cannot hold.
+struct Misfits {
+    count: u64,
+    lowest: f64,
+    highest: f64,
+}
+
+impl Computed<'_> {
+    pub(crate) fn write(
+        &self,
+        result: &Path,
+        settings: &[String],
+        on_progress: OnProgress,
+    ) -> Result<()> {
+        let mut begun = 0.0;
+        let stretch = match self.fit {
+            Fit::Stretch(Some(range)) => Some(Stretch::new(range, self.numbers)),
+            Fit::Stretch(None) => {
+                begun = 0.5;
+                let range = self.range(&mut |done| on_progress(done * begun))?;
+                range.map(|range| Stretch::new(range, self.numbers))
+            }
+            _ => None,
+        };
+        let new = self.create(result, settings, stretch)?;
+        self.fill_in(&new, stretch, &mut |done| {
+            on_progress(begun + done * (1.0 - begun))
+        })?;
+        engine::forget_error();
+        new.close()?;
+        // GDAL can report success on a full disk.
+        engine::system_error().map_or(Ok(()), Err)
+    }
+
+    /// Fails unless the file is what was to be written, and every block of it can be read.
+    pub(crate) fn check(&self, result: &Path, on_progress: OnProgress) -> Result<()> {
+        let new = Raster::open(result)
+            .map_err(|error| error.context("the new file cannot be read back"))?;
+        let info = new.info();
+        let differs =
+            |what: &str| Err(Error::new(format!("the new file does not hold its {what}")));
+        let Window { width, height, .. } = self.window;
+        if (info.width, info.height, info.bands.len()) != (width, height, self.picked.len()) {
+            return differs("size");
+        }
+        if !same_place(self.transform, new.dataset()) {
+            return differs("position");
+        }
+        let has_crs = match (&self.crs, new.dataset().spatial_ref()) {
+            (Some(wanted), Ok(crs)) => are_same(wanted, &crs),
+            (wanted, crs) => wanted.is_none() && crs.is_err(),
+        };
+        if !has_crs {
+            return differs("coordinate system");
+        }
+        let same_marking = match self.marking {
+            Marking::Opacity => info.opacity_band.is_some(),
+            Marking::Mask => info.has_mask,
+            Marking::None | Marking::Nodata(_) => !info.has_mask,
+        };
+        if !same_marking {
+            return differs("transparency");
+        }
+        for band in &info.bands {
+            if band.data_type != self.numbers.name() {
+                return differs("kind of number");
+            }
+            let same_nodata = match (self.marking, band.nodata) {
+                (Marking::Nodata(wanted), Some(nodata)) => {
+                    wanted == nodata || wanted.is_nan() && nodata.is_nan() || {
+                        self.numbers == Numbers::Float32 && wanted as f32 == nodata as f32
+                    }
+                }
+                (Marking::Nodata(_), None) => false,
+                (_, nodata) => nodata.is_none(),
+            };
+            if !same_nodata {
+                return differs("nodata value");
+            }
+        }
+        check_blocks(&new, on_progress)
+    }
+
+    fn create(
+        &self,
+        result: &Path,
+        settings: &[String],
+        stretch: Option<Stretch>,
+    ) -> Result<Dataset> {
+        let mut options = CslStringList::new();
+        for setting in settings {
+            options.add_string(setting)?;
+        }
+        let name = name_of(result)?;
+        let driver = DriverManager::get_driver_by_name("GTiff")?;
+        let Window { width, height, .. } = self.window;
+        engine::forget_error();
+        // SAFETY: the name and the options outlive the call. The new dataset has one owner.
+        let mut new = unsafe {
+            let dataset = gdal_sys::GDALCreate(
+                driver.c_driver(),
+                name.as_ptr(),
+                whole(width)?,
+                whole(height)?,
+                whole(self.picked.len())?,
+                gdal_type(self.numbers),
+                options.as_ptr(),
+            );
+            if dataset.is_null() {
+                return Err(engine::last_error());
+            }
+            Dataset::from_c_dataset(dataset)
+        };
+
+        let source = self.source.dataset();
+        // First, since it says whether the position means the corner or the middle of a pixel.
+        for (key, value) in metadata(source) {
+            new.set_metadata_item(&key, &value, "")?;
+        }
+        if let Some(crs) = &self.crs {
+            new.set_spatial_ref(crs)?;
+        }
+        if let Some(transform) = &self.transform {
+            new.set_geo_transform(transform)?;
+        }
+        for (index, &number) in self.picked.iter().enumerate() {
+            let old = self.source.band(number)?;
+            let mut band = new.rasterband(index + 1)?;
+            for (key, value) in metadata(&old) {
+                band.set_metadata_item(&key, &value, "")?;
+            }
+            let stretch = stretch.filter(|_| Some(number) != self.opacity);
+            self.describe(&old, &band, stretch)?;
+        }
+        if self.marking == Marking::Mask {
+            // SAFETY: the handle belongs to `new`, which outlives the call.
+            let outcome =
+                unsafe { gdal_sys::GDALCreateDatasetMaskBand(new.c_dataset(), ONE_FOR_ALL_BANDS) };
+            succeeded(outcome)?;
+        }
+        Ok(new)
+    }
+
+    /// Takes over what the source says about a band, as far as it still holds.
+    fn describe(&self, old: &RasterBand, new: &RasterBand, stretch: Option<Stretch>) -> Result<()> {
+        // SAFETY: the handles belong to the two bands, which outlive this function. The texts and the palette that GDAL
+        // returns belong to the old band, and the setters copy them.
+        unsafe {
+            let (old, new) = (old.c_rasterband(), new.c_rasterband());
+            let name = gdal_sys::GDALGetDescription(old);
+            if !name.is_null() && *name != 0 {
+                gdal_sys::GDALSetDescription(new, name);
+            }
+            let role = gdal_sys::GDALGetRasterColorInterpretation(old);
+            let palette = gdal_sys::GDALGetRasterColorTable(old);
+            if palette.is_null() {
+                succeeded(gdal_sys::GDALSetRasterColorInterpretation(new, role))?;
+            } else if stretch.is_none()
+                && self.picked.len() == 1
+                && matches!(self.numbers, Numbers::UInt8 | Numbers::UInt16)
+            {
+                succeeded(gdal_sys::GDALSetRasterColorTable(new, palette))?;
+            }
+            let unit = gdal_sys::GDALGetRasterUnitType(old);
+            if !unit.is_null() && *unit != 0 {
+                succeeded(gdal_sys::GDALSetRasterUnitType(new, unit))?;
+            }
+            // What the stored values mean: value * scale + offset.
+            let mut is_set: c_int = 0;
+            let mut scale = gdal_sys::GDALGetRasterScale(old, &raw mut is_set);
+            if is_set == 0 {
+                scale = 1.0;
+            }
+            let mut offset = gdal_sys::GDALGetRasterOffset(old, &raw mut is_set);
+            if is_set == 0 {
+                offset = 0.0;
+            }
+            if let Some(stretch) = stretch {
+                offset += stretch.low * scale;
+                scale *= stretch.step;
+            }
+            if (scale, offset) != (1.0, 0.0) {
+                succeeded(gdal_sys::GDALSetRasterScale(new, scale))?;
+                succeeded(gdal_sys::GDALSetRasterOffset(new, offset))?;
+            }
+            if let Marking::Nodata(nodata) = self.marking {
+                succeeded(match self.numbers {
+                    Numbers::Int64 => gdal_sys::GDALSetRasterNoDataValueAsInt64(new, nodata as i64),
+                    Numbers::UInt64 => {
+                        gdal_sys::GDALSetRasterNoDataValueAsUInt64(new, nodata as u64)
+                    }
+                    _ => gdal_sys::GDALSetRasterNoDataValue(new, nodata),
+                })?;
+            }
+        }
+        Ok(())
+    }
+
+    fn parts(&self, block: (usize, usize)) -> Parts {
+        let Window { width, height, .. } = self.window;
+        let layers = self.colours.len() + 1;
+        Parts::smaller(width, height, block, VALUES_AT_ONCE / layers)
+    }
+
+    /// The lowest and the highest value of all colours together. `None` when there is no data.
+    fn range(&self, on_progress: OnProgress) -> Result<Option<Range>> {
+        let (mut lowest, mut highest) = (f64::INFINITY, f64::NEG_INFINITY);
+        let block = self.source.info().bands[self.colours[0] - 1].block_size;
+        let parts = self.parts(block);
+        let mut pixels = Pixels::default();
+        for (done, part) in parts.windows().enumerate() {
+            report(on_progress, done, parts.count())?;
+            self.read(part, &mut pixels)?;
+            for (band, values) in self.by_colour(&pixels) {
+                for (&value, &hidden) in iter::zip(values, &pixels.hidden) {
+                    if !hidden && !band.is_missing(value) {
+                        lowest = lowest.min(value);
+                        highest = highest.max(value);
+                    }
+                }
+            }
+        }
+        Ok(Range::new(lowest, highest))
+    }
+
+    fn fill_in(
+        &self,
+        new: &Dataset,
+        stretch: Option<Stretch>,
+        on_progress: OnProgress,
+    ) -> Result<()> {
+        let parts = self.parts(new.rasterband(1)?.block_size());
+        let bands: Vec<c_int> = (1..=self.picked.len()).map(whole).collect::<Result<_>>()?;
+        let place = |band: usize| self.picked.iter().position(|&picked| picked == band);
+        let holds_large = (self.source.info().bands[self.colours[0] - 1].data_type).ends_with("64")
+            && self.has_whole_source();
+        let (empty, avoid) = match self.marking {
+            Marking::Nodata(nodata) => (nodata, Some(nodata)),
+            _ => (0.0, None),
+        };
+        let is_avoided = |value: f64| {
+            avoid.is_some_and(|nodata| {
+                value == nodata || self.numbers == Numbers::Float32 && value as f32 == nodata as f32
+            })
+        };
+
+        let mut pixels = Pixels::default();
+        let (mut stored, mut shown) = (Vec::new(), Vec::new());
+        let mut has_data = false;
+        let mut misfits = Misfits {
+            count: 0,
+            lowest: f64::INFINITY,
+            highest: f64::NEG_INFINITY,
+        };
+        for (done, part) in parts.windows().enumerate() {
+            report(on_progress, done, parts.count())?;
+            self.read(part, &mut pixels)?;
+            let count = part.width * part.height;
+            stored.clear();
+            stored.resize(count * self.picked.len(), empty);
+            shown.clear();
+            shown.resize(count, 0_u8);
+            for (&number, (band, values)) in iter::zip(&self.colours, self.by_colour(&pixels)) {
+                let place = place(number).expect("every colour is one of the bands") * count;
+                let stored = &mut stored[place..place + count];
+                for (index, &value) in values.iter().enumerate() {
+                    if pixels.hidden[index] || band.is_missing(value) {
+                        continue;
+                    }
+                    shown[index] = u8::MAX;
+                    if holds_large && value.abs() >= Numbers::EXACT {
+                        return Err(Error::new(
+                            "it holds whole numbers of 2^53 or more, which can only be copied as they are",
+                        ));
+                    }
+                    let value = stretch.map_or(value, |stretch| stretch.apply(value));
+                    let (mut nearest, fits) = self.numbers.nearest(value);
+                    if !fits {
+                        misfits.count += 1;
+                        misfits.lowest = misfits.lowest.min(value);
+                        misfits.highest = misfits.highest.max(value);
+                    }
+                    if is_avoided(nearest) {
+                        // Otherwise the pixel would vanish.
+                        nearest = self.numbers.beside(nearest);
+                    }
+                    stored[index] = nearest;
+                }
+            }
+            has_data |= shown.contains(&u8::MAX);
+            if self.fit == Fit::Refuse && misfits.count > 0 {
+                // Nothing will come of it, but the message says how many there are.
+                continue;
+            }
+            if self.marking == Marking::Opacity
+                && let Some(place) = self.opacity.and_then(place)
+            {
+                let opacity = &pixels.values[self.colours.len() * count..];
+                let stored = &mut stored[place * count..][..count];
+                for ((stored, &opacity), &shown) in iter::zip(stored, opacity).zip(&shown) {
+                    *stored = if shown > 0 { opacity } else { 0.0 };
+                }
+            }
+            transfer(new, GDALRWFlag::GF_Write, &bands, part, &mut stored)?;
+            if self.marking == Marking::Mask {
+                write_mask(new, part, &mut shown)?;
+            }
+            if let Some(error) = engine::system_error() {
+                return Err(error);
+            }
+        }
+        if self.fit == Fit::Refuse && misfits.count > 0 {
+            let (lowest, highest) = self.numbers.limits();
+            return Err(Error::new(format!(
+                "{} values do not fit: they go from {} to {}, and {} holds {lowest} to {highest}",
+                misfits.count,
+                misfits.lowest,
+                misfits.highest,
+                self.numbers.name(),
+            )));
+        }
+        if !has_data && self.fill.is_some() {
+            return Err(Error::new("the area to keep holds no data"));
+        }
+        report(on_progress, 1, 1)
+    }
+
+    fn has_whole_source(&self) -> bool {
+        let name = &self.source.info().bands[self.colours[0] - 1].data_type;
+        Numbers::named(name).is_some_and(Numbers::is_whole)
+    }
+
+    fn by_colour<'b>(
+        &'b self,
+        pixels: &'b Pixels,
+    ) -> impl Iterator<Item = (&'b BandInfo, &'b [f64])> {
+        let bands = self.colours.iter();
+        bands
+            .map(|&number| &self.source.info().bands[number - 1])
+            .zip(pixels.values.chunks_exact(pixels.hidden.len()))
+    }
+
+    /// Reads the part of the source that becomes this part of the result.
+    fn read(&self, part: Window, pixels: &mut Pixels) -> Result<()> {
+        let count = part.width * part.height;
+        let window = Window {
+            x: self.window.x + part.x,
+            y: self.window.y + part.y,
+            ..part
+        };
+        let (dataset, bands): (_, Vec<usize>) = match &self.warped {
+            // All at once, which is when GDAL uses several processors.
+            Some((warped, _)) => (warped, (1..=warped.raster_count()).collect()),
+            None => {
+                let bands = self.colours.iter().chain(&self.opacity);
+                (self.source.dataset(), bands.copied().collect())
+            }
+        };
+        let bands: Vec<c_int> = bands.into_iter().map(whole).collect::<Result<_>>()?;
+        pixels.values.resize(bands.len() * count, 0.0);
+        transfer(
+            dataset,
+            GDALRWFlag::GF_Read,
+            &bands,
+            window,
+            &mut pixels.values,
+        )?;
+
+        let hidden = &mut pixels.hidden;
+        hidden.clear();
+        hidden.resize(count, false);
+        let opacity = &pixels.values[self.colours.len() * count..];
+        for (hidden, &opacity) in iter::zip(hidden.iter_mut(), opacity) {
+            *hidden = opacity == 0.0;
+        }
+        if self.warped.is_none() && self.source.info().has_mask {
+            let band = self.source.band(1)?;
+            let mask = band.open_mask_band()?;
+            let size = (window.width, window.height);
+            let corner = (window.x as isize, window.y as isize);
+            let mask = mask.read_as::<u8>(corner, size, size, None)?;
+            for (hidden, &mask) in iter::zip(hidden.iter_mut(), mask.data()) {
+                *hidden |= mask == 0;
+            }
+        }
+        if let Some(fill) = &self.fill {
+            for (hidden, inside) in iter::zip(hidden.iter_mut(), fill.inside(window)) {
+                *hidden |= !inside;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// What a file or a band says in words, without numbers that were computed from its old pixels.
+fn metadata(about: &impl Metadata) -> Vec<(String, String)> {
+    let entries = about.metadata_domain("").unwrap_or_default();
+    (entries.iter())
+        .filter_map(|entry| entry.split_once('='))
+        .filter(|(key, _)| !key.starts_with("STATISTICS_"))
+        .map(|(key, value)| (key.to_owned(), value.to_owned()))
+        .collect()
+}
+
+/// Reads or writes one band after the other. `values` holds exactly the pixels of the window in each band.
+fn transfer(
+    dataset: &Dataset,
+    direction: GDALRWFlag::Type,
+    bands: &[c_int],
+    window: Window,
+    values: &mut [f64],
+) -> Result<()> {
+    assert_eq!(values.len(), bands.len() * window.width * window.height);
+    let (width, height) = (whole(window.width)?, whole(window.height)?);
+    engine::forget_error();
+    // SAFETY: the buffer holds exactly the pixels asked for, packed without gaps. GDAL checks the window and the bands.
+    succeeded(unsafe {
+        gdal_sys::GDALDatasetRasterIO(
+            dataset.c_dataset(),
+            direction,
+            whole(window.x)?,
+            whole(window.y)?,
+            width,
+            height,
+            values.as_mut_ptr().cast::<c_void>(),
+            width,
+            height,
+            GDALDataType::GDT_Float64,
+            whole(bands.len())?,
+            bands.as_ptr(),
+            0,
+            0,
+            0,
+        )
+    })
+}
+
+fn write_mask(dataset: &Dataset, window: Window, shown: &mut [u8]) -> Result<()> {
+    assert_eq!(shown.len(), window.width * window.height);
+    let band = dataset.rasterband(1)?;
+    let mask = band.open_mask_band()?;
+    let (width, height) = (whole(window.width)?, whole(window.height)?);
+    engine::forget_error();
+    // SAFETY: as in `transfer`.
+    succeeded(unsafe {
+        gdal_sys::GDALRasterIO(
+            mask.c_rasterband(),
+            GDALRWFlag::GF_Write,
+            whole(window.x)?,
+            whole(window.y)?,
+            width,
+            height,
+            shown.as_mut_ptr().cast::<c_void>(),
+            width,
+            height,
+            GDALDataType::GDT_Byte,
+            0,
+            0,
+        )
+    })
+}
+
+fn succeeded(outcome: CPLErr::Type) -> Result<()> {
+    match outcome {
+        CPLErr::CE_None => Ok(()),
+        _ => Err(engine::last_error()),
+    }
+}
+
+fn whole(value: usize) -> Result<c_int> {
+    c_int::try_from(value).map_err(|_| Error::new("the result has too many pixels"))
+}
+
+fn gdal_type(numbers: Numbers) -> GDALDataType::Type {
+    match numbers {
+        Numbers::UInt8 => GDALDataType::GDT_Byte,
+        Numbers::UInt16 => GDALDataType::GDT_UInt16,
+        Numbers::Int16 => GDALDataType::GDT_Int16,
+        Numbers::UInt32 => GDALDataType::GDT_UInt32,
+        Numbers::Int32 => GDALDataType::GDT_Int32,
+        Numbers::Float32 => GDALDataType::GDT_Float32,
+        Numbers::Float64 => GDALDataType::GDT_Float64,
+        Numbers::Int8 => GDALDataType::GDT_Int8,
+        Numbers::Int64 => GDALDataType::GDT_Int64,
+        Numbers::UInt64 => GDALDataType::GDT_UInt64,
+    }
+}

@@ -13,14 +13,25 @@ pub(crate) struct Parts {
 
 impl Parts {
     pub(crate) fn of(width: usize, height: usize, block: (usize, usize)) -> Self {
+        Parts::smaller(width, height, block, PIXELS_AT_ONCE)
+    }
+
+    /// With at most this many pixels in each, unless one block holds more.
+    pub(crate) fn smaller(
+        width: usize,
+        height: usize,
+        block: (usize, usize),
+        pixels: usize,
+    ) -> Self {
         // As many whole blocks as fit in `most`, but at least one.
         let grown = |block: usize, whole: usize, most: usize| {
             let block = block.clamp(1, whole.max(1));
             (block * (most / block).max(1)).min(whole.max(1))
         };
-        let part_width = grown(block.0, width, 2048).min(MAX_PIXELS_PER_READ);
-        let part_height = grown(block.1, height, PIXELS_AT_ONCE / part_width)
-            .min(MAX_PIXELS_PER_READ / part_width);
+        let part_width =
+            grown(block.0, width, 2048.min(pixels / block.1.max(1))).min(MAX_PIXELS_PER_READ);
+        let part_height =
+            grown(block.1, height, pixels / part_width).min(MAX_PIXELS_PER_READ / part_width);
         Parts {
             width,
             height,

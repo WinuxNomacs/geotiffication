@@ -1,5 +1,6 @@
 use std::cell::Cell;
-use std::ffi::{CStr, c_char, c_int, c_void};
+use std::ffi::{CStr, CString, c_char, c_int, c_void};
+use std::ptr;
 use std::sync::Once;
 
 use crate::error::{Error, printable};
@@ -38,6 +39,25 @@ unsafe extern "C" {
         format: *const c_char,
         arguments: *mut c_void,
     ) -> c_int;
+}
+
+/// A setting of GDAL that holds on this thread until this is dropped.
+pub(crate) struct Setting(&'static CStr);
+
+impl Setting {
+    pub(crate) fn set(name: &'static CStr, value: &str) -> Self {
+        let value = CString::new(value).expect("no setting holds a zero");
+        // SAFETY: GDAL copies both texts.
+        unsafe { gdal_sys::CPLSetThreadLocalConfigOption(name.as_ptr(), value.as_ptr()) };
+        Setting(name)
+    }
+}
+
+impl Drop for Setting {
+    fn drop(&mut self) {
+        // SAFETY: null takes the setting away.
+        unsafe { gdal_sys::CPLSetThreadLocalConfigOption(self.0.as_ptr(), ptr::null()) };
+    }
 }
 
 thread_local! {
@@ -108,4 +128,11 @@ pub(crate) fn last_error() -> Error {
 /// The version of the raster engine linked into this build, such as `3.13.4`.
 pub fn engine_version() -> String {
     gdal::version::version_info("RELEASE_NAME")
+}
+
+/// What GDAL has reported as an error since [`forget_error`], also when the function that met it went on.
+pub(crate) fn failure() -> Option<Error> {
+    // SAFETY: only reads this thread's last error.
+    let kind = unsafe { gdal_sys::CPLGetLastErrorType() };
+    (kind == gdal_sys::CPLErr::CE_Failure).then(last_error)
 }

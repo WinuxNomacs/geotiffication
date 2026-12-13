@@ -344,20 +344,23 @@ fn describe(dataset: &Dataset, path: PathBuf, file_size: u64) -> Result<RasterIn
     })
 }
 
+/// How many bytes one value of the band takes.
+pub(crate) fn value_bytes(band: &RasterBand) -> usize {
+    // SAFETY: the handle belongs to `band`, which outlives the call. The second call only looks up the size of a type.
+    unsafe {
+        let value_type = gdal_sys::GDALGetRasterDataType(band.c_rasterband());
+        gdal_sys::GDALGetDataTypeSizeBytes(value_type) as usize
+    }
+}
+
 /// Reads pixels as the file stores them, into `pixels`, which is resized to fit.
 pub(crate) fn read_raw(band: &RasterBand, window: Window, pixels: &mut Vec<u8>) -> Result<()> {
     let number = |value: usize| {
         c_int::try_from(value).map_err(|_| Error::new("the area to read is too large"))
     };
-    // SAFETY: the handle belongs to `band`, which outlives the call. The second call only looks up the size of a type.
-    let (pixel_type, pixel_bytes) = unsafe {
-        let pixel_type = gdal_sys::GDALGetRasterDataType(band.c_rasterband());
-        (
-            pixel_type,
-            gdal_sys::GDALGetDataTypeSizeBytes(pixel_type) as usize,
-        )
-    };
-    let bytes = window.width * window.height * pixel_bytes;
+    // SAFETY: the handle belongs to `band`, which outlives the call.
+    let pixel_type = unsafe { gdal_sys::GDALGetRasterDataType(band.c_rasterband()) };
+    let bytes = window.width * window.height * value_bytes(band);
     // What an earlier read left is overwritten, so it needs no clearing: that takes long for large blocks.
     pixels
         .try_reserve_exact(bytes.saturating_sub(pixels.len()))
