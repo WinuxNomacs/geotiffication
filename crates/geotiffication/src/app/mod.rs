@@ -25,8 +25,8 @@ use std::time::Duration;
 
 use eframe::egui::{self, Key, Rect, Ui};
 use geotiffication_core::{
-    Area, Channel, Crs, LayerData, LayerId, Map, RasterLayer, Ruler, Style, TemporaryOverviews,
-    Within,
+    Area, Channel, Crs, LayerData, LayerId, Map, RasterLayer, Ruler, STYLE_SUFFIX, Style,
+    TemporaryOverviews, Within,
 };
 
 use identify::{Asked, Identified};
@@ -117,6 +117,9 @@ struct App {
     measured: Option<Measured>,
     identified: Option<Identified>,
     saving: Option<Saving>,
+    saving_styles: Vec<Saving>,
+    /// Styles that are being loaded or looked for, with the layers they are for.
+    fetching_styles: Vec<(LayerId, Job<Fetched>)>,
 }
 
 struct Saving {
@@ -125,6 +128,9 @@ struct Saving {
     /// The user has chosen a file, and it is being written.
     is_writing: Arc<AtomicBool>,
 }
+
+/// `None` when no file was chosen.
+type Fetched = Result<Option<Style>, String>;
 
 type Moved = (LayerId, Result<Position, String>);
 
@@ -140,6 +146,8 @@ struct Shown {
     /// Of the source that the reader has now.
     version: Version,
     problem: Option<String>,
+    /// Why the style kept beside the file is not used.
+    style_problem: Option<String>,
 }
 
 enum Overviews {
@@ -192,6 +200,8 @@ impl App {
             measured: None,
             identified: None,
             saving: None,
+            saving_styles: Vec::new(),
+            fetching_styles: Vec::new(),
         }
     }
 
@@ -234,7 +244,7 @@ impl App {
             self.crs_choice = Some(choice);
         }
         for action in actions {
-            self.act(action, &context);
+            self.act(action, &context, frame);
         }
         if context.input(|input| input.modifiers.command && input.key_pressed(Key::O)) {
             self.ask_for_files(&context, frame);
@@ -335,6 +345,7 @@ impl App {
         self.receive_moved(context);
         self.receive_reloaded(context);
         self.receive_overviews(context);
+        self.receive_styles();
         self.receive_ranges(context);
         if let Some(identified) = &mut self.identified {
             identified.receive();
@@ -492,6 +503,7 @@ impl App {
             has_wide_blocks: false,
             version: Version { file: 0, style: 0 },
             problem: None,
+            style_problem: opened.style_problem.clone(),
         };
         self.shown.insert(layer, shown);
         if opened.needs_overviews {
@@ -581,7 +593,7 @@ impl App {
         self.reader.set_source(layer, source);
     }
 
-    fn act(&mut self, action: Action, context: &egui::Context) {
+    fn act(&mut self, action: Action, context: &egui::Context, frame: Option<&eframe::Frame>) {
         match action {
             Action::ZoomTo(layer) => {
                 if let Some(position) = self.position(layer) {
@@ -611,8 +623,20 @@ impl App {
                 self.styling.layer = Some(layer);
                 self.panels[2].is_open = true;
             }
-            Action::ChangeStyle(layer, style) => self.change_style(layer, style),
+            Action::ChangeStyle(layer, style) => self.change_style(layer, *style),
             Action::LookAgain(layer) => self.find_ranges(layer),
+            Action::UseStyle(layer, style) => self.use_style(layer, *style),
+            Action::SaveStyle(layer) => self.save_style(layer, context),
+            Action::SaveStyleAs(layer) => self.save_style_as(layer, context, frame),
+            Action::LoadStyle(layer) => self.load_style(layer, context, frame),
+            Action::FirstStyle(layer) => {
+                if let Some(shown) = self.shown.get(&layer) {
+                    let (file, overviews) = (shown.file.clone(), shown.temporary.clone());
+                    let find = move || jobs::first_style(&file, overviews.as_deref()).map(Some);
+                    self.fetching_styles
+                        .push((layer, Job::start(context, find)));
+                }
+            }
         }
         context.request_repaint();
     }
@@ -638,6 +662,7 @@ impl App {
         self.to_build.retain(|(other, _)| *other != layer);
         self.reloading.retain(|(other, _)| *other != layer);
         self.to_find.retain(|(other, _)| *other != layer);
+        self.fetching_styles.retain(|(other, _)| *other != layer);
         if self
             .finding
             .as_ref()
@@ -702,6 +727,127 @@ impl App {
             true => self.draw_anew(layer),
             false => self.find_ranges(layer),
         }
+    }
+
+    /// Gives a layer a style from elsewhere, if it suits the file.
+    fn use_style(&mut self, layer: LayerId, style: Style) {
+        let Some(LayerData::Raster(raster)) = self.map.layer(layer).map(|it| &it.data) else {
+            return;
+        };
+        match style.check(&raster.info) {
+            Ok(()) => self.change_style(layer, style),
+            Err(error) => {
+                let file = raster.info.path.display();
+                self.messages
+                    .push(format!("{file} keeps its style: {error}"));
+            }
+        }
+    }
+
+    fn receive_styles(&mut self) {
+        let mut finished = Vec::new();
+        self.saving_styles
+            .retain(|saving| match saving.job.result() {
+                None => true,
+                Some(result) => {
+                    let stopped = || Err("Saving the style stopped unexpectedly".into());
+                    finished.push(result.unwrap_or_else(stopped));
+                    false
+                }
+            });
+        for result in finished {
+            self.messages.extend(result.unwrap_or_else(Some));
+        }
+        let mut fetched = Vec::new();
+        self.fetching_styles
+            .retain(|(layer, job)| match job.result() {
+                None => true,
+                Some(result) => {
+                    let stopped = || Err("Loading the style stopped unexpectedly".into());
+                    fetched.push((*layer, result.unwrap_or_else(stopped)));
+                    false
+                }
+            });
+        for (layer, result) in fetched {
+            match result {
+                Ok(Some(style)) => self.use_style(layer, style),
+                Ok(None) => {}
+                Err(message) => self.messages.push(message),
+            }
+        }
+    }
+
+    /// Writes the style beside the file. It is ours to replace there.
+    fn save_style(&mut self, layer: LayerId, context: &egui::Context) {
+        let Some(style) = self.style(layer).cloned() else {
+            return;
+        };
+        let Some(shown) = self.shown.get_mut(&layer) else {
+            return;
+        };
+        shown.style_problem = None;
+        let raster = shown.file.clone();
+        let job = Job::start(context, move || {
+            let file = Style::beside(&raster);
+            match style.save(&file, &[&raster], true) {
+                Ok(()) => Ok(Some(format!(
+                    "Saved {}. The file opens in this style from now on.",
+                    file.display()
+                ))),
+                Err(error) => Err(format!(
+                    "{error}. The layer keeps its style until the window closes. To keep it, choose \"Save as\" and another folder."
+                )),
+            }
+        });
+        let is_writing = Arc::new(AtomicBool::new(true));
+        self.saving_styles.push(Saving { job, is_writing });
+    }
+
+    fn save_style_as(
+        &mut self,
+        layer: LayerId,
+        context: &egui::Context,
+        frame: Option<&eframe::Frame>,
+    ) {
+        let (Some(style), Some(shown)) = (self.style(layer).cloned(), self.shown.get(&layer))
+        else {
+            return;
+        };
+        let raster = shown.file.clone();
+        let name = raster.file_stem().unwrap_or_default().to_string_lossy();
+        let dialog = style_dialog(frame)
+            .set_title("Save the style")
+            .set_file_name(format!("{name}{STYLE_SUFFIX}"));
+        let is_writing = Arc::new(AtomicBool::new(false));
+        let writing = is_writing.clone();
+        let job = Job::start(context, move || {
+            let Some(chosen) = open_dialog::ask_where_to_save(dialog)? else {
+                return Ok(None);
+            };
+            writing.store(true, Ordering::Relaxed);
+            let (file, overwrite) = saving::style_name(chosen);
+            match style.save(&file, &[&raster], overwrite) {
+                Ok(()) => Ok(Some(format!("Saved {}.", file.display()))),
+                Err(error) => Err(error.to_string()),
+            }
+        });
+        self.saving_styles.push(Saving { job, is_writing });
+    }
+
+    fn load_style(
+        &mut self,
+        layer: LayerId,
+        context: &egui::Context,
+        frame: Option<&eframe::Frame>,
+    ) {
+        let dialog = style_dialog(frame).set_title("Load a style");
+        let job = Job::start(context, move || match open_dialog::ask(dialog)?.first() {
+            Some(file) => Style::load(file)
+                .map(Some)
+                .map_err(|error| error.to_string()),
+            None => Ok(None),
+        });
+        self.fetching_styles.push((layer, job));
     }
 
     fn find_ranges(&mut self, layer: LayerId) {
@@ -862,10 +1008,15 @@ impl App {
             build.stop();
         }
         self.reader.stop(Duration::from_secs(3));
-        if let Some(saving) = self.saving.take()
-            && saving.is_writing.load(Ordering::Relaxed)
+        for saving in self
+            .saving
+            .take()
+            .into_iter()
+            .chain(self.saving_styles.drain(..))
         {
-            saving.job.wait(Duration::from_secs(5));
+            if saving.is_writing.load(Ordering::Relaxed) {
+                saving.job.wait(Duration::from_secs(5));
+            }
         }
         if let Some(build) = self.building.take() {
             build.job.wait(Duration::from_secs(5));
@@ -882,6 +1033,14 @@ impl eframe::App for App {
 
     fn on_exit(&mut self) {
         self.close();
+    }
+}
+
+fn style_dialog(frame: Option<&eframe::Frame>) -> rfd::FileDialog {
+    let dialog = rfd::FileDialog::new().add_filter("Styles", &["json"]);
+    match frame {
+        Some(frame) => dialog.set_parent(frame),
+        None => dialog,
     }
 }
 

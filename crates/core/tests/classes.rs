@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use geotiffication_core::{
-    Area, Channel, Classes, Drawing, PlacedRaster, Ramp, Raster, Rule, Split, Style, UniqueValues,
-    Within,
+    Area, Channel, Classes, Colours, Drawing, PlacedRaster, Ramp, Raster, Rule, Split, Style,
+    UniqueValues, Within,
 };
 use tempfile::TempDir;
 use test_files::{HEIGHT, WIDTH, value};
@@ -24,12 +24,12 @@ fn pixel(drawing: &Drawing, column: usize, row: usize) -> [u8; 4] {
 
 fn classes(split: Split, count: usize) -> Style {
     let channel = Channel::new(1, Rule::Extremes);
-    Style::Classes(Classes::new(channel, split, count, Ramp::Viridis))
+    Colours::Classes(Classes::new(channel, split, count, Ramp::Viridis)).into()
 }
 
 fn found(style: &Style) -> &Classes {
-    match style {
-        Style::Classes(classes) => classes,
+    match &style.colours {
+        Colours::Classes(classes) => classes,
         _ => panic!("{style:?}"),
     }
 }
@@ -76,7 +76,7 @@ fn every_pixel_has_the_colour_of_its_class() {
         .raster()
         .find_ranges(&classes(Split::EqualCounts, 4))
         .unwrap();
-    if let Style::Classes(classes) = &mut style {
+    if let Colours::Classes(classes) = &mut style.colours {
         classes.classes_mut()[2].colour = [9, 8, 7, 0];
     }
     let drawing = raster.draw(&style, raster.extent(), WIDTH, HEIGHT).unwrap();
@@ -133,9 +133,9 @@ fn a_file_without_data_has_one_class_and_no_values() {
         assert_eq!(found(&style).channel.range, None);
         raster.draw(&style, raster.extent(), 30, 20).unwrap();
     }
-    let style = Style::Values(UniqueValues::new(1));
+    let style = Colours::Values(UniqueValues::new(1)).into();
     let style = raster.raster().find_ranges(&style).unwrap();
-    assert!(matches!(&style, Style::Values(values) if values.values().is_empty()));
+    assert!(matches!(&style.colours, Colours::Values(values) if values.values().is_empty()));
 }
 
 #[test]
@@ -151,17 +151,19 @@ fn classes_of_a_damaged_file_come_from_what_can_be_read() {
         assert!(limits.iter().all(|limit| (0.0..=highest).contains(limit)));
         assert!(found(&style).channel.is_estimate);
     }
-    let style = Style::Values(UniqueValues::new(1));
+    let style = Colours::Values(UniqueValues::new(1)).into();
     let style = raster.find_ranges(&style).unwrap();
-    assert!(matches!(&style, Style::Values(values) if values.is_estimate() && values.found() > 9));
+    assert!(
+        matches!(&style.colours, Colours::Values(values) if values.is_estimate() && values.found() > 9)
+    );
 }
 
 #[test]
 fn every_value_of_a_small_file_is_found_and_of_a_large_one_most() {
     let listed = |path: &Path| {
         let raster = Raster::open(path).unwrap();
-        let style = Style::Values(UniqueValues::new(1));
-        let Style::Values(values) = raster.find_ranges(&style).unwrap() else {
+        let style = Colours::Values(UniqueValues::new(1)).into();
+        let Colours::Values(values) = raster.find_ranges(&style).unwrap().colours else {
             panic!("another kind");
         };
         let listed: Vec<f64> = values.values().iter().map(|it| it.value()).collect();
@@ -186,9 +188,9 @@ fn overviews_do_not_mix_the_values_of_classes() {
         .unwrap();
     let raster = placed(&path);
     assert!(raster.raster().info().bands[0].overviews > 0);
-    let style = Style::Values(UniqueValues::new(1));
+    let style = Colours::Values(UniqueValues::new(1)).into();
     let style = raster.raster().find_ranges(&style).unwrap();
-    let Style::Values(values) = &style else {
+    let Colours::Values(values) = &style.colours else {
         panic!("{style:?}");
     };
     let colours: Vec<_> = values.values().iter().map(|it| it.colour).collect();
@@ -211,7 +213,7 @@ fn classes_of_another_band_are_looked_for_again() {
         let two = raster.find_ranges(&two).unwrap();
         assert!(found(&two).limits()[0] > 2000.0);
         let mut more = one.clone();
-        if let Style::Classes(classes) = &mut more {
+        if let Colours::Classes(classes) = &mut more.colours {
             classes.set_count(6);
         }
         // Equal steps follow from the range that is known.
@@ -219,7 +221,7 @@ fn classes_of_another_band_are_looked_for_again() {
     }
     assert!(
         raster
-            .find_ranges(&Style::Values(UniqueValues::new(9)))
+            .find_ranges(&Colours::Values(UniqueValues::new(9)).into())
             .is_err()
     );
 }

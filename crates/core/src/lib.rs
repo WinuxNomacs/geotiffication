@@ -8,6 +8,7 @@ mod crs;
 mod damage;
 mod engine;
 mod error;
+mod finish;
 mod identify;
 mod job;
 mod map;
@@ -24,6 +25,7 @@ mod relief;
 mod ruler;
 mod statistics;
 mod style;
+mod style_file;
 
 pub use classes::{Class, Classes, MOST_CLASSES, MOST_VALUES, Split, UniqueValue, UniqueValues};
 pub use convert::{Compression, ConvertOptions, Layout, convert};
@@ -31,6 +33,7 @@ pub use crs::{Crs, convert_points, transform_point};
 pub use damage::{Check, Damage};
 pub use engine::engine_version;
 pub use error::{Error, Result};
+pub use finish::{Finish, MOST_HIDDEN, Smoothing};
 pub use identify::{BandValue, Number, Pixel};
 pub use job::OnProgress;
 pub use map::{Layer, LayerData, LayerId, Map, RasterLayer};
@@ -43,7 +46,8 @@ pub use raster::{BandInfo, MAX_PIXELS_PER_READ, Placement, Raster, RasterInfo, W
 pub use relief::Light;
 pub use ruler::{Measure, Ruler, crosses_itself};
 pub use statistics::{Statistics, Values};
-pub use style::{Channel, Range, Rule, Style, Within};
+pub use style::{Channel, Colours, Range, Rule, Style, Within};
+pub use style_file::STYLE_SUFFIX;
 
 #[cfg(test)]
 mod tests {

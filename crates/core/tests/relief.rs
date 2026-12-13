@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 
-use geotiffication_core::{Area, Channel, Drawing, Light, PlacedRaster, Ramp, Raster, Rule, Style};
+use geotiffication_core::{
+    Area, Channel, Colours, Drawing, Light, PlacedRaster, Ramp, Raster, Rule, Style,
+};
 use tempfile::TempDir;
 use test_files::{HEIGHT, WIDTH};
 
@@ -19,7 +21,7 @@ fn placed(path: &Path) -> PlacedRaster {
 }
 
 fn relief(light: Light) -> Style {
-    Style::Relief { band: 1, light }
+    Colours::Relief { band: 1, light }.into()
 }
 
 fn greys(path: &Path, light: Light) -> Vec<u8> {
@@ -140,12 +142,12 @@ fn a_turned_raster_is_lit_from_the_same_side() {
 fn no_seams_show_where_two_drawings_meet() {
     let (_folder, path) = file(|path| test_files::write_hills(path, UTM, CORNER, (10.0, -10.0)));
     let raster = placed(&path);
-    let style = Style::Ramp {
+    let style = Style::from(Colours::Ramp {
         channel: Channel::new(1, Rule::Extremes),
         ramp: Ramp::Batlow,
         is_reversed: false,
         light: Some(Light::USUAL),
-    };
+    });
     let style = raster.raster().find_ranges(&style).unwrap();
     for reduction in [1, 4] {
         let whole = draw(&raster, &style, (0, 0), (72, 48), reduction);
@@ -211,11 +213,13 @@ fn pixels_without_data_cast_no_shadow() {
 fn a_shaded_ramp_keeps_its_colours_on_level_ground() {
     let (_folder, path) = file(test_files::write_world);
     let raster = placed(&path);
-    let style = |light| Style::Ramp {
-        channel: Channel::new(1, Rule::Extremes),
-        ramp: Ramp::Viridis,
-        is_reversed: false,
-        light,
+    let style = |light| {
+        Style::from(Colours::Ramp {
+            channel: Channel::new(1, Rule::Extremes),
+            ramp: Ramp::Viridis,
+            is_reversed: false,
+            light,
+        })
     };
     let draw = |light| {
         let style = raster.raster().find_ranges(&style(light)).unwrap();

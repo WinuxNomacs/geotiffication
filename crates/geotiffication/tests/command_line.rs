@@ -367,3 +367,58 @@ fn a_full_disk_is_one_error_line_and_leaves_no_trace() {
     assert_eq!(unfinished(folder.path()), None);
     assert_eq!(fs::read(&result).unwrap(), b"old");
 }
+
+fn size_of_png(file: &Path) -> (u32, u32) {
+    let bytes = fs::read(file).unwrap();
+    assert_eq!(&bytes[1..4], b"PNG");
+    let number = |at: usize| u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap());
+    (number(16), number(20))
+}
+
+#[test]
+fn picture_draws_a_file_in_the_style_it_is_given_or_that_is_kept_beside_it() {
+    let (folder, path) = sample("sample.tif");
+    let at = |name: &str| folder.path().join(name);
+    let draw = |result: &str, more: &[&str]| {
+        let mut command = geotiffication();
+        command.arg("picture").arg(&path).arg(at(result)).args(more);
+        let output = command.output().unwrap();
+        let errors = String::from_utf8_lossy(&output.stderr).into_owned();
+        (output.status.code(), errors)
+    };
+    assert_eq!(draw("first.png", &[]), (Some(0), String::new()));
+    assert_eq!(size_of_png(&at("first.png")), (300, 200));
+    assert_eq!(draw("small.png", &["--size", "30"]).0, Some(0));
+    assert_eq!(size_of_png(&at("small.png")), (30, 20));
+
+    let relief = r#"{"geotiffication_style": 1, "show": {"relief": {"band": 1, "light": {"direction": 315, "height": 45, "exaggeration": 1}}}}"#;
+    let style = at("relief.style.json");
+    fs::write(&style, relief).unwrap();
+    let style = style.to_str().unwrap();
+    assert_eq!(draw("given.png", &["--style", style]).0, Some(0));
+    fs::write(at("sample.tif.style.json"), relief).unwrap();
+    assert_eq!(draw("beside.png", &[]).0, Some(0));
+    let read = |name: &str| fs::read(at(name)).unwrap();
+    assert_ne!(read("given.png"), read("first.png"));
+    assert_eq!(read("given.png"), read("beside.png"));
+
+    let (code, errors) = draw("given.png", &[]);
+    assert_eq!(code, Some(1));
+    assert!(errors.contains("exists already"), "{errors}");
+    assert_eq!(draw("given.png", &["--overwrite"]).0, Some(0));
+    assert_eq!(draw("no.png", &["--size", "0"]).0, Some(2));
+
+    fs::write(at("sample.tif.style.json"), "{").unwrap();
+    let (code, errors) = draw("no.png", &[]);
+    assert_eq!(code, Some(1));
+    assert!(errors.contains("sample.tif.style.json"), "{errors}");
+    let (code, errors) = draw("no.png", &["--style", "nowhere.json"]);
+    assert_eq!(code, Some(1));
+    assert!(errors.contains("nowhere.json"), "{errors}");
+    let other = relief.replace("\"band\": 1", "\"band\": 2");
+    fs::write(style, other).unwrap();
+    let (code, errors) = draw("no.png", &["--style", style]);
+    assert_eq!(code, Some(1));
+    assert!(errors.contains("band 2"), "{errors}");
+    assert!(!at("no.png").exists());
+}

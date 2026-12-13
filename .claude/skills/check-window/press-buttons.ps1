@@ -58,6 +58,13 @@ try {
   Press 'More for hills'; Press 'Style'; Choose 'Colours:' 'batlow'; Choose 'Range:' 'Lowest to highest'; [Shot]::Save($h,"$Out\style.png")
   Press 'Shade the relief'; [Shot]::Save($h,"$Out\shaded.png")
   foreach($kind in 'Classes','Unique values','Relief (hillshade)'){ Choose 'Show as:' $kind; Start-Sleep 1; [Shot]::Save($h,"$Out\as-$kind.png") }
+  ClickOn (Find 'Finishing'); Start-Sleep 1; [Shot]::Save($h,"$Out\finishing.png"); Press 'Save'; Start-Sleep 1
+  "style file exists: $(Test-Path "$File.style.json")"; [Shot]::Save($h,"$Out\kept.png"); Remove-Item "$File.style.json"; Press 'Close'
+  Remove-Item "$Out\mine.json" -ErrorAction SilentlyContinue; $mine=Join-Path (Resolve-Path $Out) 'mine'
+  Press 'Save as'; Start-Sleep -Seconds 2; if(-not [Shot]::SaveAs('Save the style', $mine)){ throw 'no dialog to save a style with' }
+  Start-Sleep -Seconds 2; "style saved elsewhere: $(Test-Path "$mine.json")"; Press 'Close'; Choose 'Show as:' 'Classes'
+  Press 'Load'; Start-Sleep -Seconds 2; if(-not [Shot]::SaveAs('Load a style', "$mine.json")){ throw 'no dialog to load a style with' }
+  Start-Sleep -Seconds 2; [Shot]::Save($h,"$Out\loaded.png")
   Press 'Close the panel Style'
   Press 'Measure area'; Click 900 500; Click 1300 500; Click 1300 800; [Shot]::Move($h,900,800); Start-Sleep -Milliseconds 400
   [Shot]::Save($h,"$Out\area.png"); Press 'Measure area'

@@ -3,7 +3,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use geotiffication_core::{Area, Crs, Drawn, PlacedRaster, Style, TemporaryOverviews, draw_map};
+use geotiffication_core::{
+    Area, Crs, Drawn, PlacedRaster, STYLE_SUFFIX, Style, TemporaryOverviews, draw_map,
+};
 
 use super::view::View;
 
@@ -43,14 +45,23 @@ pub fn frame(view: View, size: eframe::egui::Vec2, pixels_per_point: f32) -> (Ar
 /// The name to save under, and whether it may replace a file. The dialog has asked about the name the user chose, but not
 /// about one that only came about by adding `.png`.
 pub fn png_name(chosen: PathBuf) -> (PathBuf, bool) {
-    let is_png = chosen
+    with_ending(chosen, "png", ".png")
+}
+
+/// The same for a style.
+pub fn style_name(chosen: PathBuf) -> (PathBuf, bool) {
+    with_ending(chosen, "json", STYLE_SUFFIX)
+}
+
+fn with_ending(chosen: PathBuf, extension: &str, ending: &str) -> (PathBuf, bool) {
+    let has_it = chosen
         .extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("png"));
-    if is_png {
+        .is_some_and(|found| found.eq_ignore_ascii_case(extension));
+    if has_it {
         return (chosen, true);
     }
     let mut name = chosen.into_os_string();
-    name.push(".png");
+    name.push(ending);
     (name.into(), false)
 }
 
@@ -109,6 +120,9 @@ mod tests {
         assert_eq!(name("a/map.PNG"), ("a/map.PNG".into(), true));
         assert_eq!(name("a/map"), ("a/map.png".into(), false));
         assert_eq!(name("a/map.tif"), ("a/map.tif.png".into(), false));
+        let (file, overwrite) = style_name("a/hills".into());
+        assert_eq!((file, overwrite), ("a/hills.style.json".into(), false));
+        assert!(style_name("a/hills.style.json".into()).1);
     }
 
     #[test]

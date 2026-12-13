@@ -7,6 +7,7 @@ geotiffication info map.tif [--json]
 geotiffication stats map.tif [--json]
 geotiffication validate map.tif [--json]
 geotiffication convert map.tif copy.tif [--compression ...] [--layout ...] [--overwrite]
+geotiffication picture map.tif map.png [--style ...] [--size ...] [--overwrite]
 geotiffication help convert                    describes a command and its options
 ```
 
@@ -70,3 +71,19 @@ moved into place when it is complete, so a failure or Ctrl+C leaves an existing 
 is killed or the computer loses power does that folder stay behind. It can be deleted.
 
 A file that holds several images is refused, since only the first would be copied.
+
+## picture
+
+Draws the whole file as a PNG picture, in the file's own coordinate system. Places without data are see-through.
+
+- `--style`: a style saved in the window. Without it, the style kept beside the file (`map.tif.style.json`) is used, and
+  without that one the look in which the window first opens the file.
+- `--size`: the longer side of the picture in pixels, 2000 by default and at most 10000. The picture never has more pixels
+  than the file.
+- `--overwrite`: replaces an existing result. Without it, that is an error.
+
+A style that is damaged, made by a later version, or names a band that the file does not have is an error, also when it is
+the one beside the file. The window opens such a file in its first look instead, and says why.
+
+Of a large file without overviews only samples are read, so the picture is rough. A note on stderr says so, and the exit code
+is still 0. Opening the file in the window once builds its overviews.

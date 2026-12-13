@@ -8,29 +8,32 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Up next**
 
-1. Styling, part 3: finishing. Planned with the user, [below](#next-styling)
+1. Convert and process files. To be planned with the user, [proposed content](#open-phases-proposed-content)
 
 **Then, up to the first release**
 
-2. Convert and process files
-3. Analysis
-4. Editing with undo
-5. Projects and settings
-6. Basemap
-7. Python SDK
-8. Packaging and first release (Windows, Linux)
+2. Analysis
+3. Editing with undo
+4. Projects and settings
+5. Basemap
+6. Python SDK
+7. Packaging and first release (Windows, Linux)
 
 **Later**
 
-9. macOS
-10. Vector layers: viewing
-11. Vector layers: editing and analysis
-12. Remote files (cloud-optimized GeoTIFF over HTTP)
-13. The raster features marked "Later"
-14. Background themes
+8. macOS
+9. Vector layers: viewing
+10. Vector layers: editing and analysis
+11. Remote files (cloud-optimized GeoTIFF over HTTP)
+12. The raster features marked "Later"
+13. Background themes
 
 **Done**
 
+- Styling, part 3 (2026-12-13): finishing, styles kept as files, and the command `picture`. Code in `crates/core/src`
+  (`finish.rs`, `style_file.rs`, `picture.rs`), `crates/geotiffication/src/app` (`styling.rs`, `saving.rs`) and
+  `crates/geotiffication/src/picture.rs`, tests beside them, in `crates/core/tests/finishing.rs` and in
+  `crates/geotiffication/tests/command_line.rs`, results [below](#results-of-styling-part-3).
 - Styling, part 2 (2026-12-13): classes, unique values and relief. Code in `crates/core/src` (`classes.rs`, `relief.rs`,
   `ranges.rs`, `picture.rs`) and `crates/geotiffication/src/app` (`styling.rs`, `legend.rs`), tests beside them and in
   `crates/core/tests` (`classes.rs`, `relief.rs`), results [below](#results-of-styling-part-2).
@@ -125,7 +128,7 @@ UI.
 - Upstream's CI config does not cover 64-bit ARM Linux, so treat it as untested.
 - GEOS is LGPL, and linking it statically affects the program's licence. Leave it out unless a feature needs it.
 
-## Next: styling
+## Done: styling
 
 **Goal:** choose how the values of a layer become colours, see the change at once, and keep it.
 
@@ -160,7 +163,7 @@ Part 2, classes and relief (done):
 3. Hillshade, alone or over a colour ramp: direction and height of the light, and exaggeration. It is computed in the pixels
    of the raster, with a margin around each tile so that no seams show, and with the size of a pixel in metres.
 
-Part 3, finishing:
+Part 3, finishing (done):
 
 1. Brightness, contrast, gamma and saturation. Smoothing (nearest, bilinear, cubic). Extra values shown as transparent.
 2. Copy a style to another layer, save it, load it, and go back to the first look.
@@ -221,6 +224,24 @@ Passed on Windows and Linux, 2026-12-13.
 - Over a ramp, slopes in full light or shadow keep a third of their colour or more, since black and white ones cannot be read.
 
 Not checked: the Style panel in a real window on Linux, and dragging the fields with a real mouse.
+
+### Results of styling, part 3
+
+Passed on Windows and Linux, 2026-12-13.
+
+- A hidden value counts as no data: it is not drawn, and ranges, classes and relief leave it out. In colour, a pixel is
+  hidden when every band that is shown holds a hidden value. A style hides at most 100 values or ranges of them.
+- Smoothing works on the colours, not on the values, and without seams between tiles. A tile of 256 x 256 pixels takes 4 to
+  7 ms with it on one thread, against 1.5 to 5 ms without.
+- A style file is JSON with a version, at most 4 MB. What the program does not know in it is refused rather than ignored, since
+  the layer would look different without a word. A damaged one beside a file never keeps the file from opening.
+- The command `picture` fails on such a style instead, since a script would not notice a picture in another one.
+- `serde` 1.0.230 is now a direct dependency. It came with `serde_json` before. Checked 2026-12-13: released 2026-12-08,
+  MIT or Apache-2.0, maintained.
+- The real window on Windows saved a style beside the file and elsewhere, and loaded it again, through the system's dialogs.
+  When a name is typed without an ending, Windows makes it `name.json`, elsewhere the program makes it `name.style.json`.
+
+Not checked: the Style panel and its dialogs in a real window on Linux, and dragging the sliders with a real mouse.
 
 ### Checked before planning
 
@@ -568,30 +589,29 @@ On 2026-12-13, with rasterio 1.5.2 on 20 threads, on a generated 40,000 x 40,000
 
 Each is planned in detail with the user before it is built.
 
-1. **Styling.** Planned in detail [above](#next-styling).
-2. **Convert and process files.** Save as, cloud-optimized GeoTIFF, reproject, resize, clip, merge, band stacking,
+1. **Convert and process files.** Save as, cloud-optimized GeoTIFF, reproject, resize, clip, merge, band stacking,
    filling gaps and overviews, each in the app and as a command. Opening formats that need no extra library (PNG, JPEG,
    ERDAS Imagine, ASCII grid): more formats also means more code that reads untrusted files. Datum grids are an open
    decision.
-3. **Analysis.** Raster calculator with our own formula reader (muparser is the fallback), histogram, profile, terrain
+2. **Analysis.** Raster calculator with our own formula reader (muparser is the fallback), histogram, profile, terrain
    tools, contours, zonal statistics, reclassify, volumes, and removing small patches.
-4. **Editing with undo.** Pixel values, CRS, nodata, metadata, scale and offset. Saving replaces the file only after the
+3. **Editing with undo.** Pixel values, CRS, nodata, metadata, scale and offset. Saving replaces the file only after the
    new one is checked. Try it early on a large compressed file.
-5. **Projects and settings.** Layers, order, styles and view in one file; recent files and remembered settings.
-6. **Basemap.** One map tile layer, off until the user turns it on, since the tile service sees which area is viewed.
+4. **Projects and settings.** Layers, order, styles and view in one file; recent files and remembered settings.
+5. **Basemap.** One map tile layer, off until the user turns it on, since the tile service sees which area is viewed.
    Needs a network library, and credit to the map's source on screen.
-7. **Python SDK.** The core library is the Rust SDK already, with an API kept easy to wrap. This phase adds the
+6. **Python SDK.** The core library is the Rust SDK already, with an API kept easy to wrap. This phase adds the
    Python package.
-8. **Packaging and first release.** Downloads, checksums, signing, the association with file types, third-party notices
+7. **Packaging and first release.** Downloads, checksums, signing, the association with file types, third-party notices
     and the release workflow. Signing can cost money, and workflows need the user's approval.
-9. **macOS.** Needs a Mac to check the app by hand.
-10. **Vector layers: viewing.**
-11. **Vector layers: editing and analysis.** Needs GEOS, which is LGPL and left out today, or a replacement. Decide
+8. **macOS.** Needs a Mac to check the app by hand.
+9. **Vector layers: viewing.**
+10. **Vector layers: editing and analysis.** Needs GEOS, which is LGPL and left out today, or a replacement. Decide
     before this phase.
-12. **Remote files.** Reading by HTTP range. Needs limits on where it may connect, since a file or project could name
+11. **Remote files.** Reading by HTTP range. Needs limits on where it may connect, since a file or project could name
     an internal address.
-13. **The raster features marked "Later"** in the [feature list](docs/qgis-raster-features.md).
-14. **Background themes.** Other backgrounds behind the map than the grid, such as deep space or sky, chosen by the user
+12. **The raster features marked "Later"** in the [feature list](docs/qgis-raster-features.md).
+13. **Background themes.** Other backgrounds behind the map than the grid, such as deep space or sky, chosen by the user
     (asked for on 2026-12-13).
 
 QGIS is GPL-2.0 and this program is MIT or Apache-2.0: follow its behaviour, but copy none of its code, icons or text.
@@ -617,4 +637,4 @@ QGIS is GPL-2.0 and this program is MIT or Apache-2.0: follow its behaviour, but
 - 2026-12-13: the map view: overviews beside the file, dropped files as layers, a 3D grid where there is no data, and panels
   that float or dock ([details](#done-map-view)).
 - 2026-12-13: styling: a Style panel on the right, one band opens in grey from 2% to 98%, and a style is kept beside the file
-  only when the user saves it ([details](#next-styling)).
+  only when the user saves it ([details](#done-styling)).

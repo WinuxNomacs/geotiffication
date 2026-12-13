@@ -3,8 +3,8 @@
 View, edit and analyse GeoTIFF files from one self-contained program: a native desktop app, a command line for
 automation, and an SDK for Rust and then Python, all on the same engine.
 
-**Status: early development.** There are no downloads yet. So far it can describe, measure, check
-and convert a GeoTIFF from the command line, and show several on a map. The design and the order of work are in
+**Status: early development.** There are no downloads yet. So far it can describe, measure, check,
+convert and draw a GeoTIFF from the command line, and show several on a map. The design and the order of work are in
 [upcoming-changes.md](upcoming-changes.md).
 
 ```
@@ -13,6 +13,7 @@ geotiffication info elevation.tif            # size, bands, coordinate system an
 geotiffication stats elevation.tif           # lowest, highest and mean value of each band
 geotiffication validate elevation.tif        # finds damaged parts
 geotiffication convert elevation.tif cloud.tif --layout cog
+geotiffication picture elevation.tif elevation.png
 ```
 
 [docs/command-line.md](docs/command-line.md) describes the commands, their JSON output and the exit codes.
@@ -31,6 +32,10 @@ and made see-through. Layers in other coordinate systems are placed where they b
   its colours stand for.
 - A band can also be shown in classes, of equal steps or equal numbers of pixels, or with a colour for each of its values.
   Their limits, colours and names can be changed. Heights can be shown as a relief, lit from any side, alone or with colours.
+- "Finishing" in the same panel changes brightness, contrast, saturation and gamma, smooths the pixels, and hides values
+  that stand for no data.
+- "Save" keeps the style beside the file, as `map.tif.style.json`, and the file opens in it from then on. A style can also
+  be saved elsewhere, loaded for another file, or copied to another layer. "First look" goes back to the start.
 - The bar at the bottom shows where the pointer is, the scale, and the coordinate system, which can be changed there.
 - The panels can float over the map or dock on its left or right side: drag them by their title, or use their "..." menu.
 - A file of 50 million pixels or more gets smaller copies of itself (overviews) the first time it is opened, so that it

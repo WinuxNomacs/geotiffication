@@ -4,6 +4,7 @@ mod convert;
 mod info;
 mod interrupt;
 mod output;
+mod picture;
 mod progress;
 mod stats;
 mod validate;
@@ -52,6 +53,8 @@ enum Command {
     },
     /// Copy a GeoTIFF file with another compression or layout, without changing its pixels
     Convert(convert::Arguments),
+    /// Draw a GeoTIFF file as a PNG picture
+    Picture(picture::Arguments),
     /// Open a GeoTIFF file in the window
     View { file: PathBuf },
 }
@@ -65,6 +68,7 @@ fn main() -> ExitCode {
         Some(Command::Stats { file, json }) => stats::run(&file, json),
         Some(Command::Validate { file, json }) => validate::run(&file, json),
         Some(Command::Convert(arguments)) => convert::run(&arguments),
+        Some(Command::Picture(arguments)) => picture::run(&arguments),
         Some(Command::View { file }) => view(file),
         None => match arguments.file {
             // As a double-click does. The window itself says when the file cannot be opened.

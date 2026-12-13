@@ -23,7 +23,15 @@ pub enum Action {
     GiveUpOpening,
     /// Opens the panel with the style of a layer.
     ShowStyle(LayerId),
-    ChangeStyle(LayerId, Style),
+    ChangeStyle(LayerId, Box<Style>),
+    /// Gives a layer a style that was made for another one.
+    UseStyle(LayerId, Box<Style>),
+    /// Writes the style beside the file, which opens with it from then on.
+    SaveStyle(LayerId),
+    SaveStyleAs(LayerId),
+    LoadStyle(LayerId),
+    /// Gives a layer the style that suits its file, as if nothing had been chosen.
+    FirstStyle(LayerId),
     /// Finds the ranges of a layer again, in what the map shows now.
     LookAgain(LayerId),
 }
@@ -157,6 +165,9 @@ impl Panel<'_> {
             if ui.small_button("Reload").clicked() {
                 self.actions.push(Action::Reload(id));
             }
+        }
+        if let Some(problem) = &shown.style_problem {
+            warning(ui, &format!("Shown in its first look: {problem}"));
         }
         match &shown.overviews {
             Overviews::Fine => {}

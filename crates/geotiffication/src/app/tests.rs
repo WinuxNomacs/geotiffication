@@ -8,6 +8,8 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use tempfile::TempDir;
 
+use geotiffication_core::Colours;
+
 use super::panels::Place;
 use super::*;
 
@@ -58,6 +60,8 @@ fn is_quiet(app: &App) -> bool {
         && app.saving.is_none()
         && app.finding.is_none()
         && app.to_find.is_empty()
+        && app.saving_styles.is_empty()
+        && app.fetching_styles.is_empty()
         && !app.identified.as_ref().is_some_and(Identified::is_waiting)
 }
 
@@ -868,7 +872,7 @@ fn a_style_survives_the_building_of_overviews() {
     });
     let layer = app(&mut window).map.layers()[0].id();
     let mut chosen = style(&mut window, 0);
-    if let Style::Ramp { ramp, channel, .. } = &mut chosen {
+    if let Colours::Ramp { ramp, channel, .. } = &mut chosen.colours {
         *ramp = geotiffication_core::Ramp::Batlow;
         channel.rule = geotiffication_core::Rule::Extremes;
     }
@@ -878,7 +882,7 @@ fn a_style_survives_the_building_of_overviews() {
         "too late to see anything"
     );
     wait(&mut window, "the overviews", is_quiet);
-    let Style::Ramp { channel, ramp, .. } = style(&mut window, 0) else {
+    let Colours::Ramp { channel, ramp, .. } = style(&mut window, 0).colours else {
         panic!("another kind");
     };
     assert_eq!(ramp, geotiffication_core::Ramp::Batlow);
@@ -894,15 +898,15 @@ fn open_styled(path: &Path) -> Window {
 }
 
 fn classes(window: &mut Window) -> geotiffication_core::Classes {
-    match style(window, 0) {
-        Style::Classes(classes) => classes,
+    match style(window, 0).colours {
+        Colours::Classes(classes) => classes,
         other => panic!("{other:?}"),
     }
 }
 
 fn values(window: &mut Window) -> geotiffication_core::UniqueValues {
-    match style(window, 0) {
-        Style::Values(values) => values,
+    match style(window, 0).colours {
+        Colours::Values(values) => values,
         other => panic!("{other:?}"),
     }
 }
@@ -969,7 +973,7 @@ fn a_class_can_have_a_name_and_gets_drawn_anew_only_for_another_colour() {
 
     let layer = app(&mut window).map.layers()[0].id();
     let mut changed = style(&mut window, 0);
-    if let Style::Classes(classes) = &mut changed {
+    if let Colours::Classes(classes) = &mut changed.colours {
         classes.classes_mut()[2].colour = [1, 2, 3, 255];
         classes.set_limit(0, 10.0);
     }
@@ -1071,4 +1075,122 @@ fn values_that_cannot_be_found_say_why() {
     shown.file = path.with_file_name("gone.tif");
     choose(&mut window, "Show as:", "Unique values");
     window.get_by_label_contains("cannot open");
+}
+
+#[test]
+fn a_style_that_is_saved_is_there_when_the_file_is_opened_again() {
+    let (folder, path) = file(|path| test_files::write(path, "ZSTD"));
+    let mut window = open_styled(&path);
+    choose(&mut window, "Show as:", "Classes");
+    let chosen = style(&mut window, 0);
+    click(&mut window, "Save");
+    wait(&mut window, "the file", is_quiet);
+    assert_eq!(names(&folder), ["map.tif", "map.tif.style.json"]);
+    window.get_by_label_contains("The file opens in this style from now on");
+
+    let mut window = open(&[&path]);
+    assert_eq!(style(&mut window, 0), chosen);
+    click(&mut window, "More for map");
+    click(&mut window, "Style");
+    click(&mut window, "First look");
+    wait(&mut window, "the first look", is_quiet);
+    assert!(matches!(
+        style(&mut window, 0).colours,
+        Colours::Ramp { .. }
+    ));
+    // It is still the saved one that counts next time.
+    let mut window = open(&[&path]);
+    assert_eq!(style(&mut window, 0), chosen);
+}
+
+#[test]
+fn a_damaged_style_file_is_named_and_the_file_opens_all_the_same() {
+    let (_folder, path) = file(|path| test_files::write(path, "ZSTD"));
+    fs::write(Style::beside(&path), "{\"geotiffication_style\": 1,").unwrap();
+    let mut window = open(&[&path]);
+    window.get_by_label_contains("map.tif.style.json");
+    assert_eq!(style(&mut window, 0).channels().len(), 1);
+    assert!(app(&mut window).messages.is_empty());
+    click(&mut window, "More for map");
+    click(&mut window, "Style");
+    click(&mut window, "Save");
+    wait(&mut window, "the file", is_quiet);
+    assert!(Style::load(&Style::beside(&path)).is_ok());
+    click(&mut window, "Close");
+    assert!(
+        window
+            .query_by_label_contains("map.tif.style.json")
+            .is_none()
+    );
+}
+
+#[test]
+fn a_style_that_cannot_be_written_stays_on_the_layer() {
+    let (folder, path) = file(|path| test_files::write(path, "ZSTD"));
+    let mut window = open_styled(&path);
+    choose(&mut window, "Colours:", "viridis");
+    let chosen = style(&mut window, 0);
+    // In the way of the file.
+    fs::create_dir(Style::beside(&path)).unwrap();
+    click(&mut window, "Save");
+    wait(&mut window, "the message", is_quiet);
+    window.get_by_label_contains("The layer keeps its style until the window closes");
+    assert_eq!(style(&mut window, 0), chosen);
+    assert_eq!(names(&folder), ["map.tif", "map.tif.style.json"]);
+}
+
+#[test]
+fn a_style_is_copied_to_a_layer_that_it_suits() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = |name: &str| folder.path().join(name);
+    test_files::write(&at("heights.tif"), "ZSTD");
+    test_files::write_satellite(&at("image.tif"));
+    let mut window = open(&[&at("heights.tif"), &at("image.tif")]);
+    let one_band = style(&mut window, 1);
+    let [image, heights] = [0, 1].map(|place| app(&mut window).map.layers()[place].id());
+    let mut colourful = style(&mut window, 0);
+    colourful.finish.saturation = 50.0;
+    app(&mut window).change_style(image, colourful.clone());
+    app(&mut window).use_style(heights, colourful);
+    wait(&mut window, "the styles", is_quiet);
+    window.get_by_label_contains("keeps its style: the style shows band 3");
+    assert_eq!(style(&mut window, 1), one_band);
+
+    click(&mut window, "More for heights");
+    click(&mut window, "Style");
+    click(&mut window, "Copy to");
+    window
+        .get_by_role_and_label(egui::Role::Button, "image")
+        .click();
+    window.run_steps(4);
+    wait(&mut window, "the style", is_quiet);
+    // The same rule, with the range of the other file.
+    assert_eq!(style(&mut window, 0).channels().len(), 1);
+    assert!((range(&mut window, 0).0 - 1005.98).abs() < 1e-6);
+}
+
+#[test]
+fn colours_can_be_finished_and_values_hidden() {
+    let (_folder, path) = file(|path| test_files::write(path, "ZSTD"));
+    let mut window = open_styled(&path);
+    choose(&mut window, "Range:", "Lowest to highest");
+    let before = colour(&mut window);
+    click(&mut window, "Finishing");
+    window.run_steps(20);
+    type_number(&mut window, "Brightness:", "20");
+    assert!(colour(&mut window)[0] > before[0]);
+    choose(&mut window, "Smoothing:", "Soft (bilinear)");
+    let smoothing = style(&mut window, 0).finish.smoothing;
+    assert_eq!(smoothing, geotiffication_core::Smoothing::Bilinear);
+
+    // After the two ends of the range.
+    type_into(&mut window, 2, "0 to");
+    window.get_by_label_contains("It has to be numbers or ranges");
+    assert!(style(&mut window, 0).finish.hidden.is_empty());
+    type_into(&mut window, 2, "0 to 100");
+    assert_eq!(range(&mut window, 0).0, 100.25);
+    click(&mut window, "Reset");
+    wait(&mut window, "the style", is_quiet);
+    assert_eq!(range(&mut window, 0).0, 0.0);
+    assert_eq!(colour(&mut window), before);
 }

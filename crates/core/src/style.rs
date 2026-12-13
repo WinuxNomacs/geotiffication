@@ -2,15 +2,22 @@
 
 use crate::classes::{Classes, Split, UniqueValues};
 use crate::error::{Error, Result};
+use crate::finish::Finish;
 use crate::ramps::Ramp;
 use crate::raster::RasterInfo;
 use crate::relief::Light;
 
-/// Bands are counted from 1.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Style {
+pub struct Style {
+    pub colours: Colours,
+    pub finish: Finish,
+}
+
+/// What the colours stand for. Bands are counted from 1.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Colours {
     /// Three bands as red, green and blue.
-    Colour([Channel; 3]),
+    Bands([Channel; 3]),
     /// One band, from the first colour of a ramp to its last.
     Ramp {
         channel: Channel,
@@ -128,67 +135,77 @@ impl Channel {
     }
 }
 
+impl From<Colours> for Style {
+    fn from(colours: Colours) -> Self {
+        Style {
+            colours,
+            finish: Finish::default(),
+        }
+    }
+}
+
 impl Style {
     /// One band, from black to white.
     pub fn grey(channel: Channel) -> Self {
-        Style::Ramp {
+        Colours::Ramp {
             channel,
             ramp: Ramp::Grey,
             is_reversed: false,
             light: None,
         }
+        .into()
     }
 
     pub fn channels(&self) -> &[Channel] {
-        match self {
-            Style::Colour(channels) => channels,
-            Style::Ramp { channel, .. } => std::slice::from_ref(channel),
-            Style::Classes(classes) => std::slice::from_ref(&classes.channel),
-            Style::Values(_) | Style::Relief { .. } | Style::Palette { .. } => &[],
+        match &self.colours {
+            Colours::Bands(channels) => channels,
+            Colours::Ramp { channel, .. } => std::slice::from_ref(channel),
+            Colours::Classes(classes) => std::slice::from_ref(&classes.channel),
+            Colours::Values(_) | Colours::Relief { .. } | Colours::Palette { .. } => &[],
         }
     }
 
     pub fn channels_mut(&mut self) -> &mut [Channel] {
-        match self {
-            Style::Colour(channels) => channels,
-            Style::Ramp { channel, .. } => std::slice::from_mut(channel),
-            Style::Classes(classes) => std::slice::from_mut(&mut classes.channel),
-            Style::Values(_) | Style::Relief { .. } | Style::Palette { .. } => &mut [],
+        match &mut self.colours {
+            Colours::Bands(channels) => channels,
+            Colours::Ramp { channel, .. } => std::slice::from_mut(channel),
+            Colours::Classes(classes) => std::slice::from_mut(&mut classes.channel),
+            Colours::Values(_) | Colours::Relief { .. } | Colours::Palette { .. } => &mut [],
         }
     }
 
     /// Those that it shows, as often as it shows them.
     pub fn bands(&self) -> Vec<usize> {
-        match self {
-            Style::Palette { band, .. } | Style::Relief { band, .. } => vec![*band],
-            Style::Values(values) => vec![values.band],
+        match &self.colours {
+            Colours::Palette { band, .. } | Colours::Relief { band, .. } => vec![*band],
+            Colours::Values(values) => vec![values.band],
             _ => self.channels().iter().map(|channel| channel.band).collect(),
         }
     }
 
     /// The light that falls on it, when it shows a relief.
     pub fn light(&self) -> Option<&Light> {
-        match self {
-            Style::Ramp { light, .. } => light.as_ref(),
-            Style::Relief { light, .. } => Some(light),
+        match &self.colours {
+            Colours::Ramp { light, .. } => light.as_ref(),
+            Colours::Relief { light, .. } => Some(light),
             _ => None,
         }
     }
 
     /// Whether a value stands for itself alone, so that the mean of two has no meaning.
     pub(crate) fn has_codes(&self) -> bool {
-        matches!(self, Style::Values(_) | Style::Palette { .. })
+        matches!(self.colours, Colours::Values(_) | Colours::Palette { .. })
     }
 
     /// Whether both colour every pixel alike. They may differ in the names of classes.
     pub fn looks_like(&self, other: &Style) -> bool {
         let unnamed = |style: &Style| {
             let mut style = style.clone();
-            match &mut style {
-                Style::Classes(classes) => {
+            match &mut style.colours {
+                Colours::Classes(classes) => {
                     (classes.classes_mut().iter_mut()).for_each(|class| class.name.clear());
                 }
-                Style::Values(values) => {
+                Colours::Values(values) => {
                     (values.values_mut().iter_mut()).for_each(|value| value.name.clear());
                 }
                 _ => {}
@@ -206,41 +223,56 @@ impl Style {
                     "the style shows band {number}, which the file does not have"
                 )));
             };
-            if matches!(self, Style::Palette { .. }) && band.palette.is_none() {
+            if matches!(self.colours, Colours::Palette { .. }) && band.palette.is_none() {
                 return Err(Error::new(format!(
                     "the style uses the colours of band {number}, which has none"
                 )));
             }
         }
-        if self.light().is_some_and(|light| !light.is_possible()) {
+        if !self.has_possible_light() {
             return Err(Error::new("no light can come from where the style has it"));
         }
+        if !self.finish.is_possible() {
+            return Err(Error::new("the style changes its colours by too much"));
+        }
         Ok(())
+    }
+
+    fn has_possible_light(&self) -> bool {
+        self.light().is_none_or(Light::is_possible)
+    }
+
+    /// Whether its numbers make sense, for whatever raster.
+    pub(crate) fn is_possible(&self) -> bool {
+        self.has_possible_light() && self.finish.is_possible()
     }
 
     /// Takes over the ranges that have been found for another style, where both ask for the same. Says whether every range
     /// has been taken over.
     pub fn take_ranges(&mut self, from: &Style) -> bool {
+        if self.finish.hidden != from.finish.hidden {
+            return false;
+        }
         if let (
-            Style::Palette { band, found },
-            Style::Palette {
+            Colours::Palette { band, found },
+            Colours::Palette {
                 band: other,
                 found: new,
             },
-        ) = (&mut *self, from)
+        ) = (&mut self.colours, &from.colours)
         {
             if band == other {
                 found.clone_from(new);
             }
             return band == other;
         }
-        match (&mut *self, from) {
-            (Style::Values(values), Style::Values(new)) => return values.take_values(new),
-            (Style::Values(_) | Style::Palette { .. }, _) => return false,
-            (Style::Classes(classes), _) if classes.split == Split::EqualCounts => {
-                return matches!(from, Style::Classes(new) if classes.take_limits(new));
+        match (&mut self.colours, &from.colours) {
+            (Colours::Values(values), Colours::Values(new)) => return values.take_values(new),
+            (Colours::Values(_) | Colours::Palette { .. }, _) => return false,
+            (Colours::Classes(classes), _) if classes.split == Split::EqualCounts => {
+                return matches!(&from.colours, Colours::Classes(new) if classes.take_limits(new));
             }
-            (Style::Classes(classes), _) if classes.split == Split::Typed => return true,
+            (Colours::Classes(classes), _) if classes.split == Split::Typed => return true,
             _ => {}
         }
         let mut has_all = true;
@@ -255,7 +287,7 @@ impl Style {
                 None => has_all = false,
             }
         }
-        if let Style::Classes(classes) = self {
+        if let Colours::Classes(classes) = &mut self.colours {
             classes.divide_range();
         }
         has_all
@@ -290,7 +322,8 @@ mod tests {
             is_estimate: true,
             ..Channel::new(band, rule)
         };
-        let from = Style::Colour([1, 2, 3].map(|band| found(band, Rule::USUAL)));
+        let from = Colours::Bands([1, 2, 3].map(|band| found(band, Rule::USUAL)));
+        let from = Style::from(from);
         let mut same = Style::grey(Channel::new(2, Rule::USUAL));
         assert!(same.take_ranges(&from));
         assert_eq!(same.channels()[0].range, range);
@@ -306,5 +339,9 @@ mod tests {
         let before = typed.clone();
         assert!(typed.take_ranges(&from));
         assert_eq!(typed, before);
+
+        // With other values left out the range can be another one.
+        same.finish.hidden.extend(Range::new(0.0, 0.0));
+        assert!(!same.take_ranges(&from));
     }
 }

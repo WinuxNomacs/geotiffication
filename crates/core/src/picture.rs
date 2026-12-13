@@ -3,7 +3,7 @@ use std::iter;
 use crate::error::Result;
 use crate::raster::{Raster, Window};
 use crate::relief::{Heights, Light, height_unit};
-use crate::style::{MIDDLE, Style};
+use crate::style::{Colours, MIDDLE, Style};
 
 /// A raster made ready for the screen.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -12,6 +12,13 @@ pub struct Picture {
     pub height: usize,
     /// Red, green, blue and opacity of each pixel, row by row. Pixels without data are fully transparent.
     pub rgba: Vec<u8>,
+}
+
+/// The pixels of every band that a style shows.
+struct Shown {
+    values: Vec<Vec<f64>>,
+    /// From 0 to 1, or `None` when all pixels are opaque.
+    opacity: Option<Vec<f64>>,
 }
 
 /// The most pixels worth decoding for one picture. More than this takes over a second, so samples have to do.
@@ -57,13 +64,36 @@ impl Raster {
         height: usize,
     ) -> Result<Picture> {
         style.check(self.info())?;
-        let values = style
-            .bands()
-            .into_iter()
-            .map(|band| self.read(band, window, width, height))
-            .collect::<Result<Vec<_>>>()?;
-        let opacity = self.opacity(window, width, height)?;
+        let Shown { values, opacity } = self.read_shown(style, window, width, height)?;
         Ok(self.paint(style, &values, opacity.as_deref(), window, width, height))
+    }
+
+    /// A pixel that the style hides is not opaque at all.
+    fn read_shown(
+        &self,
+        style: &Style,
+        window: Window,
+        width: usize,
+        height: usize,
+    ) -> Result<Shown> {
+        let bands = style.bands();
+        let values = bands
+            .iter()
+            .map(|&band| self.read(band, window, width, height))
+            .collect::<Result<Vec<_>>>()?;
+        let mut opacity = self.opacity(window, width, height)?;
+        if !style.finish.hidden.is_empty() {
+            let opacity = opacity.get_or_insert_with(|| vec![1.0; width * height]);
+            for (index, opacity) in opacity.iter_mut().enumerate() {
+                let is_hidden = |(band, values): (&usize, &Vec<f64>)| {
+                    (style.finish).hides(&self.info().bands[band - 1], values[index])
+                };
+                if bands.iter().zip(&values).all(is_hidden) {
+                    *opacity = 0.0;
+                }
+            }
+        }
+        Ok(Shown { values, opacity })
     }
 
     /// Draws part of the raster roughly, from samples: one colour for each, in as many as can be read quickly.
@@ -76,11 +106,13 @@ impl Raster {
         let mut opacities = Vec::with_capacity(columns * rows);
         for patch in patches {
             let (width, height) = (patch.width, patch.height);
-            let opacity = self.opacity(patch, width, height)?;
+            let Shown {
+                values: shown,
+                opacity,
+            } = self.read_shown(style, patch, width, height)?;
             let seen = |index: usize| opacity.as_ref().map_or(1.0, |opacity| opacity[index]);
-            for (&band, means) in bands.iter().zip(&mut values) {
+            for ((&band, pixels), means) in bands.iter().zip(shown).zip(&mut values) {
                 let info = &self.info().bands[band - 1];
-                let pixels = self.read(band, patch, width, height)?;
                 if style.has_codes() {
                     // Between two codes lies no meaning.
                     let middle = height / 2 * width + width / 2;
@@ -148,9 +180,9 @@ impl Raster {
                 };
                 heights.brightness(light, self.ground())
             };
-            match style {
-                Style::Colour(_) => paint(&|pixel, value| pixel[index] = level(value)),
-                Style::Ramp {
+            match &style.colours {
+                Colours::Bands(_) => paint(&|pixel, value| pixel[index] = level(value)),
+                Colours::Ramp {
                     ramp,
                     is_reversed,
                     light,
@@ -168,19 +200,19 @@ impl Raster {
                         }
                     }
                 }
-                Style::Relief { light, .. } => {
+                Colours::Relief { light, .. } => {
                     paint(&|_, _| {});
                     for (pixel, brightness) in iter::zip(&mut *pixels, brightness(light)) {
                         pixel[..3].fill((brightness * 255.0).round() as u8);
                     }
                 }
-                Style::Classes(classes) => {
+                Colours::Classes(classes) => {
                     paint(&|pixel, value| lay(pixel, classes.colour(value)));
                 }
-                Style::Values(codes) => {
+                Colours::Values(codes) => {
                     paint(&|pixel, value| lay(pixel, codes.colour(value)));
                 }
-                Style::Palette { .. } => {
+                Colours::Palette { .. } => {
                     let palette = band.palette.as_deref().unwrap_or_default();
                     paint(&|pixel, value| match palette.get(value as usize) {
                         Some(&colour) if value >= 0.0 => lay(pixel, colour),
@@ -189,6 +221,7 @@ impl Raster {
                 }
             }
         }
+        style.finish.adjust(pixels);
         Picture {
             width,
             height,
