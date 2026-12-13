@@ -60,10 +60,10 @@ impl Raster {
         }
         for (index, &band) in shown.iter().enumerate() {
             let values = self.read(band, whole, width, height)?;
-            let nodata = info.bands[band - 1].nodata;
+            let band = &info.bands[band - 1];
             let pixels = rgba.as_chunks_mut::<4>().0;
             for (pixel, &value) in pixels.iter_mut().zip(&values) {
-                if !value.is_finite() || nodata == Some(value) {
+                if band.is_missing(value) {
                     pixel[3] = 0;
                 }
             }

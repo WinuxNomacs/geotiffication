@@ -1,3 +1,4 @@
+use std::ffi::{CStr, c_int};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -14,7 +15,7 @@ pub const MAX_PIXELS_PER_READ: usize = 64 * 1024 * 1024;
 
 /// The largest block (a tile or a strip) the engine decodes. The size comes from the file's header, so it is checked
 /// before any memory is reserved for it.
-const MAX_BLOCK_BYTES: usize = 1024 * 1024 * 1024;
+pub(crate) const MAX_BLOCK_BYTES: usize = 1024 * 1024 * 1024;
 
 /// An open GeoTIFF file, for reading.
 pub struct Raster {
@@ -52,6 +53,22 @@ pub struct BandInfo {
     pub block_size: (usize, usize),
     /// The number of smaller copies stored for display.
     pub overviews: usize,
+}
+
+impl BandInfo {
+    /// Whether a pixel with this value holds no data: the band's nodata value, NaN or an infinity.
+    pub fn is_missing(&self, value: f64) -> bool {
+        !value.is_finite()
+            || self.nodata.is_some_and(|nodata| {
+                // Files write the nodata value as text, often with fewer digits than the pixels have.
+                value == nodata || self.data_type == "Float32" && value as f32 == nodata as f32
+            })
+    }
+
+    /// Each pixel is a number with an imaginary part, as in some radar images.
+    pub fn is_complex(&self) -> bool {
+        self.data_type.starts_with('C')
+    }
 }
 
 /// Where a raster lies, in the units of its coordinate system.
@@ -134,6 +151,15 @@ impl Raster {
         Ok(opacity)
     }
 
+    /// GDAL's own band, counted from 1.
+    pub(crate) fn band(&self, number: usize) -> Result<RasterBand<'_>> {
+        Ok(self.dataset.rasterband(number)?)
+    }
+
+    pub(crate) fn dataset(&self) -> &Dataset {
+        &self.dataset
+    }
+
     fn read_from(
         &self,
         band: &RasterBand,
@@ -188,7 +214,7 @@ fn open(path: &Path) -> Result<Raster> {
     .map_err(|error| match error {
         // No message: the GeoTIFF driver looked at the file and did not recognise it.
         GdalError::NullPointer { msg, .. } if msg.is_empty() => Error::new("not a GeoTIFF file"),
-        error => error.into(),
+        error => Error::from(error).about_opening(&path),
     })?;
     let info = describe(&dataset, path, metadata.len())?;
     Ok(Raster { dataset, info })
@@ -204,7 +230,7 @@ fn describe(dataset: &Dataset, path: PathBuf, file_size: u64) -> Result<RasterIn
             opacity_band = Some(index + 1);
         }
         bands.push(BandInfo {
-            data_type: band.band_type().name(),
+            data_type: type_name(&band),
             nodata: band.no_data_value(),
             block_size: band.block_size(),
             overviews: band.overview_count()?.try_into().unwrap_or(0),
@@ -268,6 +294,61 @@ fn describe(dataset: &Dataset, path: PathBuf, file_size: u64) -> Result<RasterIn
     })
 }
 
+/// Reads pixels as the file stores them, into `pixels`, which is resized to fit.
+pub(crate) fn read_raw(band: &RasterBand, window: Window, pixels: &mut Vec<u8>) -> Result<()> {
+    let number = |value: usize| {
+        c_int::try_from(value).map_err(|_| Error::new("the area to read is too large"))
+    };
+    // SAFETY: the handle belongs to `band`, which outlives the call. The second call only looks up the size of a type.
+    let (pixel_type, pixel_bytes) = unsafe {
+        let pixel_type = gdal_sys::GDALGetRasterDataType(band.c_rasterband());
+        (
+            pixel_type,
+            gdal_sys::GDALGetDataTypeSizeBytes(pixel_type) as usize,
+        )
+    };
+    let bytes = window.width * window.height * pixel_bytes;
+    // What an earlier read left is overwritten, so it needs no clearing: that takes long for large blocks.
+    pixels
+        .try_reserve_exact(bytes.saturating_sub(pixels.len()))
+        .map_err(|_| Error::new("not enough memory"))?;
+    pixels.resize(bytes, 0);
+    engine::forget_error();
+    // SAFETY: the buffer holds exactly the pixels asked for, packed without gaps. GDAL checks the window.
+    let outcome = unsafe {
+        gdal_sys::GDALRasterIO(
+            band.c_rasterband(),
+            gdal_sys::GDALRWFlag::GF_Read,
+            number(window.x)?,
+            number(window.y)?,
+            number(window.width)?,
+            number(window.height)?,
+            pixels.as_mut_ptr().cast(),
+            number(window.width)?,
+            number(window.height)?,
+            pixel_type,
+            0,
+            0,
+        )
+    };
+    if outcome == gdal_sys::CPLErr::CE_None {
+        Ok(())
+    } else {
+        Err(engine::last_error())
+    }
+}
+
+/// Not `band.band_type()`, which knows no complex numbers.
+fn type_name(band: &RasterBand) -> String {
+    // SAFETY: the handle belongs to `band`, which outlives the call. The name is a constant inside GDAL, or null.
+    let name = unsafe {
+        let name =
+            gdal_sys::GDALGetDataTypeName(gdal_sys::GDALGetRasterDataType(band.c_rasterband()));
+        (!name.is_null()).then(|| CStr::from_ptr(name).to_string_lossy().into_owned())
+    };
+    name.unwrap_or_else(|| "Unknown".into())
+}
+
 fn holds_opacity(band: &RasterBand) -> bool {
     // Not `band.color_interpretation()`, which panics on the roles GDAL 3.10 added, such as near infrared.
     // SAFETY: the handle belongs to `band`, which outlives the call.
@@ -276,12 +357,12 @@ fn holds_opacity(band: &RasterBand) -> bool {
 }
 
 /// Counts 8 bytes a pixel, the most a band of real numbers uses.
-fn check_block_size((width, height): (usize, usize)) -> Result<()> {
+pub(crate) fn check_block_size((width, height): (usize, usize)) -> Result<()> {
     match width
         .checked_mul(height)
         .and_then(|pixels| pixels.checked_mul(8))
     {
-        Some(bytes) if bytes <= MAX_BLOCK_BYTES => Ok(()),
+        Some(bytes) if bytes > 0 && bytes <= MAX_BLOCK_BYTES => Ok(()),
         _ => Err(Error::new(format!(
             "the file stores its pixels in blocks of {width} x {height}, which is too large"
         ))),

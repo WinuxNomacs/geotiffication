@@ -1,18 +1,28 @@
 mod app;
 mod console;
+mod convert;
 mod info;
+mod interrupt;
+mod output;
+mod progress;
+mod stats;
+mod validate;
 
+use std::error::Error;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use geotiffication_core::Raster;
 
 /// View, edit and analyse GeoTIFF files.
 ///
-/// Without a command, opens the window.
+/// With only a file, or nothing, opens the window.
 #[derive(Parser)]
-#[command(version = version())]
+#[command(version = version(), args_conflicts_with_subcommands = true)]
 struct Arguments {
+    /// A GeoTIFF file to open in the window
+    file: Option<PathBuf>,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -20,25 +30,70 @@ struct Arguments {
 #[derive(Subcommand)]
 enum Command {
     /// Show what a GeoTIFF file contains and where it lies
-    Info { file: PathBuf },
+    Info {
+        file: PathBuf,
+        /// Print JSON, for scripts
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show the lowest, highest and mean value of each band, and how much they vary
+    Stats {
+        file: PathBuf,
+        /// Print JSON, for scripts
+        #[arg(long)]
+        json: bool,
+    },
+    /// Read a whole GeoTIFF file and say which parts are damaged
+    Validate {
+        file: PathBuf,
+        /// Print JSON, for scripts
+        #[arg(long)]
+        json: bool,
+    },
+    /// Copy a GeoTIFF file with another compression or layout, without changing its pixels
+    Convert(convert::Arguments),
     /// Open a GeoTIFF file in the window
     View { file: PathBuf },
 }
 
-/// Exit codes: 0 for success, 1 when the work failed, 2 (from clap) when the command line is wrong.
+/// Exit codes: 0 for success, 1 when the work failed, 2 (from clap) when the command line is wrong, 130 when
+/// Ctrl+C stopped it.
 fn main() -> ExitCode {
-    let outcome = match Arguments::parse().command {
-        Some(Command::Info { file }) => info::run(&file),
-        Some(Command::View { file }) => app::run(Some(file)),
-        None => app::run(None),
+    let arguments = Arguments::parse();
+    let outcome = match arguments.command {
+        Some(Command::Info { file, json }) => info::run(&file, json),
+        Some(Command::Stats { file, json }) => stats::run(&file, json),
+        Some(Command::Validate { file, json }) => validate::run(&file, json),
+        Some(Command::Convert(arguments)) => convert::run(&arguments),
+        Some(Command::View { file }) => view(file),
+        None => match arguments.file {
+            // As a double-click does. The window itself says when the file cannot be opened.
+            Some(file) if console::is_hidden() => app::run(Some(file)),
+            Some(file) => view(file),
+            None => app::run(None),
+        },
     };
     match outcome {
         Ok(()) => ExitCode::SUCCESS,
+        Err(error)
+            if error
+                .downcast_ref::<geotiffication_core::Error>()
+                .is_some_and(|error| error.is_cancelled()) =>
+        {
+            eprintln!("stopped");
+            ExitCode::from(interrupt::EXIT_CODE)
+        }
         Err(error) => {
             eprintln!("error: {error}");
             ExitCode::FAILURE
         }
     }
+}
+
+/// Opens the window, unless the file is no good: that is reported in the terminal.
+fn view(file: PathBuf) -> Result<(), Box<dyn Error>> {
+    Raster::open(&file)?;
+    app::run(Some(file))
 }
 
 fn version() -> String {
@@ -47,4 +102,27 @@ fn version() -> String {
         env!("CARGO_PKG_VERSION"),
         geotiffication_core::engine_version()
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(arguments: &[&str]) -> Result<Arguments, clap::Error> {
+        Arguments::try_parse_from(["geotiffication"].iter().chain(arguments))
+    }
+
+    #[test]
+    fn a_file_alone_is_accepted_as_the_desktop_passes_it() {
+        let arguments = parse(&["C:/maps/my map.tif"]).unwrap();
+        assert_eq!(arguments.file, Some("C:/maps/my map.tif".into()));
+        assert!(arguments.command.is_none());
+    }
+
+    #[test]
+    fn commands_still_work_and_a_mistyped_one_is_refused() {
+        assert!(parse(&["info", "a.tif"]).unwrap().file.is_none());
+        assert!(parse(&["inof", "a.tif"]).is_err());
+        assert!(parse(&["a.tif", "info", "b.tif"]).is_err());
+    }
 }

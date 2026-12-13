@@ -11,10 +11,6 @@ const PICTURE_SIDE: usize = 1024;
 
 /// Opens the window, with a file or empty, and returns when it is closed.
 pub fn run(file: Option<PathBuf>) -> Result<(), Box<dyn Error>> {
-    if let Some(file) = &file {
-        // A mistyped name is reported in the terminal, rather than by a window.
-        Raster::open(file)?;
-    }
     crate::console::close_if_ours();
     let mut options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()

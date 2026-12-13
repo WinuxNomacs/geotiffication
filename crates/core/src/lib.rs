@@ -2,17 +2,27 @@
 //!
 //! GDAL is an implementation detail: none of its types appear in this crate's public API.
 
+mod convert;
 mod crs;
+mod damage;
 mod engine;
 mod error;
+mod job;
+mod new_file;
+mod parts;
 mod picture;
 mod raster;
+mod statistics;
 
+pub use convert::{Compression, ConvertOptions, Layout, convert};
 pub use crs::{Crs, transform_point};
+pub use damage::{Check, Damage};
 pub use engine::engine_version;
 pub use error::{Error, Result};
+pub use job::OnProgress;
 pub use picture::Picture;
 pub use raster::{BandInfo, MAX_PIXELS_PER_READ, Placement, Raster, RasterInfo, Window};
+pub use statistics::{Statistics, Values};
 
 #[cfg(test)]
 mod tests {
