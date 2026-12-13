@@ -39,7 +39,7 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
   [below](#done-proof-of-the-stack).
 - Project setup and stack research (2026-12-12): this file, `CLAUDE.md`, `README.md`.
 
-The order and content of the open phases are a proposal. Each is planned with the user before it is built.
+Each phase is planned with the user before it is built.
 
 ## Stack: Rust or Go
 
@@ -245,7 +245,8 @@ run: with progress, cancel, clear errors and no half-written result.
 4. `stats <file>`: lowest, highest, mean, standard deviation and the share of pixels with data, for each band. Read
    block by block, so file size does not matter. Pixels that are missing or fully transparent do not count.
 5. `validate <file>`: reads every block and says which are damaged.
-6. The first long job, through GDAL's own tools, which are compiled in but not used yet.
+6. `convert <source> <result>`, the first long job: a copy with another compression, in tiles, or as a cloud-optimized
+   GeoTIFF. It uses GDAL's own tools, which are compiled in but not used yet. Its pixels are compared with the source's.
 
 **How a long job runs** (the app, the CLI and the SDK share it):
 
@@ -324,3 +325,5 @@ QGIS is GPL-2.0 and this program is MIT or Apache-2.0: follow its behaviour, but
 - 2026-12-12: go ahead with this stack; the proof passed its checks on Windows and Linux.
 - 2026-12-12: the goal is 90% of QGIS, rasters first with a release, then vector layers.
 - 2026-12-12: our own formula reader for the raster calculator, with muparser as the fallback.
+- 2026-12-12: one full release after phase 10, with no preview before it.
+- 2026-12-12: `convert` is the first long job. Formats other than GeoTIFF come with phase 4.
