@@ -17,6 +17,7 @@ type Window = Harness<'static, Option<App>>;
 fn window() -> Window {
     let mut window = Harness::builder()
         .with_size([1000.0, 700.0])
+        .with_step_dt(1.0 / 60.0)
         .build_ui_state(
             |ui, app: &mut Option<App>| {
                 let context = ui.ctx().clone();
@@ -54,6 +55,8 @@ fn is_quiet(app: &App) -> bool {
         && app.building.is_none()
         && app.to_build.is_empty()
         && app.reader.is_idle()
+        && app.saving.is_none()
+        && !app.identified.as_ref().is_some_and(Identified::is_waiting)
 }
 
 fn open(files: &[&Path]) -> Window {
@@ -360,6 +363,8 @@ fn the_map_is_dragged_and_comes_back() {
     window.drop_at(middle + vec2(100.0, 0.0));
     window.step();
     let moved = app(&mut window).view.unwrap();
+    // A movement counts as ended after a moment.
+    window.run_steps(30);
     let by = (before.centre.0 - moved.centre.0) / before.scale;
     assert!((by - 100.0).abs() < 1.0, "{by}");
     click(&mut window, "Back");
@@ -412,4 +417,222 @@ fn panels_start_on_the_left_and_can_float_and_dock_on_the_right() {
     window.drop_at(pos2(5.0, 300.0));
     window.step();
     assert_eq!(app(&mut window).panels[0].place, Place::Left);
+}
+
+/// Clicks on the map, so many points to the right of its middle and below it. A pause keeps it from being a double-click.
+fn click_map(window: &mut Window, x: f32, y: f32) -> (f64, f64) {
+    window.run_steps(30);
+    let place = app(window).canvas.center() + vec2(x, y);
+    window.hover_at(place);
+    window.step();
+    window.drag_at(place);
+    window.step();
+    window.drop_at(place);
+    window.run_steps(2);
+    let app = app(window);
+    app.view.unwrap().to_map(app.canvas, place)
+}
+
+#[test]
+fn a_click_shows_the_values_of_every_visible_layer_there() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = |name: &str| folder.path().join(name);
+    test_files::write(&at("heights.tif"), "ZSTD");
+    test_files::write_world(&at("world.tif"));
+    let mut window = open(&[&at("heights.tif"), &at("world.tif")]);
+    window.get_by_label("Click on the map to see the values there.");
+    let (x, y) = click_map(&mut window, 40.0, -30.0);
+    wait(&mut window, "the values", is_quiet);
+    let (column, row) = ((x - 500_000.0) / 10.0, (4_983_000.0 - y) / 10.0);
+    let (column, row) = (column as usize, row as usize);
+    window.get_by_label(&test_files::value(column, row).to_string());
+    window.get_by_label(&format!("Column {column}, row {row}"));
+    // That of the world.
+    window.get_by_label("100");
+    window.get_by_label("Column 183, row 45");
+
+    click(&mut window, "Show world");
+    click_map(&mut window, 40.0, -30.0);
+    wait(&mut window, "the values", is_quiet);
+    assert!(window.query_by_label("100").is_none());
+    click_map(&mut window, -350.0, 0.0);
+    wait(&mut window, "the values", is_quiet);
+    window.get_by_label("No layer here.");
+    window.key_press(Key::Escape);
+    window.run_steps(2);
+    window.get_by_label("Click on the map to see the values there.");
+}
+
+#[test]
+fn values_that_cannot_be_read_say_why_beside_those_that_can() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = |name: &str| folder.path().join(name);
+    test_files::write(&at("good.tif"), "ZSTD");
+    test_files::write(&at("gone.tif"), "ZSTD");
+    let mut window = open(&[&at("good.tif"), &at("gone.tif")]);
+    let gone = app(&mut window).map.layers()[0].id();
+    app(&mut window).shown.get_mut(&gone).unwrap().file = at("nothing.tif");
+    click_map(&mut window, 0.0, 0.0);
+    wait(&mut window, "the values", is_quiet);
+    window.get_by_label_contains("cannot open");
+    window.get_by_label("Band 1");
+}
+
+#[test]
+fn a_line_is_measured_while_it_is_drawn_and_survives_another_coordinate_system() {
+    let (_folder, path) = file(|path| test_files::write(path, "ZSTD"));
+    let mut window = open(&[&path]);
+    let length = |window: &mut Window| {
+        window.run_steps(2);
+        app(window).measured.as_ref().unwrap().whole.unwrap().value
+    };
+    click(&mut window, "Measure length");
+    let scale = app(&mut window).view.unwrap().scale;
+    click_map(&mut window, 0.0, 0.0);
+    assert_eq!(length(&mut window), 0.0);
+    // Where the pointer is counts before it is clicked.
+    let middle = app(&mut window).canvas.center();
+    window.hover_at(middle + vec2(0.0, 80.0));
+    window.step();
+    let expected = 80.0 * scale / 0.9996;
+    let measured = length(&mut window);
+    assert!(
+        (measured - expected).abs() < expected * 1e-3,
+        "{measured}, {expected}"
+    );
+
+    click_map(&mut window, 100.0, 0.0);
+    // A double-click sets one more place and ends the line.
+    let last = middle + vec2(100.0, 100.0);
+    window.run_steps(30);
+    window.hover_at(last);
+    window.step();
+    for _ in 0..2 {
+        window.drag_at(last);
+        window.step();
+        window.drop_at(last);
+        window.step();
+    }
+    window.hover_at(middle - vec2(100.0, 100.0));
+    window.step();
+    let expected = 200.0 * scale / 0.9996;
+    let measured = length(&mut window);
+    assert!(
+        (measured - expected).abs() < expected * 1e-3,
+        "{measured}, {expected}"
+    );
+    assert!(app(&mut window).identified.is_none());
+
+    let context = window.ctx.clone();
+    app(&mut window).change_crs(Crs::from_epsg(3857).unwrap(), &context);
+    wait(&mut window, "the new system", is_quiet);
+    let moved = length(&mut window);
+    assert!((moved - measured).abs() < 0.01, "{moved}, {measured}");
+
+    // Without the last place, up to the pointer, which is on the one before it.
+    window.key_press(Key::Backspace);
+    window.hover_at(middle + vec2(100.0, 0.0));
+    let shorter = length(&mut window);
+    assert!(
+        (shorter / measured - 0.5).abs() < 0.05,
+        "{shorter}, {measured}"
+    );
+    window.key_press(Key::Escape);
+    window.run_steps(2);
+    assert_eq!(length(&mut window), 0.0);
+    window.key_press(Key::Escape);
+    window.run_steps(2);
+    assert!(app(&mut window).measuring.is_none());
+}
+
+#[test]
+fn an_area_is_measured_and_an_outline_that_crosses_itself_is_pointed_out() {
+    let (_folder, path) = file(|path| test_files::write(path, "ZSTD"));
+    let mut window = open(&[&path]);
+    click(&mut window, "Measure area");
+    let scale = app(&mut window).view.unwrap().scale;
+    for (x, y) in [(0.0, 0.0), (100.0, 0.0), (100.0, 50.0), (0.0, 50.0)] {
+        click_map(&mut window, x, y);
+    }
+    window.key_press(Key::Enter);
+    window.run_steps(2);
+    let area = app(&mut window).measured.as_ref().unwrap().whole.unwrap();
+    let expected = 5000.0 * scale * scale / 0.9996_f64.powi(2);
+    assert!(
+        (area.value - expected).abs() < expected * 1e-3,
+        "{area:?}, {expected}"
+    );
+    assert!(window.query_by_label_contains("crosses itself").is_none());
+    for (x, y) in [(0.0, 0.0), (100.0, 0.0), (0.0, 50.0), (100.0, 50.0)] {
+        click_map(&mut window, x, y);
+    }
+    window.get_by_label_contains("crosses itself");
+    click(&mut window, "Measure area");
+    assert!(app(&mut window).measuring.is_none());
+}
+
+#[test]
+fn the_bar_below_the_map_says_where_the_pointer_is() {
+    let (_folder, path) = file(|path| test_files::write(path, "ZSTD"));
+    let mut window = open(&[&path]);
+    let middle = app(&mut window).canvas.center();
+    window.hover_at(middle);
+    window.run_steps(2);
+    window.get_by_label_contains("501500");
+    window.get_by_label_contains("° N, 3.01");
+    let scale = app(&mut window).view.unwrap().scale / 0.9996 * 96.0 / 0.0254;
+    let shown = window.get_by_label_contains("1:").value().unwrap();
+    let shown: f64 = shown[2..].parse().unwrap();
+    assert!((shown / scale - 1.0).abs() < 0.01, "{shown}, {scale}");
+}
+
+#[test]
+fn the_map_is_saved_as_it_is_seen() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = |name: &str| folder.path().join(name);
+    test_files::write(&at("heights.tif"), "ZSTD");
+    test_files::write_world(&at("world.tif"));
+    let mut window = open(&[&at("heights.tif"), &at("world.tif")]);
+    let order = app(&mut window).order(1.0).unwrap();
+    let canvas = app(&mut window).canvas.size();
+    let message = saving::save(&order, &at("map.png"), false).unwrap();
+    let size = format!("{:.0} x {:.0} pixels", canvas.x, canvas.y);
+    assert!(
+        message.contains(&size) && !message.contains("rough"),
+        "{message}"
+    );
+    let bytes = fs::read(at("map.png")).unwrap();
+    assert!(bytes.starts_with(b"\x89PNG"));
+    // The same view again, without the world on top.
+    click(&mut window, "Show world");
+    let order = app(&mut window).order(1.0).unwrap();
+    assert_eq!(order.layers.len(), 1);
+    saving::save(&order, &at("map.png"), true).unwrap();
+    assert!(fs::read(at("map.png")).unwrap() != bytes);
+
+    let problem = saving::save(&order, &at("no folder/map.png"), false).unwrap_err();
+    assert!(problem.contains("no folder"), "{problem}");
+    assert!(saving::save(&order, &at("heights.tif"), true).is_err());
+    fs::rename(at("world.tif"), at("moved.tif")).unwrap_or_default();
+    let mut order = order;
+    order.layers[0].file = at("gone.tif");
+    assert!(saving::save(&order, &at("other.png"), false).is_err());
+    assert!(!at("other.png").exists());
+}
+
+#[test]
+fn closing_the_window_waits_for_a_picture_that_is_being_written() {
+    let mut window = window();
+    let context = window.ctx.clone();
+    let is_done = Arc::new(AtomicBool::new(false));
+    let done = is_done.clone();
+    let job = Job::start(&context, move || {
+        thread::sleep(Duration::from_millis(300));
+        done.store(true, Ordering::Relaxed);
+        Ok(None)
+    });
+    let is_writing = Arc::new(AtomicBool::new(true));
+    app(&mut window).saving = Some(Saving { job, is_writing });
+    app(&mut window).close();
+    assert!(is_done.load(Ordering::Relaxed));
 }

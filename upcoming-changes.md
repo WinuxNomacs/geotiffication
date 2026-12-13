@@ -8,30 +8,32 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Up next**
 
-1. Map view, part 2 (status bar, identify, measure, save as PNG): planned, [details below](#next-map-view)
+1. Styling: to be planned with the user
 
 **Then, up to the first release**
 
-2. Styling
-3. Convert and process files
-4. Analysis
-5. Editing with undo
-6. Projects and settings
-7. Basemap
-8. Python SDK
-9. Packaging and first release (Windows, Linux)
+2. Convert and process files
+3. Analysis
+4. Editing with undo
+5. Projects and settings
+6. Basemap
+7. Python SDK
+8. Packaging and first release (Windows, Linux)
 
 **Later**
 
-10. macOS
-11. Vector layers: viewing
-12. Vector layers: editing and analysis
-13. Remote files (cloud-optimized GeoTIFF over HTTP)
-14. The raster features marked "Later"
-15. Background themes
+9. macOS
+10. Vector layers: viewing
+11. Vector layers: editing and analysis
+12. Remote files (cloud-optimized GeoTIFF over HTTP)
+13. The raster features marked "Later"
+14. Background themes
 
 **Done**
 
+- Map view, part 2 (2026-12-13): the status bar, the values at a click, measuring, and saving the map as a picture. Code in
+  `crates/core/src` (`identify.rs`, `ruler.rs`, `map_picture.rs`) and `crates/geotiffication/src/app`, tests beside them and
+  in `crates/core/tests/map_tools.rs`, results [below](#results-of-part-2).
 - Map view, part 1 (2026-12-13): several large rasters on one map, with layers, panels that float or dock, the 3D grid and
   automatic overviews. Code in `crates/core/src` (`map.rs`, `placed.rs`, `picture.rs`, `overviews.rs`) and
   `crates/geotiffication/src/app`, tests beside them and in `crates/core/tests`, results [below](#results-of-part-1).
@@ -303,7 +305,7 @@ Still open:
 - A file that claims millions of blocks in a few bytes keeps `validate` busy for minutes. Ctrl+C stops it.
 - `convert` does not check the source's Deflate checksums, so it copies damage that still decodes.
 
-## Next: map view
+## Done: map view
 
 **Goal:** look at several large rasters together, smoothly, and read positions, values and distances off the map.
 
@@ -335,7 +337,7 @@ Part 1, layers and drawing (done):
 7. The panels and the grid. The grid is drawn in perspective and stays still behind the map. That is our reading of the
    user's answer, so show a capture before going on.
 
-Part 2, tools:
+Part 2, tools (done):
 
 1. Status bar: map coordinates, longitude and latitude, scale, coordinate system.
 2. Identify: the value of every band of every visible layer at a click, from the full-resolution pixels.
@@ -382,6 +384,41 @@ Passed on Windows and Linux, 2026-12-13. Measured through the program on files o
 Not checked: the file dialog on a Linux desktop (only its absence is tested), dragging files and panels with a real mouse
 (the tests do it inside the program), and Linux desktops other than WSL.
 
+### Results of part 2
+
+Passed on Windows and Linux, 2026-12-13.
+
+- Lengths, areas, longitude and latitude match pyproj 3.7.2 in four coordinate systems, one of them on another ellipsoid than
+  that of WGS 84. GDAL's own functions do it, so nothing new was needed.
+- A click asks every visible layer, unless a measuring tool is chosen. The values are those in the file: 64-bit integers in
+  full, 32-bit numbers without digits that no one wrote, and converted when the file gives a scale and an offset. Checked
+  with rasterio.
+- The scale is that on the ground in the middle of the map, for a screen with 96 pixels to an inch. In Mercator's projection
+  that differs from what a program shows that divides the units of the map.
+- A picture has the pixels of the screen, is see-through where there is no data, and shows the layers only: no grid, panels
+  or measured lines. `png` 0.18.1 (2026-02-14, MIT or Apache-2.0, 54 commits in 12 months, no advisory found) was in the build
+  already.
+- The grid was shown to the user and stays as it is (2026-12-13).
+
+| What can go wrong | What happens |
+|---|---|
+| A layer's file is gone or damaged at the click | That layer says why, the others show their values |
+| A corner lies nowhere on the earth | "not known here" instead of a number |
+| The outline of an area crosses itself | The result says that its parts count against each other |
+| The disk fills up while saving, or the folder cannot be written | A message, and no file with that name |
+| The name exists already | The dialog asks. A name that only came about by adding `.png` replaces nothing |
+| The window is closed while a picture is written | It waits for the picture, 5 seconds at most |
+
+Each has a test that makes it happen. In a real window on Windows, the click, an area and the dialog for saving were tried as
+well.
+
+Not checked: the dialog for saving on a Linux desktop.
+
+Still open:
+
+- The window shows only a layer's size, bands and coordinate system. The rest of what `info` says belongs there too.
+- The command line cannot ask for the values at a place yet.
+
 ### Checked before building
 
 On 2026-12-13, with rasterio 1.5.2 on 20 threads, on a generated 40,000 x 40,000 pixel colour file (2.9 GB, Deflate,
@@ -412,32 +449,31 @@ On 2026-12-13, with rasterio 1.5.2 on 20 threads, on a generated 40,000 x 40,000
 
 Each is planned in detail with the user before it is built.
 
-1. **Map view, part 2.** Planned [above](#next-map-view).
-2. **Styling.** Band choice, grey, colour ramps, classes, palettes, hillshade, stretch, nodata, smoothing, brightness
+1. **Styling.** Band choice, grey, colour ramps, classes, palettes, hillshade, stretch, nodata, smoothing, brightness
    and contrast, legend, and copying a style.
-3. **Convert and process files.** Save as, cloud-optimized GeoTIFF, reproject, resize, clip, merge, band stacking,
+2. **Convert and process files.** Save as, cloud-optimized GeoTIFF, reproject, resize, clip, merge, band stacking,
    filling gaps and overviews, each in the app and as a command. Opening formats that need no extra library (PNG, JPEG,
    ERDAS Imagine, ASCII grid): more formats also means more code that reads untrusted files. Datum grids are an open
    decision.
-4. **Analysis.** Raster calculator with our own formula reader (muparser is the fallback), histogram, profile, terrain
+3. **Analysis.** Raster calculator with our own formula reader (muparser is the fallback), histogram, profile, terrain
    tools, contours, zonal statistics, reclassify, volumes, and removing small patches.
-5. **Editing with undo.** Pixel values, CRS, nodata, metadata, scale and offset. Saving replaces the file only after the
+4. **Editing with undo.** Pixel values, CRS, nodata, metadata, scale and offset. Saving replaces the file only after the
    new one is checked. Try it early on a large compressed file.
-6. **Projects and settings.** Layers, order, styles and view in one file; recent files and remembered settings.
-7. **Basemap.** One map tile layer, off until the user turns it on, since the tile service sees which area is viewed.
+5. **Projects and settings.** Layers, order, styles and view in one file; recent files and remembered settings.
+6. **Basemap.** One map tile layer, off until the user turns it on, since the tile service sees which area is viewed.
    Needs a network library, and credit to the map's source on screen.
-8. **Python SDK.** The core library is the Rust SDK already, with an API kept easy to wrap. This phase adds the
+7. **Python SDK.** The core library is the Rust SDK already, with an API kept easy to wrap. This phase adds the
    Python package.
-9. **Packaging and first release.** Downloads, checksums, signing, the association with file types, third-party notices
+8. **Packaging and first release.** Downloads, checksums, signing, the association with file types, third-party notices
     and the release workflow. Signing can cost money, and workflows need the user's approval.
-10. **macOS.** Needs a Mac to check the app by hand.
-11. **Vector layers: viewing.**
-12. **Vector layers: editing and analysis.** Needs GEOS, which is LGPL and left out today, or a replacement. Decide
+9. **macOS.** Needs a Mac to check the app by hand.
+10. **Vector layers: viewing.**
+11. **Vector layers: editing and analysis.** Needs GEOS, which is LGPL and left out today, or a replacement. Decide
     before this phase.
-13. **Remote files.** Reading by HTTP range. Needs limits on where it may connect, since a file or project could name
+12. **Remote files.** Reading by HTTP range. Needs limits on where it may connect, since a file or project could name
     an internal address.
-14. **The raster features marked "Later"** in the [feature list](docs/qgis-raster-features.md).
-15. **Background themes.** Other backgrounds behind the map than the grid, such as deep space or sky, chosen by the user
+13. **The raster features marked "Later"** in the [feature list](docs/qgis-raster-features.md).
+14. **Background themes.** Other backgrounds behind the map than the grid, such as deep space or sky, chosen by the user
     (asked for on 2026-12-13).
 
 QGIS is GPL-2.0 and this program is MIT or Apache-2.0: follow its behaviour, but copy none of its code, icons or text.
@@ -461,4 +497,4 @@ QGIS is GPL-2.0 and this program is MIT or Apache-2.0: follow its behaviour, but
 - 2026-12-12: one full release, after everything marked "First" in the feature list, with no preview before it.
 - 2026-12-12: `convert` is the first long job. Formats other than GeoTIFF come with the convert phase.
 - 2026-12-13: the map view: overviews beside the file, dropped files as layers, a 3D grid where there is no data, and panels
-  that float or dock ([details](#next-map-view)).
+  that float or dock ([details](#done-map-view)).

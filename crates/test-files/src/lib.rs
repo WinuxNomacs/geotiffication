@@ -2,9 +2,11 @@
 
 use std::path::Path;
 
-use gdal::raster::{Buffer, ColorEntry, ColorTable, PaletteInterpretation, RasterCreationOptions};
+use gdal::raster::{
+    Buffer, ColorEntry, ColorTable, GdalType, PaletteInterpretation, RasterCreationOptions,
+};
 use gdal::spatial_ref::SpatialRef;
-use gdal::{Dataset, DatasetOptions, DriverManager, GdalOpenFlags};
+use gdal::{Dataset, DatasetOptions, DriverManager, GdalOpenFlags, Metadata};
 
 pub const WIDTH: usize = 300;
 pub const HEIGHT: usize = 200;
@@ -338,5 +340,36 @@ pub fn move_to_nowhere(path: &Path) {
     dataset
         .set_geo_transform(&[1e30, 10.0, 0.0, 1e30, 0.0, -10.0])
         .unwrap();
+    dataset.close().unwrap();
+}
+
+/// Writes one pixel with `bands` bands of the type of `value`, which is in each of them.
+pub fn write_pixel<T: GdalType + Copy>(path: &Path, bands: usize, value: T) {
+    let driver = DriverManager::get_driver_by_name("GTiff").unwrap();
+    let dataset = driver
+        .create_with_band_type::<T, _>(path, 1, 1, bands)
+        .unwrap();
+    for number in 1..=bands {
+        let mut band = dataset.rasterband(number).unwrap();
+        band.write((0, 0), (1, 1), &mut Buffer::new((1, 1), vec![value]))
+            .unwrap();
+    }
+    dataset.close().unwrap();
+}
+
+/// Has the first band say that its values are tenths of degrees above -20.
+pub fn describe_band(path: &Path) {
+    let dataset = Dataset::open_ex(
+        path,
+        DatasetOptions {
+            open_flags: GdalOpenFlags::GDAL_OF_UPDATE,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut band = dataset.rasterband(1).unwrap();
+    band.set_scale(0.1).unwrap();
+    band.set_offset(-20.0).unwrap();
+    band.set_description("warmth").unwrap();
     dataset.close().unwrap();
 }

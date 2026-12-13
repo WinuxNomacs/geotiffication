@@ -108,7 +108,7 @@ fn near_side(window: Rect, pointer: Pos2) -> Option<(Rect, Place)> {
 
 /// Shows the panels that are docked, one beneath the other, and takes their room from `ui`.
 pub fn show_docked(ui: &mut Ui, panels: &mut [Panel], show: &mut dyn FnMut(usize, &mut Ui)) {
-    let window = ui.max_rect();
+    let window = ui.available_rect_before_wrap();
     for side in [Place::Left, Place::Right] {
         let here: Vec<usize> = (0..panels.len())
             .filter(|&index| panels[index].place == side)

@@ -23,6 +23,9 @@ Drop GeoTIFF files on the window, or choose "Open" (Ctrl+O). Each becomes a laye
 and made see-through. Layers in other coordinate systems are placed where they belong.
 
 - Drag to move, turn the wheel to zoom. The arrow keys, `+`, `-` and Home (show everything) work too.
+- Click to see the values of every layer at that place. "Measure length" and "Measure area" measure on the curved earth, not on
+  the flat map. "Save picture" writes what the map shows to a PNG file.
+- The bar at the bottom shows where the pointer is, the scale, and the coordinate system, which can be changed there.
 - The panels can float over the map or dock on its left or right side: drag them by their title, or use their "..." menu.
 - A file of 50 million pixels or more gets smaller copies of itself (overviews) the first time it is opened, so that it
   shows quickly at every size. They are kept beside it, as `map.tif.ovr`, where QGIS and other programs that use GDAL find them
