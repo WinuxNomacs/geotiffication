@@ -1,5 +1,6 @@
 # Presses buttons in the real window through the accessibility interface of Windows, also the one that opens the file
-# dialog, and captures each step. Run from the repository root.
+# dialog, clicks on the map, and saves a picture as $Out\saved.png. The clicks are sent to the window itself, so the real
+# mouse is left alone. Captures each step. Run from the repository root.
 param([Parameter(Mandatory)][string]$Out, [Parameter(Mandatory)][string]$File)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
@@ -10,6 +11,23 @@ public static class Shot {
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out R r);
   [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h, IntPtr dc, uint f);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint message, IntPtr w, IntPtr l);
+  delegate bool P(IntPtr h, IntPtr l);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string type, string title);
+  [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr h, P p, IntPtr l);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h, uint message, IntPtr w, string text);
+  // Writes the name into the one field of the dialog and presses its first button.
+  public static bool SaveAs(string title, string file) { IntPtr d = FindWindow(null, title), field = IntPtr.Zero;
+    if (d == IntPtr.Zero) return false;
+    EnumChildWindows(d, (c, l) => { var s = new System.Text.StringBuilder(50); GetClassName(c, s, 50);
+      if (s.ToString() == "Edit" && IsWindowVisible(c)) { field = c; return false; } return true; }, IntPtr.Zero);
+    if (field == IntPtr.Zero) return false;
+    SendMessage(field, 0xC, IntPtr.Zero, file); PostMessage(d, 0x111, (IntPtr)1, IntPtr.Zero); return true; }
+  public static void Move(IntPtr h, int x, int y) { PostMessage(h, 0x200, IntPtr.Zero, (IntPtr)((y << 16) | x)); }
+  public static void Click(IntPtr h, int x, int y) { var at = (IntPtr)((y << 16) | x);
+    PostMessage(h, 0x201, (IntPtr)1, at); System.Threading.Thread.Sleep(40); PostMessage(h, 0x202, IntPtr.Zero, at); }
   public static void Save(IntPtr h, string p) { R r; GetWindowRect(h, out r);
     using (var b = new Bitmap(r.Rt - r.L, r.B - r.T)) { using (var g = Graphics.FromImage(b)) { IntPtr dc = g.GetHdc(); PrintWindow(h, dc, 2); g.ReleaseHdc(dc); } b.Save(p); } }
 }
@@ -22,9 +40,17 @@ while($p.MainWindowTitle -ne 'geotiffication' -and $clock.ElapsedMilliseconds -l
 "window after $($clock.ElapsedMilliseconds) ms"
 $h=$p.MainWindowHandle; $w=$A::FromHandle($h)
 function Find($n){ $c=New-Object Windows.Automation.PropertyCondition($A::NameProperty,$n); for($i=0;$i -lt 40;$i++){ $e=$w.FindFirst($T::Descendants,$c); if($e){return $e}; Start-Sleep -Milliseconds 100 }; throw "not found: $n" }
-function Press($n){ $e=Find $n; $e.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); "pressed $n"; Start-Sleep -Milliseconds 700 }
+function Press($n){ $e=Find $n; $toggle=$null; if($e.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern,[ref]$toggle)){$toggle.Toggle()}else{$e.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}; "pressed $n"; Start-Sleep -Milliseconds 700 }
+function Click($x,$y){ [Shot]::Move($h,$x,$y); Start-Sleep -Milliseconds 100; [Shot]::Click($h,$x,$y); Start-Sleep -Milliseconds 700 }
 try {
   Start-Sleep -Seconds 2
+  Click 1200 700; [Shot]::Save($h,"$Out\values.png"); 'clicked on the map'
+  Press 'Measure area'; Click 900 500; Click 1300 500; Click 1300 800; [Shot]::Move($h,900,800); Start-Sleep -Milliseconds 400
+  [Shot]::Save($h,"$Out\area.png"); Press 'Measure area'
+  Remove-Item "$Out\saved.png" -ErrorAction SilentlyContinue
+  Press 'Save picture'; Start-Sleep -Seconds 2
+  if(-not [Shot]::SaveAs('Save the map as a picture', (Join-Path (Resolve-Path $Out) 'saved'))){ throw 'no dialog to save with' }
+  Start-Sleep -Seconds 2; "saved.png exists: $(Test-Path "$Out\saved.png")"; [Shot]::Save($h,"$Out\saved-message.png")
   Press 'Actual size'; [Shot]::Save($h,"$Out\actual.png")
   Press 'Move the panel Results'; [Shot]::Save($h,"$Out\menu.png"); Press 'Float'; [Shot]::Save($h,"$Out\float.png")
   Press 'Open'; Start-Sleep -Seconds 2
@@ -33,6 +59,7 @@ try {
   if($d){ "dialog: $($d.Current.Name), process is ours: $($d.Current.ProcessId -eq $p.Id)"; $d.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close(); Start-Sleep 1; 'dialog closed' } else {'no dialog found'}
   [Shot]::Save($h,"$Out\after.png")
 } catch { "FAILED: $_" } finally {
+  if($d){ try { $d.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close(); Start-Sleep 1 } catch {} }
   $p.CloseMainWindow()|Out-Null
   if(-not $p.WaitForExit(6000)){'had to be stopped';Stop-Process -Id $p.Id;$p.WaitForExit()}
   'exit code 0x{0:X}' -f $p.ExitCode

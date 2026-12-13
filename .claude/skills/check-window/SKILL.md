@@ -22,8 +22,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .claude/skills/check-window/
 
 Expect `console windows: none` and `exit code 0x0`. `0xC0000005` is a crash: the Application event log names the module.
 Then read the pictures: two bright hills, the grid around them and through a round hole at the top right, the panels
-"Layers" and "Results" on the left. `press-buttons.ps1` expects "dialog: Open GeoTIFF files" and ends with "Results"
-floating (`after.png`).
+"Layers" and "Results" on the left. `press-buttons.ps1` clicks on the map (`values.png`), measures an area (`area.png`),
+saves a picture (`saved.png`, see-through around the hills) and opens the file dialog. Expect "saved.png exists: True" and
+"dialog: Open GeoTIFF files", and "Results" floating at the end (`after.png`).
 
 ## Linux
 
