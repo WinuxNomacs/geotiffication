@@ -245,3 +245,26 @@ fn points_that_cannot_be_converted_do_not_spoil_the_others() {
     assert!((converted[0].unwrap().0 - 333_958.472_38).abs() < 0.001);
     assert!(Crs::from_epsg(999_999).is_err());
 }
+
+/// Without a block that cannot be read, a look is still chosen from the others.
+#[test]
+fn the_range_of_a_damaged_file_comes_from_what_can_be_read() {
+    let (_folder, path) = file(|path| test_files::write(path, "DEFLATE"));
+    let range = || match Raster::open(&path).unwrap().look().unwrap() {
+        Look::Grey { low, high, .. } => (low, high),
+        colour => panic!("{colour:?}"),
+    };
+    let whole = range();
+    test_files::damage_pixels(&path);
+    let damaged = range();
+    assert!(damaged.0 >= whole.0 && damaged.1 <= whole.1, "{damaged:?}");
+    assert!(damaged.1 - damaged.0 > (whole.1 - whole.0) / 2.0);
+
+    let bytes = std::fs::read(&path).unwrap();
+    std::fs::write(&path, &bytes[..bytes.len() / 10]).unwrap();
+    assert!(
+        Raster::open(&path)
+            .and_then(|raster| raster.look())
+            .is_err()
+    );
+}

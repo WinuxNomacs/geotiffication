@@ -41,7 +41,8 @@ impl Look {
 
 impl Raster {
     /// A look that suits the file: three or more 8-bit bands in colour, anything else by its first band in grey, from its
-    /// lowest value to its highest. In a large file without overviews the range comes from samples.
+    /// lowest value to its highest. In a large file without overviews the range comes from samples, and in a damaged one
+    /// from those that can be read.
     pub fn look(&self) -> Result<Look> {
         let info = self.info();
         let mut candidates = (1..=info.bands.len()).filter(|&band| info.opacity_band != Some(band));
@@ -60,11 +61,17 @@ impl Raster {
 
         let (whole, width, height) = self.reduced(RANGE_SIDE);
         let mut range = Range::default();
-        if self.decoded_pixels(whole, width, height) <= MAX_DECODED {
-            range.add(self, first, whole, width, height)?;
-        } else {
+        let is_quick = self.decoded_pixels(whole, width, height) <= MAX_DECODED;
+        if !is_quick || range.add(self, first, whole, width, height).is_err() {
+            let (mut any_read, mut problem) = (false, None);
             for patch in self.patches(whole, MAX_DECODED) {
-                range.add(self, first, patch, patch.width, patch.height)?;
+                match range.add(self, first, patch, patch.width, patch.height) {
+                    Ok(()) => any_read = true,
+                    Err(error) => problem = Some(error),
+                }
+            }
+            if let (false, Some(problem)) = (any_read, problem) {
+                return Err(problem);
             }
         }
         Ok(Look::Grey {
