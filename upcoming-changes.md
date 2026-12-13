@@ -2,32 +2,44 @@
 
 ## Phases (current and upcoming)
 
+**Goal (user, 2026-12-12):** cover 90% of what QGIS does, in one program that is easy to run. Rasters first, with a
+release, then vector layers: viewing first, editing and analysis later. The agreed raster features, and which of them
+are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster-features.md).
+
 **Up next**
 
-1. Core library and CLI: open and inspect
+1. Core library and CLI: describe, measure, and the first long job
 
-**Then**
+**Then, up to the first release**
 
-2. Viewer
-3. Analysis
-4. Editing and safe writes
+2. Map view
+3. Styling
+4. Convert and process files
+5. Analysis
+6. Editing with undo
+7. Projects and settings
+8. Basemap
+9. Python SDK
+10. Packaging and first release (Windows, Linux)
 
 **Later**
 
-5. Projects: several layers saved together
-6. Python SDK
-7. Packaging and first release (Windows, Linux)
-8. macOS
-9. Remote files (cloud-optimized GeoTIFF over HTTP)
+11. macOS
+12. Vector layers: viewing
+13. Vector layers: editing and analysis
+14. Remote files (cloud-optimized GeoTIFF over HTTP)
+15. The raster features marked "Later"
 
 **Done**
 
+- Transparent pixels (2026-12-12): an opacity band or a mask in the file hides pixels, in the window and in `info`.
+  Code in `crates/core/src/raster.rs` and `picture.rs`, tests in `crates/core/tests`.
 - Proof of the stack (2026-12-12): one program, on Windows and Linux, that opens a GeoTIFF with nothing else installed.
   Code in `crates/`, tests in `crates/core/tests` and `crates/geotiffication/tests`, results
   [below](#done-proof-of-the-stack).
 - Project setup and stack research (2026-12-12): this file, `CLAUDE.md`, `README.md`.
 
-The order and content of the open phases are a proposal. Each is planned with the user before it is built.
+Each phase is planned with the user before it is built.
 
 ## Stack: Rust or Go
 
@@ -183,7 +195,7 @@ the fixes for corrupted GeoTIFFs in GDAL 3.13.2 to 3.13.4.
 - Damaged and truncated files give one error line: no crash and no hang in about 9,000 damaged variants, the slowest
   0.6 s. A file claiming 2,000,000,000 pixels a side is refused before memory is reserved.
 - Not supported by this build: WebP, LZMA and JPEG XL compression, each of which needs one more library. Such a file
-  gives an error that names the codec (seen with WebP). Decide with the user when planning the CLI.
+  gives an error that names the codec (seen with WebP). Decide with the user when planning the convert phase.
 
 **Step 4 results (Windows 11 and WSL, 2026-12-12): passed.**
 
@@ -213,33 +225,97 @@ Still open:
 - No "Open file" button yet, and a hole without data looks like a dark area (viewer).
 - The program carries egui's fonts and other libraries whose notices must ship with it (packaging).
 - PROJ can no longer read datum grids from disk, so conversions that need one (such as NAD27) can be less
-  accurate. Decide with the user before the editing phase how to offer grids.
+  accurate. Decide with the user before the convert phase how to offer grids.
 - Error messages inside the program hold source paths from the build machine. Release builds must not run in a folder
   with a personal name (packaging).
 
 **Windows tools checked 2026-12-12:** Rust 1.100.1, Visual Studio Build Tools 18.13 (MSVC 19.52), CMake 4.4.4 and
 SQLite 3.55.0.
 
-## Open phases: proposed content
+## Phase 1: core library and CLI
 
-1. **Core library and CLI.** `info`, `stats` and `validate`, with readable and JSON output and documented exit codes.
-2. **Viewer.** Pan and zoom on files larger than memory, overviews, band choice, stretch, colour maps, nodata, and the
-   value and coordinates under the cursor.
-3. **Analysis.** Histogram, profile along a line, band maths, hillshade, slope and aspect, zonal statistics.
-4. **Editing and safe writes.** Metadata, CRS and nodata; crop, resample and reproject; pixel edits with undo; COG
-   output.
-5. **Projects.** Several rasters with their order, styling and view saved in one file. The format is open.
-6. **Python SDK.** The core library is the Rust SDK from phase 1, with an API kept easy to wrap. This phase adds the
+**Goal:** the command line describes and measures a file completely, and one long job proves how every later tool will
+run: with progress, cancel, clear errors and no half-written result.
+
+**Build:**
+
+1. Two flaws in `info`: no space in "South, north3750120", and errors that name the file twice in GDAL's words.
+2. `geotiffication <file>` opens the window, as a double-click or "Open with" does: the system passes only the path.
+3. `info --json`, with documented field names.
+4. `stats <file>`: lowest, highest, mean, standard deviation and the share of pixels with data, for each band. Read
+   block by block, so file size does not matter. Pixels that are missing or fully transparent do not count.
+5. `validate <file>`: reads every block and says which are damaged.
+6. `convert <source> <result>`, the first long job: a copy with another compression, in tiles, or as a cloud-optimized
+   GeoTIFF. It uses GDAL's own tools, which are compiled in but not used yet. Its pixels are compared with the source's.
+
+**How a long job runs** (the app, the CLI and the SDK share it):
+
+- It writes to a temporary file in the folder of the result, reads that back, then renames it. The source is never
+  opened for writing.
+- Progress goes to stderr, so it never mixes with the output. Ctrl+C stops the job.
+- An existing result is an error, unless `--overwrite` is given. A result that is the source itself is always an error.
+
+| What can go wrong | What happens |
+|---|---|
+| Disk full, or the folder cannot be written | One error line, temporary file removed, exit code 1 |
+| Damaged source, found halfway | The same, naming the source |
+| Ctrl+C | Temporary file removed, exit code 130 |
+| The program is killed or loses power | The result does not exist or is still the old one. A temporary file may stay, with a name that says what it is |
+| The result is open in another program (Windows) | One error line, and the old result stays |
+
+Each row gets a test that makes it happen.
+
+**Checked 2026-12-12:**
+
+- `gdal-sys` 0.12.0 offers GDAL's translate, warp and terrain functions. The `gdal` crate does not wrap them all, so a
+  thin wrapper of our own is needed.
+- `GDALRegister_COG` is in the GDAL build's list of formats. Writing one has not been tried.
+- `serde_json` 1.0.157 (2026-12-07, MIT or Apache-2.0, active, 526 million recent
+  downloads on crates.io) for JSON output.
+- The `gdal` crate panics on colour roles it does not know, such as near infrared. The engine reads them from GDAL
+  itself.
+
+## Later phases: proposed content
+
+Each is planned in detail with the user before it is built.
+
+2. **Map view.** Several layers with their order, visibility and opacity. The list holds any kind of layer, so that
+   vector layers fit in later. Pan and zoom on files larger than memory, overviews, layers with different coordinate
+   systems together, coordinates and scale, identify, measure, save the view as an image, and an "Open file" button. To
+   show: pixels without data must look different from dark ones.
+3. **Styling.** Band choice, grey, colour ramps, classes, palettes, hillshade, stretch, nodata, smoothing, brightness
+   and contrast, legend, and copying a style.
+4. **Convert and process files.** Save as, cloud-optimized GeoTIFF, reproject, resize, clip, merge, band stacking,
+   filling gaps and overviews, each in the app and as a command. Opening formats that need no extra library (PNG, JPEG,
+   ERDAS Imagine, ASCII grid): more formats also means more code that reads untrusted files. Datum grids are an open
+   decision.
+5. **Analysis.** Raster calculator with our own formula reader (muparser is the fallback), histogram, profile, terrain
+   tools, contours, zonal statistics, reclassify, volumes, and removing small patches.
+6. **Editing with undo.** Pixel values, CRS, nodata, metadata, scale and offset. Saving replaces the file only after the
+   new one is checked. Try it early on a large compressed file.
+7. **Projects and settings.** Layers, order, styles and view in one file; recent files and remembered settings.
+8. **Basemap.** One map tile layer, off until the user turns it on, since the tile service sees which area is viewed.
+   Needs a network library, and credit to the map's source on screen.
+9. **Python SDK.** The core library is the Rust SDK from phase 1, with an API kept easy to wrap. This phase adds the
    Python package.
-7. **Packaging and first release.** Downloads, checksums, signing and the release workflow. Signing can cost money, and
-   workflows need the user's approval.
-8. **macOS.** Needs a Mac to check the app by hand.
-9. **Remote files.** Reading by HTTP range. Needs limits on where it may connect, since a file or project could name
+10. **Packaging and first release.** Downloads, checksums, signing, the association with file types, third-party notices
+    and the release workflow. Signing can cost money, and workflows need the user's approval.
+11. **macOS.** Needs a Mac to check the app by hand.
+12. **Vector layers: viewing.**
+13. **Vector layers: editing and analysis.** Needs GEOS, which is LGPL and left out today, or a replacement. Decide
+    before this phase.
+14. **Remote files.** Reading by HTTP range. Needs limits on where it may connect, since a file or project could name
     an internal address.
+
+QGIS is GPL-2.0 and this program is MIT or Apache-2.0: follow its behaviour, but copy none of its code, icons or text.
 
 ## Open decisions
 
-- What a "project" contains (phase 5).
+- What a "project" contains, beyond layers, order, styles and view (phase 7).
+- WebP, LZMA and JPEG XL compression, each of which needs one more library (phase 4; JPEG XL and WebP files are marked
+  "Later" in the feature list).
+- How to offer datum grids (phase 4).
+- Whether `min`, `max` and other functions of the raster calculator skip missing values (phase 5).
 
 ## Decisions
 
@@ -247,3 +323,7 @@ SQLite 3.55.0.
 - 2026-12-12: the SDK serves Rust first, then Python.
 - 2026-12-12: licensed under MIT or Apache-2.0, at the user's choice.
 - 2026-12-12: go ahead with this stack; the proof passed its checks on Windows and Linux.
+- 2026-12-12: the goal is 90% of QGIS, rasters first with a release, then vector layers.
+- 2026-12-12: our own formula reader for the raster calculator, with muparser as the fallback.
+- 2026-12-12: one full release after phase 10, with no preview before it.
+- 2026-12-12: `convert` is the first long job. Formats other than GeoTIFF come with phase 4.
