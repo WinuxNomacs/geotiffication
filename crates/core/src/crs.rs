@@ -40,14 +40,15 @@ impl Crs {
         }
     }
 
+    /// All of it as text that GDAL reads.
+    pub(crate) fn definition(&self) -> Result<&str> {
+        self.definition
+            .as_deref()
+            .ok_or_else(|| Error::new(format!("the coordinate system {} is incomplete", self.name)))
+    }
+
     pub(crate) fn reference(&self) -> Result<SpatialRef> {
-        let Some(definition) = &self.definition else {
-            return Err(Error::new(format!(
-                "the coordinate system {} is incomplete",
-                self.name
-            )));
-        };
-        let mut reference = SpatialRef::from_definition(definition)?;
+        let mut reference = SpatialRef::from_definition(self.definition()?)?;
         reference.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
         Ok(reference)
     }
@@ -63,8 +64,7 @@ impl Conversion {
             return Ok(None);
         }
         let (from, to) = (from.reference()?, to.reference()?);
-        // SAFETY: both handles outlive the call.
-        if unsafe { gdal_sys::OSRIsSame(from.to_c_hsrs(), to.to_c_hsrs()) } != 0 {
+        if are_same(&from, &to) {
             return Ok(None);
         }
         Conversion::from_to(&from, &to).map(Some)
@@ -83,6 +83,12 @@ impl Conversion {
             *point = converted;
         }
     }
+}
+
+/// Whether both mean the same, also when they are written in another way.
+pub(crate) fn are_same(one: &SpatialRef, other: &SpatialRef) -> bool {
+    // SAFETY: both handles outlive the call.
+    unsafe { gdal_sys::OSRIsSame(one.to_c_hsrs(), other.to_c_hsrs()) != 0 }
 }
 
 /// Converts a point between two coordinate systems given as EPSG codes.

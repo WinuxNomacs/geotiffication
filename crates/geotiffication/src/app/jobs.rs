@@ -169,12 +169,40 @@ pub fn place(
         .map_err(|error| error.to_string())
 }
 
+/// How far a job is. Shared by the thread that does it and the window, which can stop it.
+#[derive(Clone, Default)]
+pub struct Progress {
+    /// The bits of a number from 0 to 1.
+    done: Arc<AtomicU64>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Progress {
+    pub fn report(&self, done: f64) -> ControlFlow<()> {
+        self.done.store(done.to_bits(), Ordering::Relaxed);
+        match self.is_stopping() {
+            true => ControlFlow::Break(()),
+            false => ControlFlow::Continue(()),
+        }
+    }
+
+    pub fn done(&self) -> f32 {
+        f64::from_bits(self.done.load(Ordering::Relaxed)) as f32
+    }
+
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+
+    pub fn is_stopping(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+}
+
 /// Overviews being built for a layer.
 pub struct Build {
     pub layer: LayerId,
-    /// The bits of a number from 0 to 1.
-    progress: Arc<AtomicU64>,
-    stop: Arc<AtomicBool>,
+    pub progress: Progress,
     pub job: Job<Built>,
 }
 
@@ -197,16 +225,11 @@ impl Build {
         style: Option<Style>,
         closer: Closer,
     ) -> Self {
-        let progress = Arc::new(AtomicU64::new(0));
-        let stop = Arc::new(AtomicBool::new(false));
-        let (shown, stopped) = (progress.clone(), stop.clone());
+        let progress = Progress::default();
+        let shown = progress.clone();
         let job = Job::start(context, move || {
             let outcome = build(&file, replace, layer, &closer, &mut |done| {
-                shown.store(done.to_bits(), Ordering::Relaxed);
-                match stopped.load(Ordering::Relaxed) {
-                    true => ControlFlow::Break(()),
-                    false => ControlFlow::Continue(()),
-                }
+                shown.report(done)
             });
             let overviews = match outcome {
                 Ok(overviews) => overviews.map(Arc::new),
@@ -232,21 +255,8 @@ impl Build {
         Build {
             layer,
             progress,
-            stop,
             job,
         }
-    }
-
-    pub fn progress(&self) -> f32 {
-        f64::from_bits(self.progress.load(Ordering::Relaxed)) as f32
-    }
-
-    pub fn stop(&self) {
-        self.stop.store(true, Ordering::Relaxed);
-    }
-
-    pub fn is_stopping(&self) -> bool {
-        self.stop.load(Ordering::Relaxed)
     }
 }
 

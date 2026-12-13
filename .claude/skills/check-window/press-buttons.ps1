@@ -66,6 +66,13 @@ try {
   Press 'Load'; Start-Sleep -Seconds 2; if(-not [Shot]::SaveAs('Load a style', "$mine.json")){ throw 'no dialog to load a style with' }
   Start-Sleep -Seconds 2; [Shot]::Save($h,"$Out\loaded.png")
   Press 'Close the panel Style'
+  Press 'More for hills'; Press 'Export'; Start-Sleep 1; [Shot]::Save($h,"$Out\export.png")
+  Choose 'Keep:' 'A drawn rectangle'; Click 900 500; Click 1300 800; Start-Sleep 1
+  [Shot]::Save($h,"$Out\export-rectangle.png"); Remove-Item "$Out\exported.tif" -ErrorAction SilentlyContinue
+  Press 'Export to a file'; Start-Sleep -Seconds 2
+  if(-not [Shot]::SaveAs('Export to a GeoTIFF file', (Join-Path (Resolve-Path $Out) 'exported'))){ throw 'no dialog to export with' }
+  Start-Sleep -Seconds 2; "exported.tif exists: $(Test-Path "$Out\exported.tif")"; [Shot]::Save($h,"$Out\exported.png")
+  Press 'Close the panel Export'
   Press 'Measure area'; Click 900 500; Click 1300 500; Click 1300 800; [Shot]::Move($h,900,800); Start-Sleep -Milliseconds 400
   [Shot]::Save($h,"$Out\area.png"); Press 'Measure area'
   Remove-Item "$Out\saved.png" -ErrorAction SilentlyContinue

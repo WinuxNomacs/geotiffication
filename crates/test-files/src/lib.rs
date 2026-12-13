@@ -588,3 +588,147 @@ pub fn make_holes(path: &Path, pixels: &[(usize, usize)]) {
     }
     dataset.close().unwrap();
 }
+
+/// A raster that one of GDAL's own tools made, to compare with.
+pub struct Reference {
+    pub size: (usize, usize),
+    pub transform: [f64; 6],
+    pub bands: Vec<Vec<f64>>,
+}
+
+/// What `gdalwarp` makes of a file with these options.
+pub fn gdalwarp(path: &Path, options: &[&str]) -> Reference {
+    let source = Dataset::open(path).unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("warped.tif");
+    let name = std::ffi::CString::new(file.to_str().unwrap()).unwrap();
+    let options = gdal::cpl::CslStringList::from_iter(options.iter().copied());
+    let mut sources = [source.c_dataset()];
+    // SAFETY: everything passed outlives the calls, and what they return is freed once.
+    unsafe {
+        let options = gdal_sys::GDALWarpAppOptionsNew(options.as_ptr(), std::ptr::null_mut());
+        assert!(!options.is_null());
+        let warped = gdal_sys::GDALWarp(
+            name.as_ptr(),
+            std::ptr::null_mut(),
+            1,
+            sources.as_mut_ptr(),
+            options,
+            std::ptr::null_mut(),
+        );
+        gdal_sys::GDALWarpAppOptionsFree(options);
+        assert!(!warped.is_null());
+        gdal_sys::GDALClose(warped);
+    }
+    let warped = Dataset::open(&file).unwrap();
+    let size = warped.raster_size();
+    let read = |number| {
+        let band = warped.rasterband(number).unwrap();
+        let pixels = band.read_as::<f64>((0, 0), size, size, None).unwrap();
+        pixels.data().to_vec()
+    };
+    Reference {
+        size,
+        transform: warped.geo_transform().unwrap(),
+        bands: (1..=warped.raster_count()).map(read).collect(),
+    }
+}
+
+/// Writes a Shapefile with one polygon for each of these outlines.
+pub fn write_shapefile(path: &Path, outlines: &[&[(f64, f64)]], epsg: Option<u32>) {
+    use gdal::vector::{Geometry, LayerAccess, LayerOptions, OGRwkbGeometryType};
+
+    let driver = DriverManager::get_driver_by_name("ESRI Shapefile").unwrap();
+    let mut dataset = driver.create_vector_only(path).unwrap();
+    let srs = epsg.map(|code| SpatialRef::from_epsg(code).unwrap());
+    let mut layer = dataset
+        .create_layer(LayerOptions {
+            name: "areas",
+            srs: srs.as_ref(),
+            ty: OGRwkbGeometryType::wkbPolygon,
+            ..Default::default()
+        })
+        .unwrap();
+    for outline in outlines {
+        let corners = outline.iter().chain(outline.first());
+        let corners: Vec<_> = corners.map(|(x, y)| format!("{x} {y}")).collect();
+        let polygon = format!("POLYGON (({}))", corners.join(", "));
+        let polygon = Geometry::from_wkt(&polygon).unwrap();
+        layer.create_feature(polygon).unwrap();
+    }
+    dataset.close().unwrap();
+}
+
+/// Adds a mask to a file that hides the left half.
+pub fn hide_left_half(path: &Path) {
+    let dataset = Dataset::open_ex(
+        path,
+        DatasetOptions {
+            open_flags: GdalOpenFlags::GDAL_OF_UPDATE,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let size = dataset.raster_size();
+    let mut band = dataset.rasterband(1).unwrap();
+    band.create_mask_band(true).unwrap();
+    let mut mask = band.open_mask_band().unwrap();
+    let values = (0..size.1)
+        .flat_map(|_| (0..size.0).map(|x| if x < size.0 / 2 { 0_u8 } else { 255 }))
+        .collect();
+    mask.write((0, 0), size, &mut Buffer::new(size, values))
+        .unwrap();
+    dataset.close().unwrap();
+}
+
+/// The scale and the offset that a band names, which turn its values into what they mean.
+pub fn meaning(path: &Path, band: usize) -> (f64, f64) {
+    let dataset = Dataset::open(path).unwrap();
+    let band = dataset.rasterband(band).unwrap();
+    (band.scale().unwrap_or(1.0), band.offset().unwrap_or(0.0))
+}
+
+/// Replaces what the overviews of the first band hold, which are in the file or beside it.
+pub fn spoil_overviews(path: &Path, value: f64) {
+    let dataset = Dataset::open_ex(
+        path,
+        DatasetOptions {
+            open_flags: GdalOpenFlags::GDAL_OF_UPDATE,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let count = dataset.rasterband(1).unwrap().overview_count().unwrap() as usize;
+    assert!(count > 0);
+    for number in 0..count {
+        let band = dataset.rasterband(1).unwrap();
+        band.overview(number).unwrap().fill(value, None).unwrap();
+    }
+    dataset.close().unwrap();
+}
+
+/// The values of the smallest overview of the first band.
+pub fn smallest_overview(path: &Path) -> Vec<f64> {
+    let dataset = Dataset::open(path).unwrap();
+    let band = dataset.rasterband(1).unwrap();
+    let last = band.overview_count().unwrap() as usize - 1;
+    let overview = band.overview(last).unwrap();
+    let size = overview.size();
+    let pixels = overview.read_as::<f64>((0, 0), size, size, None).unwrap();
+    pixels.data().to_vec()
+}
+
+/// Names the value that marks pixels without data.
+pub fn set_nodata(path: &Path, nodata: f64) {
+    let dataset = Dataset::open_ex(
+        path,
+        DatasetOptions {
+            open_flags: GdalOpenFlags::GDAL_OF_UPDATE,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut band = dataset.rasterband(1).unwrap();
+    band.set_no_data_value(Some(nodata)).unwrap();
+    dataset.close().unwrap();
+}

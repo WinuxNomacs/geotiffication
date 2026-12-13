@@ -3,8 +3,10 @@
 //! GDAL is an implementation detail: none of its types appear in this crate's public API.
 
 mod classes;
+mod compute;
 mod convert;
 mod crs;
+mod cut;
 mod damage;
 mod engine;
 mod error;
@@ -14,6 +16,7 @@ mod job;
 mod map;
 mod map_picture;
 mod new_file;
+mod numbers;
 mod overviews;
 mod parts;
 mod picture;
@@ -26,10 +29,14 @@ mod ruler;
 mod statistics;
 mod style;
 mod style_file;
+mod translate;
 
 pub use classes::{Class, Classes, MOST_CLASSES, MOST_VALUES, Split, UniqueValue, UniqueValues};
-pub use convert::{Compression, ConvertOptions, Layout, convert};
+pub use convert::{
+    Compression, ConvertOptions, Fit, Layout, Outlook, Resampling, convert, preview,
+};
 pub use crs::{Crs, convert_points, transform_point};
+pub use cut::{Cut, Polygon, Shape};
 pub use damage::{Check, Damage};
 pub use engine::engine_version;
 pub use error::{Error, Result};
@@ -38,6 +45,7 @@ pub use identify::{BandValue, Number, Pixel};
 pub use job::OnProgress;
 pub use map::{Layer, LayerData, LayerId, Map, RasterLayer};
 pub use map_picture::{Drawn, draw_map};
+pub use numbers::Numbers;
 pub use overviews::{NewOverviews, TemporaryOverviews};
 pub use picture::Picture;
 pub use placed::{Area, Drawing, PlacedRaster};

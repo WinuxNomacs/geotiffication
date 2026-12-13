@@ -51,7 +51,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Copy a GeoTIFF file with another compression or layout, without changing its pixels
+    /// Make a new GeoTIFF file from another: stored in another way, or with another area, grid, bands or numbers
     Convert(convert::Arguments),
     /// Draw a GeoTIFF file as a PNG picture
     Picture(picture::Arguments),

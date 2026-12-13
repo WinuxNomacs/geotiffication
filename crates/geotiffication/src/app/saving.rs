@@ -45,18 +45,24 @@ pub fn frame(view: View, size: eframe::egui::Vec2, pixels_per_point: f32) -> (Ar
 /// The name to save under, and whether it may replace a file. The dialog has asked about the name the user chose, but not
 /// about one that only came about by adding `.png`.
 pub fn png_name(chosen: PathBuf) -> (PathBuf, bool) {
-    with_ending(chosen, "png", ".png")
+    with_ending(chosen, &["png"], ".png")
+}
+
+/// The same for a GeoTIFF file.
+pub fn tif_name(chosen: PathBuf) -> (PathBuf, bool) {
+    with_ending(chosen, &["tif", "tiff"], ".tif")
 }
 
 /// The same for a style.
 pub fn style_name(chosen: PathBuf) -> (PathBuf, bool) {
-    with_ending(chosen, "json", STYLE_SUFFIX)
+    with_ending(chosen, &["json"], STYLE_SUFFIX)
 }
 
-fn with_ending(chosen: PathBuf, extension: &str, ending: &str) -> (PathBuf, bool) {
-    let has_it = chosen
-        .extension()
-        .is_some_and(|found| found.eq_ignore_ascii_case(extension));
+fn with_ending(chosen: PathBuf, extensions: &[&str], ending: &str) -> (PathBuf, bool) {
+    let has_it = chosen.extension().is_some_and(|found| {
+        let mut known = extensions.iter();
+        known.any(|known| found.eq_ignore_ascii_case(known))
+    });
     if has_it {
         return (chosen, true);
     }
@@ -123,6 +129,11 @@ mod tests {
         let (file, overwrite) = style_name("a/hills".into());
         assert_eq!((file, overwrite), ("a/hills.style.json".into(), false));
         assert!(style_name("a/hills.style.json".into()).1);
+        assert_eq!(
+            tif_name("a/hills.v2".into()),
+            ("a/hills.v2.tif".into(), false)
+        );
+        assert!(tif_name("a/hills.TIFF".into()).1);
     }
 
     #[test]

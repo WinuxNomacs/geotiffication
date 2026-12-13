@@ -1,4 +1,4 @@
-use std::ffi::{CStr, CString, c_int};
+use std::ffi::c_int;
 use std::fs;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
@@ -10,7 +10,7 @@ use gdal::{Dataset, DatasetOptions, DriverManager, GdalOpenFlags};
 use tempfile::TempDir;
 
 use crate::convert::{Predictor, predictor};
-use crate::engine;
+use crate::engine::{self, Setting};
 use crate::error::{Error, Result};
 use crate::job::{OnProgress, Watcher, watch};
 use crate::new_file::{NewFile, with_suffix};
@@ -142,7 +142,7 @@ impl Raster {
     ) -> std::result::Result<(), Failure> {
         let info = self.info();
         // Before the raster is opened through the tie, which is when GDAL decides how many threads decode it.
-        let _threads = Threads::leave_one();
+        let _threads = leave_one_processor();
         let driver = DriverManager::get_driver_by_name("VRT").map_err(Error::from)?;
         self.dataset()
             .create_copy(&driver, tie, &Default::default())
@@ -265,26 +265,10 @@ impl From<Error> for Failure {
     }
 }
 
-/// Lets GDAL use every processor but one on this thread, so that the window keeps responding. Undone on drop.
-struct Threads;
-
-const THREADS: &CStr = c"GDAL_NUM_THREADS";
-
-impl Threads {
-    fn leave_one() -> Self {
-        let count = thread::available_parallelism().map_or(1, |count| count.get());
-        let count = CString::new((count - 1).max(1).to_string()).expect("a number holds no zero");
-        // SAFETY: GDAL copies both texts.
-        unsafe { gdal_sys::CPLSetThreadLocalConfigOption(THREADS.as_ptr(), count.as_ptr()) };
-        Threads
-    }
-}
-
-impl Drop for Threads {
-    fn drop(&mut self) {
-        // SAFETY: null takes the setting away.
-        unsafe { gdal_sys::CPLSetThreadLocalConfigOption(THREADS.as_ptr(), ptr::null()) };
-    }
+/// Lets GDAL use every processor but one on this thread, so that the window keeps responding.
+pub(crate) fn leave_one_processor() -> Setting {
+    let count = thread::available_parallelism().map_or(1, |count| count.get());
+    Setting::set(c"GDAL_NUM_THREADS", &(count - 1).max(1).to_string())
 }
 
 #[cfg(test)]

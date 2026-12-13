@@ -9,7 +9,7 @@ use geotiffication_core::LayerId;
 use super::measuring::{Kind, Measuring};
 use super::tiles::{Division, Seen};
 use super::view::View;
-use super::{App, background};
+use super::{App, EXPORT, background};
 
 impl App {
     pub(super) fn show_map(&mut self, ui: &mut Ui, frame: Option<&eframe::Frame>) {
@@ -76,7 +76,17 @@ impl App {
         let context = ui.ctx();
         let painter = ui.painter().with_clip_rect(window);
         self.pointer = map.hover_pos().map(|pointer| view.to_map(window, pointer));
-        if let Some(measuring) = &mut self.measuring {
+        let drawing = self.exporting.drawing.as_mut();
+        if let Some(drawing) = drawing.filter(|it| self.panels_open[EXPORT] && !it.is_finished()) {
+            if map.hovered() {
+                context.set_cursor_icon(egui::CursorIcon::Crosshair);
+            }
+            if !drawing.follow_input(ui, map, window, view) {
+                self.exporting.drawing = None;
+            }
+            // The panel was drawn before this.
+            context.request_repaint();
+        } else if let Some(measuring) = &mut self.measuring {
             if map.hovered() {
                 context.set_cursor_icon(egui::CursorIcon::Crosshair);
             }
@@ -98,6 +108,13 @@ impl App {
         let ruler = self.ruler.as_ref().map(|(_, ruler)| ruler);
         self.measured = (self.measuring.as_ref().zip(ruler))
             .map(|(measuring, ruler)| measuring.measured(ruler, self.pointer));
+        if let (Some(drawing), Some(ruler)) = (&self.exporting.drawing, ruler)
+            && self.panels_open[EXPORT]
+        {
+            let measured = drawing.measured(ruler, self.pointer);
+            let text = super::measuring::text(drawing.kind, &measured);
+            drawing.draw(&painter, window, view, self.pointer, &text);
+        }
         if let (Some(measuring), Some(measured)) = (&self.measuring, &self.measured) {
             let text = super::measuring::text(measuring.kind, measured);
             measuring.draw(&painter, window, view, self.pointer, &text);
@@ -266,6 +283,7 @@ impl App {
                 .on_hover_text(hint);
             if button.clicked() {
                 self.measuring = (!is_chosen).then(|| Measuring::new(kind));
+                self.exporting.stop_drawing();
             }
         }
         ui.separator();
@@ -275,7 +293,10 @@ impl App {
             self.save_picture(&context, frame);
         }
         let is_writing = |saving: &super::Saving| saving.is_writing.load(Ordering::Relaxed);
-        if self.moving.is_some() || self.saving.as_ref().is_some_and(is_writing) {
+        if self.moving.is_some()
+            || self.saving.as_ref().is_some_and(is_writing)
+            || self.exporting.export.is_some()
+        {
             ui.spinner();
         }
     }

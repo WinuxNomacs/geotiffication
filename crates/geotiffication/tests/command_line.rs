@@ -250,6 +250,75 @@ fn convert_writes_what_was_asked_for_and_replaces_nothing_unasked() {
     assert!(stdout(&run(&["info"], &result)).contains("Compression   DEFLATE"));
 }
 
+#[test]
+fn convert_changes_the_area_grid_bands_and_numbers() {
+    let (folder, path) = sample("sample.tif");
+    let result = folder.path().join("result.tif");
+    let convert = |source: &Path, options: &str| {
+        let mut command = geotiffication();
+        command.arg("convert").args([source, &result]);
+        command.arg("--overwrite").args(options.split_whitespace());
+        command.output().unwrap()
+    };
+    let info = |source: &Path, options: &str| {
+        let output = convert(source, options);
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert_eq!((output.status.code(), errors.as_ref()), (Some(0), ""));
+        let output = run(&["info", "--json"], &result);
+        serde_json::from_str::<serde_json::Value>(&stdout(&output)).unwrap()
+    };
+
+    let about = info(
+        &path,
+        "--area 500200,4981000,501200,4982500 --numbers uint8 --fit stretch --range 0,400 --compression jpeg --quality 75",
+    );
+    assert_eq!(
+        (&about["width"], &about["height"]),
+        (&100.into(), &150.into())
+    );
+    assert_eq!(about["bands"][0]["type"], "Byte");
+    assert!(about["compression"].as_str().unwrap().contains("JPEG"));
+
+    let about = info(
+        &path,
+        "--area 3,44.99,3.01,45 --area-crs 4326 --crs EPSG:3857 --pixel-size 50 --resampling cubic --layout cog --compression lerc --tolerance 0.1",
+    );
+    assert_eq!(about["crs"]["epsg"], 3857);
+    assert_eq!(about["placement"]["pixel_width"], 50.0);
+    // A hundredth of a degree at the equator is 1113 m.
+    assert_eq!(about["width"], 23);
+
+    let bands = folder.path().join("bands.tif");
+    test_files::write_satellite(&bands);
+    let about = info(&bands, "--bands 4,2");
+    assert_eq!(about["bands"].as_array().unwrap().len(), 2);
+
+    let square =
+        r#"{"type": "Polygon", "coordinates": [[[3, 45], [3.01, 45], [3.01, 44.99], [3, 45]]]}"#;
+    let file = folder.path().join("square.json");
+    fs::write(&file, square).unwrap();
+    let output = convert(&path, &format!("--polygons {}", file.display()));
+    assert_eq!(output.status.code(), Some(0));
+
+    for (options, code, reason) in [
+        ("--quality 50", 2, "--compression jpeg"),
+        ("--tolerance 1", 2, "--compression lerc"),
+        ("--compression lerc", 2, "--tolerance"),
+        ("--range 1,2", 2, "--fit stretch"),
+        ("--fit stretch --numbers uint8 --range 2,1", 2, "lower one"),
+        ("--area 1,2,3", 2, "4 numbers"),
+        ("--crs wgs84", 2, "a code is a number"),
+        ("--crs 999999", 1, "EPSG:999999"),
+        ("--numbers uint8", 1, "do not fit"),
+        ("--polygons missing.json", 1, "missing.json"),
+    ] {
+        let output = convert(&path, options);
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(code), "{options}: {errors}");
+        assert!(errors.contains(reason), "{options}: {errors}");
+    }
+}
+
 fn unfinished(folder: &Path) -> Option<PathBuf> {
     let mut entries = fs::read_dir(folder)
         .unwrap()

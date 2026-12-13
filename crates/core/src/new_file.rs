@@ -1,4 +1,4 @@
-use std::ffi::OsString;
+use std::ffi::{CString, OsString};
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
 
@@ -65,6 +65,14 @@ impl NewFile {
     /// Where to write for now. No file exists there yet.
     pub(crate) fn path(&self) -> &Path {
         &self.unfinished
+    }
+
+    /// The bytes free on the disk, if the system says.
+    pub(crate) fn free_space(&self) -> Option<u64> {
+        let folder = CString::new(self.folder.path().to_str()?).ok()?;
+        // SAFETY: the name ends with a zero and outlives the call.
+        let free = unsafe { gdal_sys::VSIGetDiskFreeSpace(folder.as_ptr()) };
+        u64::try_from(free).ok()
     }
 
     /// Gives the file its name. It must be complete and closed.

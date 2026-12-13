@@ -41,7 +41,7 @@ impl Area {
         }
     }
 
-    fn around(points: impl Iterator<Item = (f64, f64)>) -> Option<Area> {
+    pub(crate) fn around(points: impl Iterator<Item = (f64, f64)>) -> Option<Area> {
         points
             .filter(is_real)
             .map(|(x, y)| Area {
@@ -500,19 +500,19 @@ impl Cell {
 
 /// GDAL's six numbers: where the top left corner lies, and how far a column and a row go.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Affine([f64; 6]);
+pub(crate) struct Affine(pub(crate) [f64; 6]);
 
 impl Affine {
     /// Its own inverse.
-    const UNPLACED: Affine = Affine([0.0, 1.0, 0.0, 0.0, 0.0, -1.0]);
+    pub(crate) const UNPLACED: Affine = Affine([0.0, 1.0, 0.0, 0.0, 0.0, -1.0]);
 
-    fn apply(&self, (x, y): (f64, f64)) -> (f64, f64) {
+    pub(crate) fn apply(&self, (x, y): (f64, f64)) -> (f64, f64) {
         let t = &self.0;
         (t[0] + x * t[1] + y * t[2], t[3] + x * t[4] + y * t[5])
     }
 
     /// `None` when the pixels have no size, or lie on one line.
-    fn inverse(&self) -> Option<Affine> {
+    pub(crate) fn inverse(&self) -> Option<Affine> {
         let t = &self.0;
         let size = t[1] * t[5] - t[2] * t[4];
         let inverse = [

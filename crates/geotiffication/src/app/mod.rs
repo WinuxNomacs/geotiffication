@@ -1,5 +1,6 @@
 mod background;
 mod canvas;
+mod exporting;
 mod identify;
 mod jobs;
 mod layers;
@@ -29,8 +30,9 @@ use geotiffication_core::{
     TemporaryOverviews, Within,
 };
 
+use exporting::{Exported, Exporting, Polygons};
 use identify::{Asked, Identified};
-use jobs::{Build, Built, Job, Opened, Position};
+use jobs::{Build, Built, Job, Opened, Position, Progress};
 use layers::{Action, CrsChoice};
 use measuring::{Measured, Measuring};
 use panels::Panel;
@@ -98,8 +100,13 @@ struct App {
     building: Option<Build>,
     moving: Option<(Crs, Job<Vec<Moved>>)>,
 
-    panels: [Panel; 3],
+    panels: [Panel; 4],
+    /// Those of the last frame, for what is drawn while they are being shown.
+    panels_open: [bool; 4],
     styling: Styling,
+    exporting: Exporting,
+    /// The layer to take polygons for.
+    choosing_polygons: Option<(LayerId, Job<ChosenPolygons>)>,
     /// The layer whose ranges are being found, and those that are next, with the part of the map that was seen.
     finding: Option<(LayerId, Job<Result<Style, String>>)>,
     to_find: VecDeque<(LayerId, Option<Area>)>,
@@ -128,6 +135,13 @@ struct Saving {
     /// The user has chosen a file, and it is being written.
     is_writing: Arc<AtomicBool>,
 }
+
+/// The places of two panels among the others.
+const STYLE: usize = 2;
+const EXPORT: usize = 3;
+
+/// `None` when no file was chosen.
+type ChosenPolygons = Result<Option<Polygons>, String>;
 
 /// `None` when no file was chosen.
 type Fetched = Result<Option<Style>, String>;
@@ -186,8 +200,12 @@ impl App {
                 Panel::new("Layers"),
                 Panel::new("Results"),
                 Panel::closed("Style"),
+                Panel::closed("Export"),
             ],
+            panels_open: [false; 4],
             styling: Styling::default(),
+            exporting: Exporting::default(),
+            choosing_polygons: None,
             finding: None,
             to_find: VecDeque::new(),
             renaming: None,
@@ -223,7 +241,11 @@ impl App {
             .inner;
         let window = ui.available_rect_before_wrap();
         let mut actions = Vec::new();
-        let mut panels = std::mem::replace(&mut self.panels, [""; 3].map(Panel::new));
+        let mut panels = std::mem::replace(&mut self.panels, [""; 4].map(Panel::new));
+        self.panels_open = panels.each_ref().map(|panel| panel.is_open);
+        if !self.panels_open[EXPORT] {
+            self.exporting.rest();
+        }
         panels::show_docked(ui, &mut panels, &mut |index, ui| {
             self.show_panel(index, ui, &mut actions);
         });
@@ -254,12 +276,20 @@ impl App {
     fn show_panel(&mut self, index: usize, ui: &mut Ui, actions: &mut Vec<Action>) {
         match index {
             1 => return self.show_results(ui),
-            2 => {
+            STYLE => {
                 let finding = self.finding.iter().map(|(layer, _)| layer);
                 let finding: Vec<_> = finding
                     .chain(self.to_find.iter().map(|(it, _)| it))
                     .collect();
                 return self.styling.show(ui, &self.map, &finding, actions);
+            }
+            EXPORT => {
+                let around = exporting::Around {
+                    map: &self.map,
+                    view: self.view.map(|view| view.area(self.canvas)),
+                    version: &|layer| self.shown.get(&layer).map_or(0, |it| it.version.file),
+                };
+                return self.exporting.show(ui, &around, actions);
             }
             _ => {}
         }
@@ -347,6 +377,7 @@ impl App {
         self.receive_overviews(context);
         self.receive_styles();
         self.receive_ranges(context);
+        self.receive_export(context);
         if let Some(identified) = &mut self.identified {
             identified.receive();
         }
@@ -475,6 +506,9 @@ impl App {
                 if let Some(old) = &old {
                     if let Some(measuring) = &mut self.measuring {
                         measuring.move_to(old, &crs);
+                    }
+                    if let Some(drawing) = &mut self.exporting.drawing {
+                        drawing.move_to(old, &crs);
                     }
                     let identified = self.identified.take();
                     self.identified = identified.and_then(|it| it.moved(old, &crs));
@@ -613,7 +647,7 @@ impl App {
             }
             Action::StopBuilding => {
                 if let Some(build) = &self.building {
-                    build.stop();
+                    build.progress.stop();
                 }
             }
             Action::GiveUpOpening => self.opening = None,
@@ -621,8 +655,19 @@ impl App {
             Action::UseCrs(crs) => self.change_crs(crs, context),
             Action::ShowStyle(layer) => {
                 self.styling.layer = Some(layer);
-                self.panels[2].is_open = true;
+                self.panels[STYLE].is_open = true;
             }
+            Action::ShowExport(layer) => {
+                self.exporting.choose(layer);
+                self.panels[EXPORT].is_open = true;
+            }
+            Action::Export => self.export(context, frame),
+            Action::StopExport => {
+                if let Some(export) = &self.exporting.export {
+                    export.progress.stop();
+                }
+            }
+            Action::ChoosePolygons(layer) => self.choose_polygons(layer, context, frame),
             Action::ChangeStyle(layer, style) => self.change_style(layer, *style),
             Action::LookAgain(layer) => self.find_ranges(layer),
             Action::UseStyle(layer, style) => self.use_style(layer, *style),
@@ -671,7 +716,7 @@ impl App {
             self.finding = None;
         }
         if let Some(build) = self.building.as_ref().filter(|build| build.layer == layer) {
-            build.stop();
+            build.progress.stop();
         }
         if self.map.layers().is_empty() {
             self.view = None;
@@ -987,6 +1032,107 @@ impl App {
         self.saving = Some(Saving { job, is_writing });
     }
 
+    fn export(&mut self, context: &egui::Context, frame: Option<&eframe::Frame>) {
+        let Some(order) = self.export_order() else {
+            return;
+        };
+        let mut dialog = rfd::FileDialog::new()
+            .set_title("Export to a GeoTIFF file")
+            .set_file_name(order.suggested_name())
+            .add_filter("GeoTIFF files", &["tif", "tiff"]);
+        if let Some(frame) = frame {
+            dialog = dialog.set_parent(frame);
+        }
+        self.write_export(order, context, || open_dialog::ask_where_to_save(dialog));
+    }
+
+    /// What the panel describes. `None` while something in it does not fit together.
+    fn export_order(&self) -> Option<exporting::Order> {
+        let mut order = self.exporting.order()?;
+        let layers = self.map.layers().iter().filter_map(|layer| {
+            let shown = self.shown.get(&layer.id())?;
+            Some((layer.name.clone(), shown.file.clone()))
+        });
+        order.layers = layers.collect();
+        Some(order)
+    }
+
+    /// `ask` finds out where to write, in the thread that does the work.
+    fn write_export(
+        &mut self,
+        order: exporting::Order,
+        context: &egui::Context,
+        ask: impl FnOnce() -> Result<Option<PathBuf>, String> + Send + 'static,
+    ) {
+        let name = order.source_name();
+        let progress = Progress::default();
+        let reported = progress.clone();
+        let job = Job::start(context, move || match ask() {
+            Ok(Some(chosen)) => {
+                let (file, overwrite) = saving::tif_name(chosen);
+                order.run(&file, overwrite, &reported)
+            }
+            Ok(None) => Exported::Nothing,
+            Err(message) => Exported::Failed(message),
+        });
+        self.exporting.begin(name, progress, job);
+    }
+
+    fn choose_polygons(
+        &mut self,
+        layer: LayerId,
+        context: &egui::Context,
+        frame: Option<&eframe::Frame>,
+    ) {
+        if self.choosing_polygons.is_some() {
+            return;
+        }
+        let mut dialog = rfd::FileDialog::new()
+            .set_title("Choose polygons")
+            .add_filter("GeoJSON and Shapefiles", &["geojson", "json", "shp"])
+            .add_filter("All files", &["*"]);
+        if let Some(frame) = frame {
+            dialog = dialog.set_parent(frame);
+        }
+        let job = Job::start(context, move || match open_dialog::ask(dialog)?.first() {
+            Some(file) => Polygons::load(file).map(Some),
+            None => Ok(None),
+        });
+        self.choosing_polygons = Some((layer, job));
+    }
+
+    fn receive_export(&mut self, context: &egui::Context) {
+        if let Some((layer, job)) = self.choosing_polygons.take() {
+            match job.result() {
+                None => self.choosing_polygons = Some((layer, job)),
+                Some(Some(Ok(polygons))) => {
+                    if let Some(polygons) = polygons {
+                        self.exporting.use_polygons(layer, polygons);
+                    }
+                }
+                Some(Some(Err(message))) => self.messages.push(message),
+                Some(None) => (self.messages).push("Reading polygons stopped unexpectedly".into()),
+            }
+        }
+        if let Some(export) = self.exporting.export.take() {
+            match export.job.result() {
+                None => {
+                    // So that the bar moves.
+                    context.request_repaint_after(Duration::from_millis(100));
+                    self.exporting.export = Some(export);
+                }
+                Some(Some(Exported::Done(file))) => {
+                    (self.messages).push(format!("Exported {}.", file.display()));
+                    self.waiting.push_back(file);
+                }
+                Some(Some(Exported::Nothing)) => {}
+                Some(Some(Exported::Failed(message))) => self.messages.push(message),
+                Some(None) => (self.messages).push("The export stopped unexpectedly".into()),
+            }
+        }
+        self.exporting.foretell(context);
+    }
+
     fn ask_for_files(&mut self, context: &egui::Context, frame: Option<&eframe::Frame>) {
         if self.asking.is_some() {
             return;
@@ -1001,11 +1147,14 @@ impl App {
         self.asking = Some(Job::start(context, move || open_dialog::ask(dialog)));
     }
 
-    /// Half-built overviews are deleted by the thread that builds them, so it gets the time to do that. Temporary ones are
+    /// Half-built overviews and exports are deleted by the thread that makes them, so it gets the time to do that. Temporary ones are
     /// deleted once no thread has them open.
     fn close(&mut self) {
         if let Some(build) = &self.building {
-            build.stop();
+            build.progress.stop();
+        }
+        if let Some(export) = &self.exporting.export {
+            export.progress.stop();
         }
         self.reader.stop(Duration::from_secs(3));
         for saving in self
@@ -1020,6 +1169,12 @@ impl App {
         }
         if let Some(build) = self.building.take() {
             build.job.wait(Duration::from_secs(5));
+        }
+        // One that still asks where to write has nothing to delete.
+        if let Some(export) = self.exporting.export.take()
+            && export.progress.done() > 0.0
+        {
+            export.job.wait(Duration::from_secs(5));
         }
         self.reloading.clear();
         self.shown.clear();
