@@ -13,6 +13,7 @@ geotiffication info elevation.tif            # size, bands, coordinate system an
 geotiffication stats elevation.tif           # lowest, highest and mean value of each band
 geotiffication validate elevation.tif        # finds damaged parts
 geotiffication convert elevation.tif cloud.tif --layout cog
+geotiffication convert elevation.tif part.tif --polygons area.geojson --crs 3857
 geotiffication picture elevation.tif elevation.png
 ```
 
@@ -36,6 +37,9 @@ and made see-through. Layers in other coordinate systems are placed where they b
   that stand for no data.
 - "Save" keeps the style beside the file, as `map.tif.style.json`, and the file opens in it from then on. A style can also
   be saved elsewhere, loaded for another file, or copied to another layer. "First look" goes back to the start.
+- "Export" in the "..." menu of a layer makes a new file from it: the whole, a part drawn on the map or typed in, or the
+  inside of polygons from a file, with another coordinate system, pixel size, order of bands, kind of number or compression.
+  The panel shows how large the result will be before anything is written, and the new file becomes a layer.
 - The bar at the bottom shows where the pointer is, the scale, and the coordinate system, which can be changed there.
 - The panels can float over the map or dock on its left or right side: drag them by their title, or use their "..." menu.
 - A file of 50 million pixels or more gets smaller copies of itself (overviews) the first time it is opened, so that it

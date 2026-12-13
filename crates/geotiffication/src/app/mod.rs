@@ -1064,7 +1064,7 @@ impl App {
         context: &egui::Context,
         ask: impl FnOnce() -> Result<Option<PathBuf>, String> + Send + 'static,
     ) {
-        let name = order.suggested_name();
+        let name = order.source_name();
         let progress = Progress::default();
         let reported = progress.clone();
         let job = Job::start(context, move || match ask() {

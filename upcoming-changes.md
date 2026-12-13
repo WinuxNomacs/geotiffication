@@ -184,7 +184,7 @@ position, coordinate system, kinds of numbers and nodata must be what was asked 
 | The area lies outside the file, or is empty | An error before anything is written |
 | A tiny pixel size or a faraway coordinate system asks for a huge result | The form shows the size. More than fits on the disk, or than TIFF can hold, is an error before writing |
 | A polygon file is damaged, huge, has no coordinate system, or holds lines or points | An error that names the file and what is wrong. Its size and number of corners are limited |
-| A polygon crosses itself | An error, since without GEOS nothing can repair it |
+| A polygon crosses itself | What lies inside an odd number of times is kept, as in most drawing programs. GEOS is not needed for that |
 | Part of the area cannot be shown in the new coordinate system | Those pixels hold no data. If none can, it is an error |
 | A value equals the nodata value after changing the kind of number | It is moved to the nearest other value, so that the pixel does not vanish |
 | Files to merge differ in bands, kind of number or coordinate system | Coordinate systems are converted. Other differences are an error that names the file |

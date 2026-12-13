@@ -39,8 +39,8 @@ impl Keep {
         match self {
             Keep::Whole => "The whole file",
             Keep::View => "What the map shows",
-            Keep::Rectangle => "A rectangle drawn on the map",
-            Keep::Outline => "An outline drawn on the map",
+            Keep::Rectangle => "A drawn rectangle",
+            Keep::Outline => "A drawn outline",
             Keep::Limits => "Typed limits",
             Keep::Polygons => "The polygons of a file",
         }
@@ -98,9 +98,9 @@ impl Pack {
             Pack::None => "None",
             Pack::Lzw => "LZW",
             Pack::Deflate => "Deflate",
-            Pack::Zstd => "Zstandard, for newer programs",
+            Pack::Zstd => "Zstandard",
             Pack::Jpeg => "JPEG, loses detail",
-            Pack::Rounded => "Rounded (LERC), loses detail",
+            Pack::Rounded => "LERC, loses detail",
         }
     }
 }
@@ -285,6 +285,7 @@ fn number(text: &str) -> Option<f64> {
 
 /// A file being written.
 pub struct Export {
+    /// That of the file it is made from.
     name: String,
     pub progress: Progress,
     pub job: Job<Exported>,
@@ -306,6 +307,11 @@ pub struct Order {
 }
 
 impl Order {
+    pub fn source_name(&self) -> String {
+        let name = self.source.file_name().unwrap_or_default();
+        name.to_string_lossy().into_owned()
+    }
+
     pub fn suggested_name(&self) -> String {
         let name = self.source.file_stem().unwrap_or_default();
         format!("{}-export.tif", name.to_string_lossy())
@@ -669,7 +675,7 @@ impl Exporting {
         let Some(export) = &self.export else {
             return;
         };
-        note(ui, &format!("Exporting {}", export.name));
+        note(ui, &format!("Exporting from {}", export.name));
         ui.horizontal(|ui| {
             let stop = egui::Button::new("Stop the export").small();
             if ui
@@ -723,7 +729,7 @@ fn show_numbers(ui: &mut Ui, info: &RasterInfo, form: &mut Form) {
         Some(own) => format!("Same as the file: {}", numbers_text(own)),
         None => "Same as the file".into(),
     };
-    let chosen = form.numbers.map_or_else(|| same.clone(), numbers_text);
+    let chosen = (form.numbers).map_or_else(|| "Same as the file".into(), numbers_text);
     choice(ui, "Numbers:", &chosen, |ui| {
         ui.selectable_value(&mut form.numbers, None, same);
         for numbers in Numbers::COMMON {
@@ -779,18 +785,25 @@ fn show_storage(ui: &mut Ui, form: &mut Form) {
             field(ui, "At most:", &mut form.tolerance, "0.01", hint);
             warning(ui, "Rounding changes the values for good.");
         }
+        Pack::Zstd => note(ui, "Older programs may not be able to open it."),
         _ => {}
     }
     let name = |layout: Layout| match layout {
         Layout::Tiles => "Tiles",
         Layout::Strips => "Strips, for old programs",
-        Layout::CloudOptimized => "Cloud-optimized, with overviews",
+        Layout::CloudOptimized => "Cloud-optimized",
     };
     choice(ui, "Layout:", name(form.layout), |ui| {
         for layout in [Layout::Tiles, Layout::Strips, Layout::CloudOptimized] {
             ui.selectable_value(&mut form.layout, layout, name(layout));
         }
     });
+    if form.layout == Layout::CloudOptimized {
+        note(
+            ui,
+            "With overviews inside, for reading parts over the internet.",
+        );
+    }
 }
 
 fn field(ui: &mut Ui, label: &str, text: &mut String, empty: &str, hint: &str) {

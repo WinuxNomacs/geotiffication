@@ -6,7 +6,7 @@ geotiffication map.tif                         opens a file in the window
 geotiffication info map.tif [--json]
 geotiffication stats map.tif [--json]
 geotiffication validate map.tif [--json]
-geotiffication convert map.tif copy.tif [--compression ...] [--layout ...] [--overwrite]
+geotiffication convert map.tif new.tif [--area ...] [--crs ...] [--numbers ...] [--compression ...] [--overwrite]
 geotiffication picture map.tif map.png [--style ...] [--size ...] [--overwrite]
 geotiffication help convert                    describes a command and its options
 ```
@@ -59,14 +59,42 @@ Reads every block (a tile or strip) of the bands, overviews and mask, and lists 
 
 ## convert
 
-Copies a GeoTIFF with another compression or layout. The pixels stay exactly the same: every one is compared with the
-source before the copy gets its name.
+Makes a new GeoTIFF from another. Without options it is a copy with Deflate compression. All changes happen in one go, so
+pixels are resampled once at most.
 
-- `--compression`: `deflate` (the default), `zstd` (quicker, but older programs cannot read it), `lzw` or `none`.
+What to keep:
+
+- `--area W,S,E,N`: west, south, east and north. Whole pixels are kept, so the result can be up to a pixel larger on each
+  side. Coordinates are those of the file, or of the system with the EPSG code in `--area-crs`. In a file without a
+  position, pixels have a side of 1 and the top left corner is at 0, 0, so y counts down from 0: `0,-100,200,0` is the top
+  left part of 200 by 100 pixels.
+- `--polygons FILE`: the inside of the polygons in a GeoJSON file or Shapefile. Pixels with their middle outside hold no data.
+- `--bands 3,2,1`: these bands, counted from 1, in this order.
+
+What to change:
+
+- `--crs EPSG`: the coordinate system. `--pixel-size`: the side of a pixel, in units of the result's system.
+- `--resampling`: how new pixels are found: `nearest`, `bilinear`, `cubic`, `average` or `most-common`. By default `nearest`
+  for classes and palettes, `average` when pixels become much larger, and `bilinear` otherwise.
+- `--numbers`: the kind of number: `uint8`, `uint16`, `int16`, `uint32`, `int32`, `float32` or `float64`. Fractions are
+  rounded for whole numbers.
+- `--fit`: what to do with values that do not fit that kind: `refuse` (the default: it fails and says how many there are),
+  `cut-off` (stores the nearest value that fits) or `stretch` (spreads a range over all values, and writes into the file how
+  to get the old values back). The range is `--range LOW,HIGH`, or from the lowest to the highest value.
+
+How to store it:
+
+- `--compression`: `deflate` (the default), `zstd` (quicker, but older programs cannot read it), `lzw` or `none`. Two more lose
+  detail: `jpeg` for photographs of 8 bits, with a `--quality` from 1 to 100 (90 by default), and `lerc` for heights, where no
+  value changes by more than `--tolerance`.
 - `--layout`: `tiles` (the default), `strips`, or `cog` for a cloud-optimized GeoTIFF with overviews.
 - `--overwrite`: replaces an existing result. Without it, that is an error.
 
-The source is only read. The copy is written in a folder named `geotiffication-unfinished-...` beside the result, and
+Before the result gets its name it is read back. Where pixels keep their values, every one is compared with the source.
+With `lerc`, every one must lie within the tolerance. Otherwise every block must be readable, and the size, position,
+coordinate system, bands and nodata value must be what was asked for.
+
+The source is only read. The result is written in a folder named `geotiffication-unfinished-...` beside the result, and
 moved into place when it is complete, so a failure or Ctrl+C leaves an existing result as it was. Only when the program
 is killed or the computer loses power does that folder stay behind. It can be deleted.
 

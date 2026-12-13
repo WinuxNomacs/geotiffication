@@ -1261,7 +1261,7 @@ fn an_export_is_foretold_and_becomes_a_layer() {
 fn a_rectangle_drawn_on_the_map_is_exported() {
     let (folder, path) = file(|path| test_files::write(path, "ZSTD"));
     let mut window = open_export(&path);
-    choose(&mut window, "Keep:", "A rectangle drawn on the map");
+    choose(&mut window, "Keep:", "A drawn rectangle");
     window.get_by_label("Draw it on the map first");
     assert!(
         (window.get_by_label("Export to a file"))
@@ -1297,7 +1297,7 @@ fn a_rectangle_drawn_on_the_map_is_exported() {
 fn what_lies_outside_an_outline_is_left_out() {
     let (folder, path) = file(|path| test_files::write(path, "ZSTD"));
     let mut window = open_export(&path);
-    choose(&mut window, "Keep:", "An outline drawn on the map");
+    choose(&mut window, "Keep:", "A drawn outline");
     for (x, y) in [(-60.0, 50.0), (60.0, 50.0), (60.0, -50.0)] {
         click_map(&mut window, x, y);
     }
@@ -1311,6 +1311,18 @@ fn what_lies_outside_an_outline_is_left_out() {
     let statistics = raster.statistics(1, &mut |_| std::ops::ControlFlow::Continue(()));
     let share = statistics.unwrap().pixels_with_data as f64 / (width * height) as f64;
     assert!((share - 0.5).abs() < 0.05, "{share}");
+    // The outline goes along the bottom and up the right side.
+    let corner = |x: usize, y: usize| {
+        let pixel = geotiffication_core::Window {
+            x,
+            y,
+            width: 1,
+            height: 1,
+        };
+        raster.read(1, pixel, 1, 1).unwrap()[0]
+    };
+    let is_missing = |value| raster.info().bands[0].is_missing(value);
+    assert!(is_missing(corner(1, 1)) && !is_missing(corner(width - 2, height - 2)));
 }
 
 #[test]
@@ -1385,7 +1397,7 @@ fn bands_can_be_left_out_and_put_in_another_order() {
     let mut window = open_export(&path);
     click(&mut window, &format!("Bands: {count} of {count}"));
     window.run_steps(30);
-    click(&mut window, "Move band 2 up");
+    click(&mut window, "Move band 3 up");
     wait(&mut window, "what will be made", is_quiet);
     window
         .get_all_by_role(egui::Role::CheckBox)
@@ -1400,7 +1412,8 @@ fn bands_can_be_left_out_and_put_in_another_order() {
     window.get_by_label_contains(&format!(", {kept} band"));
     let result = folder.path().join("result.tif");
     export(&mut window, &result);
-    let (before, after) = (info(&path).bands, info(&result).bands);
+    let (mut before, after) = (info(&path).bands, info(&result).bands);
+    before.swap(1, 2);
     let descriptions = |bands: &[geotiffication_core::BandInfo]| -> Vec<_> {
         bands
             .iter()
@@ -1448,7 +1461,7 @@ fn an_export_can_take_another_coordinate_system() {
 fn lossy_compression_is_pointed_out() {
     let (folder, path) = file(|path| test_files::write(path, "ZSTD"));
     let mut window = open_export(&path);
-    choose(&mut window, "Compress:", "Rounded (LERC), loses detail");
+    choose(&mut window, "Compress:", "LERC, loses detail");
     window.get_by_label("Rounding changes the values for good.");
     window.get_by_label("Say by how much rounding may change a value");
     write_in(&mut window, "At most:", "0.5");
@@ -1465,7 +1478,8 @@ fn an_export_does_not_replace_a_file_that_a_layer_shows() {
     let (folder, path) = file(|path| test_files::write(path, "ZSTD"));
     let before = fs::read(&path).unwrap();
     let mut window = open_export(&path);
-    let again = folder.path().join(".").join("map.tif");
+    let inside = folder.path().file_name().unwrap();
+    let again = folder.path().join("..").join(inside).join("map.tif");
     export(&mut window, &again);
     window.get_by_label_contains("is shown as the layer map");
     assert_eq!(fs::read(&path).unwrap(), before);
