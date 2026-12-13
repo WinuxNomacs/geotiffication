@@ -14,7 +14,7 @@ impl Raster {
     /// Draws the whole raster so that its longer side is at most `longest_side` pixels.
     ///
     /// Three or more 8-bit bands are shown as red, green and blue. Otherwise the first band is shown in grey, from its
-    /// lowest value in black to its highest in white.
+    /// lowest value in black to its highest in white. The file's opacity band or mask decides what shows through.
     pub fn picture(&self, longest_side: usize) -> Result<Picture> {
         let info = self.info();
         let longest = info.width.max(info.height).max(1);
@@ -34,35 +34,52 @@ impl Raster {
             height: info.height,
         };
 
-        let in_colour =
-            info.bands.len() >= 3 && info.bands[..3].iter().all(|band| band.data_type == "Byte");
+        let opacity = self.opacity(whole, width, height)?;
+        let mut rgba = vec![255; width * height * 4];
+        if let Some(opacity) = &opacity {
+            for (pixel, opacity) in rgba.as_chunks_mut::<4>().0.iter_mut().zip(opacity) {
+                pixel[3] = (opacity * 255.0).round() as u8;
+            }
+        }
+
+        let coloured: Vec<usize> = (1..=info.bands.len())
+            .filter(|&band| info.opacity_band != Some(band))
+            .take(3)
+            .collect();
+        let in_colour = coloured.len() == 3
+            && coloured
+                .iter()
+                .all(|&band| info.bands[band - 1].data_type == "Byte");
         let shown = if in_colour {
-            &info.bands[..3]
+            &coloured[..]
         } else {
-            info.bands.get(..1).unwrap_or_default()
+            coloured.get(..1).unwrap_or_default()
         };
         if shown.is_empty() {
-            return Err(Error::new("the file has no bands"));
+            return Err(Error::new("the file has no bands to show"));
         }
-        let mut rgba = vec![255; width * height * 4];
-        for (index, band) in shown.iter().enumerate() {
-            let values = self.read(index + 1, whole, width, height)?;
-            let has_data = |value: f64| value.is_finite() && band.nodata != Some(value);
+        for (index, &band) in shown.iter().enumerate() {
+            let values = self.read(band, whole, width, height)?;
+            let nodata = info.bands[band - 1].nodata;
+            let pixels = rgba.as_chunks_mut::<4>().0;
+            for (pixel, &value) in pixels.iter_mut().zip(&values) {
+                if !value.is_finite() || nodata == Some(value) {
+                    pixel[3] = 0;
+                }
+            }
             let (low, high) = if in_colour {
                 (0.0, 255.0)
             } else {
-                values
+                pixels
                     .iter()
-                    .filter(|&&value| has_data(value))
-                    .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), &value| {
-                        (low.min(value), high.max(value))
-                    })
+                    .zip(&values)
+                    .filter(|(pixel, _)| pixel[3] > 0)
+                    .fold(
+                        (f64::INFINITY, f64::NEG_INFINITY),
+                        |(low, high), (_, &value)| (low.min(value), high.max(value)),
+                    )
             };
-            for (pixel, &value) in rgba.as_chunks_mut::<4>().0.iter_mut().zip(&values) {
-                if !has_data(value) {
-                    pixel[3] = 0;
-                    continue;
-                }
+            for (pixel, &value) in pixels.iter_mut().zip(&values) {
                 let level = if high > low {
                     ((value - low) / (high - low) * 255.0).round() as u8
                 } else {

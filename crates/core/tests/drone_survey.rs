@@ -50,6 +50,18 @@ fn reads_the_colours_and_opacity_of_an_orthophoto() {
 }
 
 #[test]
+fn the_empty_edges_of_an_orthophoto_are_see_through() {
+    let raster = open("orthophoto.tif");
+    assert_eq!(raster.info().opacity_band, Some(4));
+    let picture = raster.picture(SIDE).unwrap();
+    let shown: Vec<f64> = picture.rgba.iter().map(|&level| level.into()).collect();
+    for band in 1..=4 {
+        let drawn = shown.iter().skip(band - 1).step_by(4).copied();
+        assert!(drawn.eq(read(&raster, band)), "band {band}");
+    }
+}
+
+#[test]
 fn reads_heights_and_tells_them_from_missing_ones() {
     for (name, count, sum, lowest, highest) in [
         (

@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use geotiffication_core::{MAX_PIXELS_PER_READ, Raster, Window};
 use tempfile::TempDir;
-use test_files::{HEIGHT, NODATA, WIDTH, value};
+use test_files::{HEIGHT, Hiding, NODATA, WIDTH, value};
 
 fn sample(compression: &str) -> (TempDir, PathBuf) {
     let folder = tempfile::tempdir().unwrap();
@@ -263,4 +263,42 @@ fn a_picture_runs_from_black_to_white_and_fits_the_size_asked_for() {
         (small.width, small.height, small.rgba.len()),
         (30, 20, 30 * 20 * 4)
     );
+}
+
+#[test]
+fn hidden_pixels_are_see_through_and_do_not_set_the_range_of_greys() {
+    for hiding in [Hiding::Opacity, Hiding::Mask] {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("hidden.tif");
+        test_files::write_half_hidden(&path, hiding);
+        let files = fs::read_dir(folder.path()).unwrap().count();
+        assert_eq!(files, 1, "the mask must be inside the file");
+
+        let raster = Raster::open(&path).unwrap();
+        assert_eq!(
+            raster.info().opacity_band,
+            (hiding == Hiding::Opacity).then_some(2)
+        );
+        assert_eq!(raster.info().has_mask, hiding == Hiding::Mask);
+        let picture = raster.picture(WIDTH).unwrap();
+        let pixel = |x: usize| &picture.rgba[(HEIGHT / 2 * WIDTH + x) * 4..][..4];
+        assert_eq!(pixel(0)[3], 0, "{hiding:?}");
+        assert_eq!(pixel(WIDTH / 2 - 1)[3], 0, "{hiding:?}");
+        assert_eq!(pixel(WIDTH / 2), [0, 0, 0, 255], "{hiding:?}");
+        assert_eq!(pixel(WIDTH / 2 + 1), [255, 255, 255, 255], "{hiding:?}");
+        let last = if hiding == Hiding::Opacity { 128 } else { 255 };
+        assert_eq!(pixel(WIDTH - 1), [255, 255, 255, last], "{hiding:?}");
+    }
+}
+
+#[test]
+fn a_multispectral_file_opens_and_its_last_band_is_found_to_be_opacity() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("multispectral.tif");
+    test_files::write_multispectral(&path);
+    let raster = Raster::open(&path).unwrap();
+    assert_eq!(raster.info().opacity_band, Some(5));
+    let picture = raster.picture(WIDTH).unwrap();
+    assert_eq!(picture.rgba[3], 0);
+    assert_eq!(picture.rgba[(WIDTH - 1) * 4..][..4], [1, 2, 3, 255]);
 }
