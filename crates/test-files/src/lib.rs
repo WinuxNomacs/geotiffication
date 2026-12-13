@@ -324,3 +324,19 @@ pub fn damage_pixels(path: &Path) {
     bytes[middle..middle + 64].fill(0xff);
     std::fs::write(path, bytes).unwrap();
 }
+
+/// Moves a raster to coordinates that lie on no map.
+pub fn move_to_nowhere(path: &Path) {
+    let mut dataset = Dataset::open_ex(
+        path,
+        DatasetOptions {
+            open_flags: GdalOpenFlags::GDAL_OF_UPDATE,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    dataset
+        .set_geo_transform(&[1e30, 10.0, 0.0, 1e30, 0.0, -10.0])
+        .unwrap();
+    dataset.close().unwrap();
+}
