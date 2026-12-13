@@ -9,6 +9,7 @@ use gdal::{Dataset, DatasetOptions, GdalOpenFlags, Metadata};
 use crate::crs::{self, Crs};
 use crate::engine;
 use crate::error::{Error, Result, printable};
+use crate::overviews::TemporaryOverviews;
 
 /// The most pixels one read returns. Larger areas are read in parts, or at a lower resolution.
 pub const MAX_PIXELS_PER_READ: usize = 64 * 1024 * 1024;
@@ -98,6 +99,13 @@ impl Raster {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
         open(path).map_err(|error| error.context(format_args!("cannot open {}", path.display())))
+    }
+
+    /// Opens a GeoTIFF file together with overviews that could not be kept beside it.
+    pub fn open_with(path: impl AsRef<Path>, overviews: &TemporaryOverviews) -> Result<Self> {
+        let path = path.as_ref();
+        open_tied(path, &overviews.tie)
+            .map_err(|error| error.context(format_args!("cannot open {}", path.display())))
     }
 
     pub fn info(&self) -> &RasterInfo {
@@ -217,6 +225,22 @@ fn open(path: &Path) -> Result<Raster> {
         error => Error::from(error).about_opening(&path),
     })?;
     let info = describe(&dataset, path, metadata.len())?;
+    Ok(Raster { dataset, info })
+}
+
+/// `tie` is a file this program wrote, which points to the raster and has the overviews beside it.
+fn open_tied(path: &Path, tie: &Path) -> Result<Raster> {
+    let own = open(path)?.info;
+    let dataset = Dataset::open_ex(
+        tie,
+        DatasetOptions {
+            open_flags: GdalOpenFlags::GDAL_OF_READONLY | GdalOpenFlags::GDAL_OF_RASTER,
+            allowed_drivers: Some(&["VRT"]),
+            ..Default::default()
+        },
+    )?;
+    let mut info = describe(&dataset, own.path, own.file_size)?;
+    info.compression = own.compression;
     Ok(Raster { dataset, info })
 }
 
