@@ -1,0 +1,226 @@
+//! Work that takes longer than a frame: opening files, placing layers on a map, and building overviews. Each piece runs
+//! on its own thread and hands its result over once.
+
+use std::ops::ControlFlow;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use eframe::egui;
+use geotiffication_core::{
+    Area, Crs, LayerId, Look, OnProgress, PlacedRaster, Raster, RasterInfo, TemporaryOverviews,
+};
+
+use super::open_raster;
+use super::reader::Closer;
+
+pub struct Job<T> {
+    result: Receiver<T>,
+    thread: JoinHandle<()>,
+}
+
+impl<T: Send + 'static> Job<T> {
+    pub fn start(context: &egui::Context, work: impl FnOnce() -> T + Send + 'static) -> Self {
+        let (sender, result) = channel();
+        let context = context.clone();
+        let thread = thread::spawn(move || {
+            // Also when the work panics, so that the window notices.
+            let _repaint = Repaint(context);
+            // Fails only when nobody waits for it any more.
+            let _ = sender.send(work());
+        });
+        Job { result, thread }
+    }
+
+    /// `None` while it is running. `Some(None)` when it ended without a result, which only a panic does.
+    pub fn result(&self) -> Option<Option<T>> {
+        match self.result.try_recv() {
+            Ok(result) => Some(Some(result)),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => Some(None),
+        }
+    }
+
+    /// Waits until the thread has ended, but not forever.
+    pub fn wait(&self, within: Duration) {
+        let deadline = Instant::now() + within;
+        while !self.thread.is_finished() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+struct Repaint(egui::Context);
+
+impl Drop for Repaint {
+    fn drop(&mut self) {
+        self.0.request_repaint();
+    }
+}
+
+/// Where a layer lies on the map.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Position {
+    pub extent: Area,
+    pub pixel_size: f64,
+}
+
+impl Position {
+    fn of(raster: &PlacedRaster) -> Self {
+        Position {
+            extent: raster.extent(),
+            pixel_size: raster.pixel_size(),
+        }
+    }
+}
+
+pub struct Opened {
+    pub info: RasterInfo,
+    pub look: Look,
+    /// On the map, or the reason why it has none there.
+    pub position: Result<Position, String>,
+    pub has_position: bool,
+    pub needs_overviews: bool,
+    pub has_old_overviews: bool,
+}
+
+/// Reads what the window needs to know about a file. `map` is the coordinate system of the map. If it has none, the file
+/// sets it.
+pub fn open(
+    file: &Path,
+    overviews: Option<&TemporaryOverviews>,
+    map: Option<&Crs>,
+) -> Result<Opened, String> {
+    let raster = open_raster(file, overviews)?;
+    let look = raster
+        .look()
+        .map_err(|error| format!("cannot read {}: {error}", file.display()))?;
+    let info = raster.info().clone();
+    let needs_overviews = raster.needs_overviews();
+    let has_old_overviews = overviews.is_none() && raster.has_old_overviews();
+    let map = map.or(info.crs.as_ref());
+    let (position, has_position) = match PlacedRaster::new(raster, map) {
+        Ok(raster) => (Ok(Position::of(&raster)), raster.has_position()),
+        Err(error) => (Err(error.to_string()), true),
+    };
+    Ok(Opened {
+        info,
+        look,
+        position,
+        has_position,
+        needs_overviews,
+        has_old_overviews,
+    })
+}
+
+/// Finds out where a layer lies on a map with another coordinate system.
+pub fn place(
+    file: &Path,
+    overviews: Option<&TemporaryOverviews>,
+    map: Option<&Crs>,
+) -> Result<Position, String> {
+    let raster = open_raster(file, overviews)?;
+    PlacedRaster::new(raster, map)
+        .map(|raster| Position::of(&raster))
+        .map_err(|error| error.to_string())
+}
+
+/// Overviews being built for a layer.
+pub struct Build {
+    pub layer: LayerId,
+    /// The bits of a number from 0 to 1.
+    progress: Arc<AtomicU64>,
+    stop: Arc<AtomicBool>,
+    pub job: Job<Built>,
+}
+
+pub enum Built {
+    Done {
+        overviews: Option<Arc<TemporaryOverviews>>,
+        opened: Box<Opened>,
+    },
+    Stopped,
+    Failed(String),
+}
+
+impl Build {
+    pub fn start(
+        context: &egui::Context,
+        layer: LayerId,
+        file: PathBuf,
+        replace: bool,
+        map: Option<Crs>,
+        closer: Closer,
+    ) -> Self {
+        let progress = Arc::new(AtomicU64::new(0));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (shown, stopped) = (progress.clone(), stop.clone());
+        let job = Job::start(context, move || {
+            let outcome = build(&file, replace, layer, &closer, &mut |done| {
+                shown.store(done.to_bits(), Ordering::Relaxed);
+                match stopped.load(Ordering::Relaxed) {
+                    true => ControlFlow::Break(()),
+                    false => ControlFlow::Continue(()),
+                }
+            });
+            let overviews = match outcome {
+                Ok(overviews) => overviews.map(Arc::new),
+                Err(error) if error.is_cancelled() => return Built::Stopped,
+                Err(error) => {
+                    // Another window may have been quicker.
+                    let has_some =
+                        Raster::open(&file).is_ok_and(|raster| !raster.needs_overviews());
+                    if replace || !has_some {
+                        return Built::Failed(error.to_string());
+                    }
+                    None
+                }
+            };
+            match open(&file, overviews.as_deref(), map.as_ref()) {
+                Ok(opened) => Built::Done {
+                    overviews,
+                    opened: Box::new(opened),
+                },
+                Err(message) => Built::Failed(message),
+            }
+        });
+        Build {
+            layer,
+            progress,
+            stop,
+            job,
+        }
+    }
+
+    pub fn progress(&self) -> f32 {
+        f64::from_bits(self.progress.load(Ordering::Relaxed)) as f32
+    }
+
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+
+    pub fn is_stopping(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+}
+
+fn build(
+    file: &Path,
+    replace: bool,
+    layer: LayerId,
+    closer: &Closer,
+    on_progress: OnProgress,
+) -> geotiffication_core::Result<Option<TemporaryOverviews>> {
+    let raster = Raster::open(file)?;
+    let new = raster.build_overviews(replace, on_progress)?;
+    drop(raster);
+    if replace {
+        // Windows does not replace a file that is open. If one still is, that shows when the file is replaced.
+        closer.close(layer, Duration::from_secs(10));
+    }
+    new.install()
+}

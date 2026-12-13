@@ -2,9 +2,9 @@
 
 use std::path::Path;
 
-use gdal::DriverManager;
-use gdal::raster::{Buffer, RasterCreationOptions};
+use gdal::raster::{Buffer, ColorEntry, ColorTable, PaletteInterpretation, RasterCreationOptions};
 use gdal::spatial_ref::SpatialRef;
+use gdal::{Dataset, DatasetOptions, DriverManager, GdalOpenFlags};
 
 pub const WIDTH: usize = 300;
 pub const HEIGHT: usize = 200;
@@ -27,12 +27,7 @@ pub fn write(path: &Path, compression: &str) {
     let mut dataset = driver
         .create_with_band_type_with_options::<f32, _>(path, WIDTH, HEIGHT, 1, &options)
         .unwrap();
-    dataset
-        .set_spatial_ref(&SpatialRef::from_epsg(32631).unwrap())
-        .unwrap();
-    dataset
-        .set_geo_transform(&[500_000.0, 10.0, 0.0, 4_983_000.0, 0.0, -10.0])
-        .unwrap();
+    place(&mut dataset, 10.0, -10.0);
     let values = (0..HEIGHT)
         .flat_map(|y| (0..WIDTH).map(move |x| value(x, y)))
         .collect();
@@ -171,10 +166,177 @@ pub fn write_large(path: &Path) {
     dataset.close().unwrap();
 }
 
+/// The side of the raster that [`write_survey`] writes.
+pub const SURVEY_SIDE: usize = 8192;
+
+/// Writes a raster of 67 million 8-bit pixels without overviews, too many to read all of them for one picture. In the
+/// left half every pixel is 40, in the right half 200, and the top left 2048 x 2048 pixels hold no data.
+pub fn write_survey(path: &Path) {
+    let options =
+        RasterCreationOptions::from_iter(["TILED=YES", "COMPRESS=DEFLATE", "NUM_THREADS=ALL_CPUS"]);
+    let driver = DriverManager::get_driver_by_name("GTiff").unwrap();
+    let mut dataset = driver
+        .create_with_band_type_with_options::<u8, _>(path, SURVEY_SIDE, SURVEY_SIDE, 1, &options)
+        .unwrap();
+    place(&mut dataset, 0.05, -0.05);
+    let mut band = dataset.rasterband(1).unwrap();
+    band.set_no_data_value(Some(0.0)).unwrap();
+    let rows = 256;
+    for top in (0..SURVEY_SIDE).step_by(rows) {
+        let row: Vec<u8> = (0..SURVEY_SIDE)
+            .map(|x| match x {
+                _ if x < 2048 && top < 2048 => 0,
+                _ if x < SURVEY_SIDE / 2 => 40,
+                _ => 200,
+            })
+            .collect();
+        let size = (SURVEY_SIDE, rows);
+        let mut values = Buffer::new(size, row.repeat(rows));
+        band.write((0, top as isize), size, &mut values).unwrap();
+    }
+    dataset.close().unwrap();
+}
+
+/// Writes a raster that claims a million million pixels and holds none of them.
+pub fn write_empty_giant(path: &Path) {
+    let options = RasterCreationOptions::from_iter([
+        "TILED=YES",
+        "BLOCKXSIZE=8192",
+        "BLOCKYSIZE=8192",
+        "SPARSE_OK=TRUE",
+        "BIGTIFF=YES",
+    ]);
+    let driver = DriverManager::get_driver_by_name("GTiff").unwrap();
+    driver
+        .create_with_band_type_with_options::<u8, _>(path, 1_000_000, 1_000_000, 1, &options)
+        .unwrap()
+        .close()
+        .unwrap();
+}
+
+/// Writes classes with a colour table: 10 in the columns with an even number, 90 in the others.
+pub fn write_classes(path: &Path) {
+    let driver = DriverManager::get_driver_by_name("GTiff").unwrap();
+    let dataset = driver
+        .create_with_band_type::<u8, _>(path, WIDTH, HEIGHT, 1)
+        .unwrap();
+    let mut colours = ColorTable::new(PaletteInterpretation::Rgba);
+    for (class, colour) in [(10, [0, 90, 200, 255]), (90, [60, 160, 60, 255])] {
+        let [r, g, b, a] = colour;
+        colours.set_color_entry(class, &ColorEntry::rgba(r, g, b, a));
+    }
+    let mut band = dataset.rasterband(1).unwrap();
+    band.set_color_table(&colours);
+    let values = (0..HEIGHT)
+        .flat_map(|_| (0..WIDTH).map(|x| if x % 2 == 0 { 10 } else { 90 }))
+        .collect();
+    let mut values: Buffer<u8> = Buffer::new((WIDTH, HEIGHT), values);
+    band.write((0, 0), (WIDTH, HEIGHT), &mut values).unwrap();
+    dataset.close().unwrap();
+}
+
+/// Writes 8-bit pixels that are all 100, one degree each, from pole to pole. The coordinate system is WGS 84.
+pub fn write_world(path: &Path) {
+    let driver = DriverManager::get_driver_by_name("GTiff").unwrap();
+    let mut dataset = driver
+        .create_with_band_type::<u8, _>(path, 360, 180, 1)
+        .unwrap();
+    dataset
+        .set_spatial_ref(&SpatialRef::from_epsg(4326).unwrap())
+        .unwrap();
+    dataset
+        .set_geo_transform(&[-180.0, 1.0, 0.0, 90.0, 0.0, -1.0])
+        .unwrap();
+    let mut band = dataset.rasterband(1).unwrap();
+    let mut values: Buffer<u8> = Buffer::new((360, 180), vec![100; 360 * 180]);
+    band.write((0, 0), (360, 180), &mut values).unwrap();
+    dataset.close().unwrap();
+}
+
+/// Turns the raster that [`write`] wrote by 30 degrees around its top left corner.
+pub fn turn(path: &Path) {
+    let mut dataset = Dataset::open_ex(
+        path,
+        DatasetOptions {
+            open_flags: GdalOpenFlags::GDAL_OF_UPDATE,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let (sin, cos) = 30_f64.to_radians().sin_cos();
+    dataset
+        .set_geo_transform(&[
+            500_000.0,
+            10.0 * cos,
+            10.0 * sin,
+            4_983_000.0,
+            10.0 * sin,
+            -10.0 * cos,
+        ])
+        .unwrap();
+    dataset.close().unwrap();
+}
+
+/// What GDAL's own warping makes of the first band, for part of a map in another coordinate system: values between those
+/// of the pixels, and [`NODATA`] outside the raster. `corner` is the top left one, and `pixel` the side of a pixel.
+pub fn warped(
+    path: &Path,
+    epsg: u32,
+    corner: (f64, f64),
+    pixel: f64,
+    size: (usize, usize),
+) -> Vec<f64> {
+    let source = Dataset::open(path).unwrap();
+    let driver = DriverManager::get_driver_by_name("GTiff").unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let mut result = driver
+        .create_with_band_type::<f64, _>(folder.path().join("warped.tif"), size.0, size.1, 1)
+        .unwrap();
+    result
+        .set_spatial_ref(&SpatialRef::from_epsg(epsg).unwrap())
+        .unwrap();
+    result
+        .set_geo_transform(&[corner.0, pixel, 0.0, corner.1, 0.0, -pixel])
+        .unwrap();
+    let mut band = result.rasterband(1).unwrap();
+    band.set_no_data_value(Some(NODATA)).unwrap();
+    band.fill(NODATA, None).unwrap();
+    gdal::raster::reproject(&source, &result).unwrap();
+    band.read_as::<f64>((0, 0), size, size, None)
+        .unwrap()
+        .data()
+        .to_vec()
+}
+
+fn place(dataset: &mut Dataset, pixel_width: f64, pixel_height: f64) {
+    dataset
+        .set_spatial_ref(&SpatialRef::from_epsg(32631).unwrap())
+        .unwrap();
+    dataset
+        .set_geo_transform(&[500_000.0, pixel_width, 0.0, 4_983_000.0, 0.0, pixel_height])
+        .unwrap();
+}
+
 /// Spoils some bytes in the middle of the pixels, leaving the description of the file whole.
 pub fn damage_pixels(path: &Path) {
     let mut bytes = std::fs::read(path).unwrap();
     let middle = bytes.len() * 3 / 4;
     bytes[middle..middle + 64].fill(0xff);
     std::fs::write(path, bytes).unwrap();
+}
+
+/// Moves a raster to coordinates that lie on no map.
+pub fn move_to_nowhere(path: &Path) {
+    let mut dataset = Dataset::open_ex(
+        path,
+        DatasetOptions {
+            open_flags: GdalOpenFlags::GDAL_OF_UPDATE,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    dataset
+        .set_geo_transform(&[1e30, 10.0, 0.0, 1e30, 0.0, -10.0])
+        .unwrap();
+    dataset.close().unwrap();
 }

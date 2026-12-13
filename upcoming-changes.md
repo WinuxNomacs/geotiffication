@@ -8,7 +8,7 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Up next**
 
-1. Map view: planned, [details below](#next-map-view)
+1. Map view, part 2 (status bar, identify, measure, save as PNG): planned, [details below](#next-map-view)
 
 **Then, up to the first release**
 
@@ -32,6 +32,9 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Done**
 
+- Map view, part 1 (2026-12-13): several large rasters on one map, with layers, panels that float or dock, the 3D grid and
+  automatic overviews. Code in `crates/core/src` (`map.rs`, `placed.rs`, `picture.rs`, `overviews.rs`) and
+  `crates/geotiffication/src/app`, tests beside them and in `crates/core/tests`, results [below](#results-of-part-1).
 - Core library and CLI (2026-12-12): `info`, `stats`, `validate` and `convert`, JSON output, and opening a file by its
   name alone. Code in `crates/core/src` and `crates/geotiffication/src`, tests in both `tests` folders, described in
   [docs/command-line.md](docs/command-line.md), results [below](#done-core-library-and-cli).
@@ -225,7 +228,6 @@ WSL, and dropping a file with a real mouse (the test does it inside the program)
 
 Still open:
 
-- No "Open file" button yet, and a hole without data looks like a dark area (viewer).
 - The program carries egui's fonts and other libraries whose notices must ship with it (packaging).
 - PROJ can no longer read datum grids from disk, so conversions that need one (such as NAD27) can be less
   accurate. Decide with the user before the convert phase how to offer grids.
@@ -317,7 +319,7 @@ Still open:
 
 **Build, in two parts, each merged when tested:**
 
-Part 1, layers and drawing:
+Part 1, layers and drawing (done):
 
 1. A map in the core library: layers with order, visibility, opacity and name, a coordinate system, and the visible area.
    A layer is any kind of data, so that vector layers fit in later.
@@ -347,7 +349,7 @@ Part 2, tools:
 | The folder is read-only, or the disk fills up | Overviews go to a temporary file for as long as the window is open. If that fails too, the layer is drawn without them. The layer says so |
 | The program is closed or killed while building overviews | No `.ovr` appears: it gets its name only when complete, through `new_file.rs` |
 | Two windows build overviews for one file | The first to finish gives its file the name, the other uses that one |
-| A file claims a huge size to fill the disk | Building stops when the overviews grow larger than the file itself |
+| A file claims a huge size to fill the disk | Building stops when the overviews grow larger than the file itself (or 64 MB, for small files). A file that claims over 10,000 times its size is refused at once |
 | The file has changed since its `.ovr` was made | The layer is marked, and building them again is offered. Nothing is replaced unasked |
 | A layer's file disappears, or a block is damaged | Those tiles are marked, the layer shows the reason, the other layers go on |
 | A reading thread stops | The layer shows an error and can be loaded again. The window stays usable |
@@ -356,7 +358,33 @@ Part 2, tools:
 
 Each row gets a test that makes it happen.
 
-**Checked 2026-12-13**, with rasterio 1.5.2 on 20 threads, on a generated 40,000 x 40,000 pixel colour file (2.9 GB, Deflate,
+### Results of part 1
+
+Passed on Windows and Linux, 2026-12-13. Measured through the program on files of 40,000 x 40,000 pixels (2.9 GB, Deflate),
+6 reading threads, a window of 2200 x 1080:
+
+| | In tiles, overviews still being built | In rows, with overviews |
+|---|---|---|
+| Opened and shown whole | 0.4 s | 0.3 s |
+| Actual size | 0.11 s | 0.12 s (1.4 s before rows of tiles were drawn together) |
+| Moving on by most of a screen | 0.06 s | 0.06 to 0.11 s |
+
+- Building the overviews takes 34 to 36 s, and took 56 s while other programs were busy. The map stays quick meanwhile.
+- **GDAL decoded Deflate with plain zlib,** which made building take 57 s. With `libdeflate-sys` 1.26.1 (2026-09-17, Apache-2.0,
+  libdeflate itself MIT, 100 or more commits in 12 months, no advisory found) it is 34 to 36 s. GDAL's cache is held at
+  512 MB: with 4 GB the same work took 69 s.
+- Changed bits in a Deflate file still go unnoticed while drawing (139 of 281 tried). `validate` finds them.
+- One damaged block no longer keeps a file from opening: its grey range comes from what can be read.
+- `log` 0.4.35, which `rfd` uses already, tells us on Linux that no file dialog could be opened.
+- Real windows were opened on Windows 11 and in WSL. On Windows the buttons, a floating panel and the file dialog were tried
+  as well.
+
+Not checked: the file dialog on a Linux desktop (only its absence is tested), dragging files and panels with a real mouse
+(the tests do it inside the program), and Linux desktops other than WSL.
+
+### Checked before building
+
+On 2026-12-13, with rasterio 1.5.2 on 20 threads, on a generated 40,000 x 40,000 pixel colour file (2.9 GB, Deflate,
 256-pixel tiles):
 
 | View | Without overviews | With |
@@ -384,7 +412,7 @@ Each row gets a test that makes it happen.
 
 Each is planned in detail with the user before it is built.
 
-1. **Map view.** Planned [above](#next-map-view).
+1. **Map view, part 2.** Planned [above](#next-map-view).
 2. **Styling.** Band choice, grey, colour ramps, classes, palettes, hillshade, stretch, nodata, smoothing, brightness
    and contrast, legend, and copying a style.
 3. **Convert and process files.** Save as, cloud-optimized GeoTIFF, reproject, resize, clip, merge, band stacking,

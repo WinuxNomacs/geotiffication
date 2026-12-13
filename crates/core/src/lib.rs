@@ -8,19 +8,25 @@ mod damage;
 mod engine;
 mod error;
 mod job;
+mod map;
 mod new_file;
+mod overviews;
 mod parts;
 mod picture;
+mod placed;
 mod raster;
 mod statistics;
 
 pub use convert::{Compression, ConvertOptions, Layout, convert};
-pub use crs::{Crs, transform_point};
+pub use crs::{Crs, convert_points, transform_point};
 pub use damage::{Check, Damage};
 pub use engine::engine_version;
 pub use error::{Error, Result};
 pub use job::OnProgress;
-pub use picture::Picture;
+pub use map::{Layer, LayerData, LayerId, Map};
+pub use overviews::{NewOverviews, TemporaryOverviews};
+pub use picture::{Look, Picture};
+pub use placed::{Area, Drawing, PlacedRaster};
 pub use raster::{BandInfo, MAX_PIXELS_PER_READ, Placement, Raster, RasterInfo, Window};
 pub use statistics::{Statistics, Values};
 

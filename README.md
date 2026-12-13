@@ -4,7 +4,8 @@ View, edit and analyse GeoTIFF files from one self-contained program: a native d
 automation, and an SDK for Rust and then Python, all on the same engine.
 
 **Status: early development.** There are no downloads yet. So far it can describe, measure, check
-and convert a GeoTIFF from the command line, and show one in a window. The design and the order of work are in [upcoming-changes.md](upcoming-changes.md).
+and convert a GeoTIFF from the command line, and show several on a map. The design and the order of work are in
+[upcoming-changes.md](upcoming-changes.md).
 
 ```
 geotiffication elevation.tif                 # shows it in a window
@@ -15,6 +16,17 @@ geotiffication convert elevation.tif cloud.tif --layout cog
 ```
 
 [docs/command-line.md](docs/command-line.md) describes the commands, their JSON output and the exit codes.
+
+## The map
+
+Drop GeoTIFF files on the window, or choose "Open" (Ctrl+O). Each becomes a layer, which can be moved, hidden, renamed
+and made see-through. Layers in other coordinate systems are placed where they belong.
+
+- Drag to move, turn the wheel to zoom. The arrow keys, `+`, `-` and Home (show everything) work too.
+- The panels can float over the map or dock on its left or right side: drag them by their title, or use their "..." menu.
+- A file of 50 million pixels or more gets smaller copies of itself (overviews) the first time it is opened, so that it
+  shows quickly at every size. They are kept beside it, as `map.tif.ovr`, where QGIS and other programs that use GDAL find them
+  too. The file itself is never changed. If the folder cannot be written, they last until the window closes.
 
 ## Build it
 

@@ -1,0 +1,248 @@
+//! The map itself, with what lies on top of it.
+
+use std::time::Duration;
+
+use eframe::egui::{self, Id, Key, Rect, RichText, Ui, vec2};
+use geotiffication_core::LayerId;
+
+use super::tiles::{Division, Seen};
+use super::view::View;
+use super::{App, background};
+
+impl App {
+    pub(super) fn show_map(&mut self, ui: &mut Ui, frame: Option<&eframe::Frame>) {
+        let window = ui.max_rect();
+        self.canvas = window;
+        let context = ui.ctx().clone();
+        let map = ui.interact(window, Id::unique("map"), egui::Sense::click_and_drag());
+        map.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, "Map"));
+        if map.clicked() || map.dragged() {
+            // Ends typing elsewhere, so that the keys move the map again.
+            context.memory_mut(|memory| {
+                if let Some(focused) = memory.focused() {
+                    memory.surrender_focus(focused);
+                }
+            });
+        }
+        background::draw(ui.painter(), window, ui.visuals().dark_mode);
+
+        if self.view.is_none() {
+            self.view = (self.everything()).map(|area| View::of(&area, window.size()));
+        }
+        if self.division.is_none() {
+            // Tiles that begin where the lowest layer does show its pixels, and its overviews, as they are.
+            let mut layers = self.map.layers().iter().rev();
+            let lowest = layers.find_map(|layer| self.position(layer.id()));
+            self.division = lowest.map(|position| Division {
+                corner: (position.extent.west, position.extent.north),
+                unit: position.pixel_size,
+            });
+        }
+        if let (Some(mut view), Some(division)) = (self.view, self.division) {
+            self.follow_input(ui, &map, window, &mut view);
+            self.view = Some(view);
+            let now = context.input(|input| input.time);
+            if let Some(left) = self.history.follow(view, now) {
+                context.request_repaint_after(Duration::from_secs_f64(left));
+            }
+            let painter = ui.painter().with_clip_rect(window);
+            let seen = self.seen();
+            let wanted = self.tiles.draw(&painter, window, view, division, &seen);
+            self.reader.want(wanted);
+        } else {
+            self.reader.want(Vec::new());
+        }
+        if self.map.layers().is_empty() && self.opening.is_none() && self.waiting.is_empty() {
+            show_hint(&context, window);
+        }
+        self.show_tools(&context, window, frame);
+        self.show_messages(&context, window);
+        if context.input(|input| !input.raw.hovered_files.is_empty()) {
+            let stroke = egui::Stroke::new(4.0, ui.visuals().selection.stroke.color);
+            let painter = context.layer_painter(egui::LayerId::new(
+                egui::Order::Foreground,
+                Id::unique("drop here"),
+            ));
+            painter.rect_stroke(window, 0.0, stroke, egui::StrokeKind::Inside);
+        }
+    }
+
+    /// The layers to draw, from the bottom up.
+    fn seen(&self) -> Vec<Seen> {
+        let seen = |layer: &geotiffication_core::Layer| {
+            Some(Seen {
+                layer: layer.id(),
+                extent: self.position(layer.id())?.extent,
+                opacity: layer.opacity,
+                number: self.shown.get(&layer.id())?.number,
+            })
+        };
+        (self.map.layers().iter().rev())
+            .filter(|layer| layer.is_visible && layer.opacity > 0.0)
+            .filter_map(seen)
+            .collect()
+    }
+
+    fn follow_input(&self, ui: &Ui, map: &egui::Response, window: Rect, view: &mut View) {
+        let Some(all) = self.everything() else {
+            return;
+        };
+        let smallest = (self.map.layers().iter())
+            .filter_map(|layer| self.position(layer.id()))
+            .map(|position| position.pixel_size)
+            .fold(f64::INFINITY, f64::min);
+        // From a pixel that is 200 points wide, to all layers together in 20 points.
+        let largest = all.width().max(all.height()) / 20.0;
+        let scales = (smallest / 200.0, largest.max(smallest));
+        if map.dragged() {
+            view.drag(map.drag_delta());
+        }
+        if let Some(pointer) = map.hover_pos() {
+            let (scroll, pinch) =
+                ui.input(|input| (input.smooth_scroll_delta().y, input.zoom_delta()));
+            let factor = f64::from(pinch) * (f64::from(scroll) / 130.0).exp();
+            if factor != 1.0 {
+                view.zoom(window, pointer, factor, scales);
+            }
+        }
+        if ui.memory(|memory| memory.focused().is_some()) {
+            return;
+        }
+        let pressed = |key: Key| ui.input(|input| input.key_pressed(key));
+        let step = window.width().min(window.height()) / 4.0;
+        for (key, by) in [
+            (Key::ArrowLeft, vec2(step, 0.0)),
+            (Key::ArrowRight, vec2(-step, 0.0)),
+            (Key::ArrowUp, vec2(0.0, step)),
+            (Key::ArrowDown, vec2(0.0, -step)),
+        ] {
+            if pressed(key) {
+                view.drag(by);
+            }
+        }
+        if pressed(Key::Plus) || pressed(Key::Equals) {
+            view.zoom(window, window.center(), 2.0, scales);
+        }
+        if pressed(Key::Minus) {
+            view.zoom(window, window.center(), 0.5, scales);
+        }
+        if pressed(Key::Home) {
+            *view = View::of(&all, window.size());
+        }
+    }
+
+    /// One pixel of the layer for each pixel of the screen.
+    pub(super) fn show_actual_size(&mut self, layer: LayerId, context: &egui::Context) {
+        let (Some(position), Some(view)) = (self.position(layer), &mut self.view) else {
+            return;
+        };
+        let extent = position.extent;
+        let (x, y) = view.centre;
+        let is_inside =
+            (extent.west..=extent.east).contains(&x) && (extent.south..=extent.north).contains(&y);
+        if !is_inside {
+            view.centre = extent.centre();
+        }
+        view.scale = position.pixel_size * f64::from(context.pixels_per_point());
+    }
+
+    fn show_tools(&mut self, context: &egui::Context, window: Rect, frame: Option<&eframe::Frame>) {
+        egui::Area::new(Id::unique("tools"))
+            .fixed_pos(window.min + vec2(8.0, 8.0))
+            .constrain(false)
+            .show(context, |ui| {
+                egui::Frame::popup(ui.style())
+                    .show(ui, |ui| ui.horizontal(|ui| self.show_buttons(ui, frame)));
+            });
+    }
+
+    fn show_buttons(&mut self, ui: &mut Ui, frame: Option<&eframe::Frame>) {
+        let context = ui.ctx().clone();
+        let button = |ui: &mut Ui, text: &str, is_possible: bool, hint: &str| {
+            ui.add_enabled(is_possible, egui::Button::new(text))
+                .on_hover_text(hint)
+                .clicked()
+        };
+        if button(
+            ui,
+            "Open",
+            self.asking.is_none(),
+            "Add files as layers (Ctrl+O)",
+        ) {
+            self.ask_for_files(&context, frame);
+        }
+        ui.separator();
+        let all = self.everything();
+        let hint = "Show every layer whole (Home)";
+        if button(ui, "Zoom to all", all.is_some(), hint)
+            && let Some(all) = all
+        {
+            self.view = Some(View::of(&all, self.canvas.size()));
+        }
+        let top = (self.map.layers().iter())
+            .find(|layer| layer.is_visible && self.position(layer.id()).is_some())
+            .map(|layer| layer.id());
+        let hint = "One pixel of the top layer for each pixel of the screen";
+        if button(ui, "Actual size", top.is_some(), hint)
+            && let Some(top) = top
+        {
+            self.show_actual_size(top, &context);
+        }
+        ui.separator();
+        let can_go_back = self.history.can_go_back();
+        if button(ui, "Back", can_go_back, "The view before this one")
+            && let Some(view) = &mut self.view
+        {
+            self.history.back(view);
+        }
+        let can_go_forward = self.history.can_go_forward();
+        if button(ui, "Forward", can_go_forward, "The view after this one")
+            && let Some(view) = &mut self.view
+        {
+            self.history.forward(view);
+        }
+        if self.moving.is_some() {
+            ui.spinner();
+        }
+    }
+
+    fn show_messages(&mut self, context: &egui::Context, window: Rect) {
+        if self.messages.is_empty() {
+            return;
+        }
+        egui::Area::new(Id::unique("messages"))
+            .fixed_pos(window.left_bottom() + vec2(8.0, -8.0))
+            .pivot(egui::Align2::LEFT_BOTTOM)
+            .order(egui::Order::Foreground)
+            .show(context, |ui| {
+                ui.set_max_width((window.width() - 40.0).clamp(100.0, 560.0));
+                let mut closed = None;
+                for (index, message) in self.messages.iter().enumerate() {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.horizontal_top(|ui| {
+                            if ui.small_button("Close").clicked() {
+                                closed = Some(index);
+                            }
+                            ui.add(egui::Label::new(message).wrap());
+                        });
+                    });
+                }
+                if let Some(index) = closed {
+                    self.messages.remove(index);
+                }
+            });
+    }
+}
+
+fn show_hint(context: &egui::Context, window: Rect) {
+    egui::Area::new(Id::unique("hint"))
+        .fixed_pos(window.center())
+        .pivot(egui::Align2::CENTER_CENTER)
+        .interactable(false)
+        .show(context, |ui| {
+            let text = RichText::new("Drop GeoTIFF files here, or choose Open").size(16.0);
+            egui::Frame::popup(ui.style())
+                .inner_margin(16.0)
+                .show(ui, |ui| ui.add(egui::Label::new(text).extend()));
+        });
+}

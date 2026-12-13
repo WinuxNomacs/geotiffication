@@ -5,7 +5,7 @@ description: Open the real geotiffication window on Windows and in WSL, capture 
 
 # Check the real window
 
-The tests in `crates/geotiffication/src/app.rs` run the interface without a window. They passed while the program crashed
+The tests in `crates/geotiffication/src/app/` run the interface without a window. They passed while the program crashed
 inside a graphics driver on start, so a change to the app is not done until the real window has been seen.
 
 Put every output in a scratch folder (`$out` below), never in the repository. Run from the repository root.
@@ -17,22 +17,24 @@ cargo build --release
 uv run --no-project --with rasterio==1.5.2 python -I .claude/skills/check-window/make_sample.py "$out\hills.tif"
 powershell -NoProfile -ExecutionPolicy Bypass -File .claude/skills/check-window/check-windows.ps1 -Out "$out\view.png" -File "$out\hills.tif"
 powershell -NoProfile -ExecutionPolicy Bypass -File .claude/skills/check-window/check-windows.ps1 -Out "$out\empty.png"
+powershell -NoProfile -ExecutionPolicy Bypass -File .claude/skills/check-window/press-buttons.ps1 -Out $out -File "$out\hills.tif"
 ```
 
 Expect `console windows: none` and `exit code 0x0`. `0xC0000005` is a crash: the Application event log names the module.
-Then read both pictures: two bright hills, a round hole without data at the top right, and the description at the bottom.
+Then read the pictures: two bright hills, the grid around them and through a round hole at the top right, the panels
+"Layers" and "Results" on the left. `press-buttons.ps1` expects "dialog: Open GeoTIFF files" and ends with "Results"
+floating (`after.png`).
 
 ## Linux
 
-Build in the container, copying the program out of the cache volume to `$out`, then open it in WSL and capture it from
-Windows at the same time:
+Build in the container, copying the program out of the cache volume to `$out`:
 
 ```powershell
 docker run --rm -v "${PWD}:/src:ro" -v geotiffication-cargo-el9:/cache -v "${out}:/out" geotiffication-build:el9 sh -c "cargo build --release --locked && cp /cache/target/release/geotiffication /out/"
 ```
 
-- In WSL: `run-in-wsl.sh <program> <file.tif> 16`. Expect "still open when its time was up". Mesa's `libEGL` warnings are
-  normal in WSL.
-- In Windows: `capture.ps1 -Out "$out\wsl.png"`.
+Then in WSL: `run-in-wsl.sh <program> <file.tif> <picture.png>`. Expect "still open when its time was up" twice, and the
+same picture as on Windows. Mesa's `libEGL` warnings are normal in WSL. Don't capture WSL's windows from Windows: that
+once kept showing the first frame while the program had long gone on.
 
 Delete `$out` afterwards.

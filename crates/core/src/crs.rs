@@ -1,17 +1,30 @@
+use std::iter;
+
 use gdal::spatial_ref::{AxisMappingStrategy, CoordTransform, SpatialRef};
 
 use crate::engine;
-use crate::error::{Result, printable};
+use crate::error::{Error, Result, printable};
 
-/// The coordinate system of a raster.
+/// A coordinate system.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Crs {
     pub name: String,
     /// The EPSG code, when the file names one.
     pub epsg: Option<i32>,
+    /// All of it, as PROJJSON. GDAL wrote it, so it is never a path or an address for GDAL to look up. `None` when the
+    /// file describes a system that cannot be written down whole.
+    definition: Option<String>,
 }
 
 impl Crs {
+    /// The coordinate system with this code in the EPSG register.
+    pub fn from_epsg(code: u32) -> Result<Self> {
+        engine::start();
+        SpatialRef::from_epsg(code)
+            .map(|srs| Crs::of(&srs))
+            .map_err(|_| Error::new(format!("there is no coordinate system EPSG:{code}")))
+    }
+
     pub(crate) fn of(srs: &SpatialRef) -> Self {
         let is_epsg = srs.auth_name().is_some_and(|name| name == "EPSG");
         Crs {
@@ -20,6 +33,50 @@ impl Crs {
                 .map(|name| printable(&name))
                 .unwrap_or_else(|| "unnamed".into()),
             epsg: is_epsg.then(|| srs.auth_code().ok()).flatten(),
+            definition: srs
+                .to_projjson()
+                .ok()
+                .filter(|definition| definition.starts_with('{')),
+        }
+    }
+
+    fn reference(&self) -> Result<SpatialRef> {
+        let Some(definition) = &self.definition else {
+            return Err(Error::new(format!(
+                "the coordinate system {} is incomplete",
+                self.name
+            )));
+        };
+        let mut reference = SpatialRef::from_definition(definition)?;
+        reference.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
+        Ok(reference)
+    }
+}
+
+/// Takes points from one coordinate system to another, always as easting and northing, or longitude and latitude.
+pub(crate) struct Conversion(CoordTransform);
+
+impl Conversion {
+    /// `None` when both are the same system, so nothing needs converting.
+    pub(crate) fn between(from: &Crs, to: &Crs) -> Result<Option<Self>> {
+        if from == to {
+            return Ok(None);
+        }
+        let (from, to) = (from.reference()?, to.reference()?);
+        // SAFETY: both handles outlive the call.
+        if unsafe { gdal_sys::OSRIsSame(from.to_c_hsrs(), to.to_c_hsrs()) } != 0 {
+            return Ok(None);
+        }
+        Ok(Some(Conversion(CoordTransform::new(&from, &to)?)))
+    }
+
+    /// Converts the points in place. One that the other system cannot hold becomes infinite or not a number.
+    pub(crate) fn convert(&self, points: &mut [(f64, f64)]) {
+        let (mut xs, mut ys): (Vec<f64>, Vec<f64>) = points.iter().copied().unzip();
+        // It fails as a whole when any point fails, and converts the others all the same.
+        let _ = self.0.transform_coords(&mut xs, &mut ys, &mut []);
+        for (point, converted) in points.iter_mut().zip(iter::zip(xs, ys)) {
+            *point = converted;
         }
     }
 }
@@ -31,6 +88,24 @@ impl Crs {
 pub fn transform_point(from_epsg: u32, to_epsg: u32, x: f64, y: f64) -> Result<(f64, f64)> {
     engine::start();
     transform(&mut SpatialRef::from_epsg(from_epsg)?, to_epsg, x, y)
+}
+
+/// Converts points between two coordinate systems. A point that cannot be converted is `None`.
+pub fn convert_points(
+    from: &Crs,
+    to: &Crs,
+    points: &[(f64, f64)],
+) -> Result<Vec<Option<(f64, f64)>>> {
+    engine::start();
+    let mut points = points.to_vec();
+    if let Some(conversion) = Conversion::between(from, to)? {
+        conversion.convert(&mut points);
+    }
+    let is_real = |point: &(f64, f64)| point.0.is_finite() && point.1.is_finite();
+    Ok(points
+        .into_iter()
+        .map(|point| is_real(&point).then_some(point))
+        .collect())
 }
 
 pub(crate) fn transform(from: &mut SpatialRef, to_epsg: u32, x: f64, y: f64) -> Result<(f64, f64)> {

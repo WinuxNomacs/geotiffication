@@ -1,7 +1,4 @@
-use std::any::Any;
-use std::ffi::{CString, c_char, c_int, c_void};
-use std::ops::ControlFlow;
-use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+use std::ffi::{CString, c_char};
 use std::path::Path;
 use std::ptr;
 
@@ -10,7 +7,7 @@ use gdal::raster::RasterBand;
 
 use crate::engine;
 use crate::error::{Error, Result};
-use crate::job::{OnProgress, report};
+use crate::job::{OnProgress, Watcher, report, watch};
 use crate::new_file::NewFile;
 use crate::parts::Parts;
 use crate::raster::{Raster, check_block_size, read_raw};
@@ -131,11 +128,7 @@ fn translate(
         .map(|argument| argument.as_ptr().cast_mut())
         .chain([ptr::null_mut()])
         .collect();
-    let mut watcher = Watcher {
-        on_progress,
-        cancelled: false,
-        panic: None,
-    };
+    let mut watcher = Watcher::new(on_progress);
 
     engine::forget_error();
     // SAFETY: the arguments end with a null pointer, and they, the name and the watcher outlive the calls that use them.
@@ -146,11 +139,7 @@ fn translate(
         if options.is_null() {
             return Err(engine::last_error());
         }
-        gdal_sys::GDALTranslateOptionsSetProgress(
-            options,
-            Some(watch),
-            ptr::from_mut(&mut watcher).cast(),
-        );
+        gdal_sys::GDALTranslateOptionsSetProgress(options, Some(watch), watcher.pointer());
         let dataset = gdal_sys::GDALTranslate(
             name.as_ptr(),
             source.dataset().c_dataset(),
@@ -161,36 +150,7 @@ fn translate(
         // Closing writes what is still in memory, so a full disk may show only here.
         !dataset.is_null() && gdal_sys::GDALClose(dataset) == gdal_sys::CPLErr::CE_None
     };
-    if let Some(panic) = watcher.panic {
-        resume_unwind(panic);
-    }
-    if watcher.cancelled {
-        Err(Error::cancelled())
-    } else if written {
-        engine::system_error().map_or(Ok(()), Err)
-    } else {
-        Err(engine::last_error())
-    }
-}
-
-struct Watcher<'a> {
-    on_progress: OnProgress<'a>,
-    cancelled: bool,
-    panic: Option<Box<dyn Any + Send>>,
-}
-
-/// Called by GDAL, which stops when the answer is 0.
-unsafe extern "C" fn watch(done: f64, _message: *const c_char, watcher: *mut c_void) -> c_int {
-    // SAFETY: the pointer is the watcher given to GDAL in `translate`, which nothing else uses meanwhile.
-    let watcher = unsafe { &mut *watcher.cast::<Watcher>() };
-    // A panic must not travel through C++.
-    let answer = catch_unwind(AssertUnwindSafe(|| (watcher.on_progress)(done)));
-    match answer {
-        Ok(ControlFlow::Continue(())) => return 1,
-        Ok(ControlFlow::Break(())) => watcher.cancelled = true,
-        Err(panic) => watcher.panic = Some(panic),
-    }
-    0
+    watcher.outcome(written)
 }
 
 fn arguments(source: &Raster, options: ConvertOptions) -> Vec<String> {
@@ -239,14 +199,14 @@ fn arguments(source: &Raster, options: ConvertOptions) -> Vec<String> {
 }
 
 /// How TIFF stores the difference between neighbours.
-enum Predictor {
+pub(crate) enum Predictor {
     None,
     Whole,
     Real,
 }
 
 /// None where TIFF does not allow the others: complex numbers, and whole numbers of an odd size.
-fn predictor(source: &Raster) -> Predictor {
+pub(crate) fn predictor(source: &Raster) -> Predictor {
     let bands = 1..=source.info().bands.len();
     let odd_size = bands.clone().any(|number| {
         source

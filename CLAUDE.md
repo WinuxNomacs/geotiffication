@@ -39,7 +39,7 @@ After a change to the app, use the `check-window` skill: the tests draw without 
 
 - `crates/core`: the engine. No GDAL types in its public API. Long work reports through `job.rs`, and every file is
   written through `new_file.rs`.
-- `crates/geotiffication`: the program: command line (`main.rs` and a file for each command) and window (`app.rs`).
+- `crates/geotiffication`: the program: command line (`main.rs` and a file for each command) and window (`app/`).
 - `docs/command-line.md`: the commands. Scripts depend on its JSON names and exit codes, so change them with care.
 - `crates/gdal-src`: builds GDAL's official release and replaces the crates.io package of that name. To update GDAL,
   change the version and checksum in its `archive.rs`.

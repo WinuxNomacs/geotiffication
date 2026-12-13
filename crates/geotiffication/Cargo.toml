@@ -12,10 +12,14 @@ publish.workspace = true
 clap.workspace = true
 eframe.workspace = true
 geotiffication-core.workspace = true
+rfd.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+log.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
