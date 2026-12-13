@@ -1,7 +1,7 @@
 # Control images
 
-GeoTIFFs with known contents to check the engine against. None of them is committed: the repo's own tests generate
-their data, and these are downloaded to `data/` (ignored).
+GeoTIFFs with known contents to check the engine against. The repo's own tests generate their data, and the files below
+are downloaded to `data/` (ignored). Only three small pieces of the Aukerman survey are committed, see section 5.
 
 Checked 2026-12-12 by opening each file with rasterio 1.5.2 (GDAL 3.12.2). Checksums are GDAL's band checksums
 (`GDALChecksumImage`). "Decoded" means every pixel was read; "opened" means only the header was.
@@ -68,6 +68,27 @@ The USGS address is a "current" folder, so its content can change: record a chec
 `intergraph/krovak.tif` was opened: its corners match the listing, but GDAL reports a local CRS because the file leaves
 its projection undefined. OSGeo warns that the samples do not all follow the standard and that the listed
 latitudes and longitudes are not authoritative; use PROJ for those.
+
+## 5. Aukerman: one survey, three matching rasters
+
+A real WebODM result (ODX 3.8.7, 2026-12-12) from OpenDroneMap's
+[Aukerman photos](https://github.com/OpenDroneMap/odm_data_aukerman), CC0-1.0. All decoded.
+
+| File | Size | Contents | Checksums |
+|---|---|---|---|
+| Orthophoto | 90.6 MB | 7539 x 6317, red, green, blue and opacity, 18% transparent | 1020, 9306, 42026, 32716 |
+| Surface model (DSM) | 72.1 MB | 7538 x 6316, float32, 23% nodata (-9999), 223.568 to 267.073 | 46714 |
+| Terrain model (DTM) | 65.0 MB | 7538 x 6315, float32, 24% nodata (-9999), 216.395 to 264.062 | 9775 |
+
+All three are cloud-optimized, Deflate, 256 x 256 tiles, five overviews, EPSG:32617. What they are good for:
+
+- **Grids that nearly match:** the DTM is offset from the DSM by 0.6 and 0.7 of a pixel, and the orthophoto's pixels are
+  slightly smaller. DSM minus DTM needs resampling, not pixel-by-pixel subtraction.
+- **Heights above ground:** compared to the nearest pixel, 35% of the area is more than 2 m above the ground, and 1.3%
+  is more than 0.1 m below it, which a surface should not be. Tools must cope with negative heights.
+
+The full files are only on the developer's machine, since anyone else has to process the photos themselves. Pieces of
+512 x 512 pixels are in `crates/core/tests/data/aukerman`, used by `crates/core/tests/drone_survey.rs`.
 
 ## WebODM's datasets
 
