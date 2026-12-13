@@ -8,7 +8,7 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Up next**
 
-1. Map view
+1. Map view: planned, [details below](#next-map-view)
 
 **Then, up to the first release**
 
@@ -28,6 +28,7 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 12. Vector layers: editing and analysis
 13. Remote files (cloud-optimized GeoTIFF over HTTP)
 14. The raster features marked "Later"
+15. Background themes
 
 **Done**
 
@@ -300,14 +301,90 @@ Still open:
 - A file that claims millions of blocks in a few bytes keeps `validate` busy for minutes. Ctrl+C stops it.
 - `convert` does not check the source's Deflate checksums, so it copies damage that still decodes.
 
+## Next: map view
+
+**Goal:** look at several large rasters together, smoothly, and read positions, values and distances off the map.
+
+**Decided by the user, 2026-12-12 to 2026-12-13:**
+
+- **Overviews:** a large file without them gets them automatically, beside the file (`map.tif.ovr`), where QGIS and other
+  GDAL programs use them too.
+- **Opening:** dropping a file on the window, or the "Open" button, adds a layer. Double-clicking a file on the desktop
+  opens a separate window.
+- **Places without data** show an empty 3D grid behind the map. Other backgrounds (deep space, sky) come in a later phase.
+- **Layout:** the map fills the window. "Layers" and "Results" are panels that float, or dock on the left or right side.
+  Both start docked on the left, Results beneath Layers.
+
+**Build, in two parts, each merged when tested:**
+
+Part 1, layers and drawing:
+
+1. A map in the core library: layers with order, visibility, opacity and name, a coordinate system, and the visible area.
+   A layer is any kind of data, so that vector layers fit in later.
+2. Drawing in tiles, read by a few background threads, each with its own open copy of the file. Tiles that are no longer
+   in view are skipped, and the memory for tiles is limited. What is coarse but ready shows until the sharp tile arrives.
+3. One grey range for each layer, so that brightness does not change while panning. Without overviews it starts from a
+   sample of the file and is corrected once they exist.
+4. Layers in other coordinate systems are reprojected while drawing. The first layer sets the map's system, which can be
+   changed. A layer without one is placed by its plain coordinates and marked.
+5. Overviews built in the background, with progress and a stop button. They average the pixels, except for palettes,
+   where an average is a wrong colour.
+6. Pan by dragging, zoom with the wheel at the pointer, zoom to layer, actual size, previous and next view. "Open" button.
+7. The panels and the grid. The grid is drawn in perspective and stays still behind the map. That is our reading of the
+   user's answer, so show a capture before going on.
+
+Part 2, tools:
+
+1. Status bar: map coordinates, longitude and latitude, scale, coordinate system.
+2. Identify: the value of every band of every visible layer at a click, from the full-resolution pixels.
+3. Measure length and area, on the ellipsoid.
+4. Save the view as a PNG.
+
+**What can go wrong:**
+
+| What | What happens |
+|---|---|
+| The folder is read-only, or the disk fills up | Overviews go to a temporary file for as long as the window is open. If that fails too, the layer is drawn without them. The layer says so |
+| The program is closed or killed while building overviews | No `.ovr` appears: it gets its name only when complete, through `new_file.rs` |
+| Two windows build overviews for one file | The first to finish gives its file the name, the other uses that one |
+| A file claims a huge size to fill the disk | Building stops when the overviews grow larger than the file itself |
+| The file has changed since its `.ovr` was made | The layer is marked, and building them again is offered. Nothing is replaced unasked |
+| A layer's file disappears, or a block is damaged | Those tiles are marked, the layer shows the reason, the other layers go on |
+| A reading thread stops | The layer shows an error and can be loaded again. The window stays usable |
+| The map's system cannot show a layer's area | The layer says so, instead of an empty map |
+| Linux has no file dialog service | The "Open" button says so and points to dropping a file |
+
+Each row gets a test that makes it happen.
+
+**Checked 2026-12-13**, with rasterio 1.5.2 on 20 threads, on a generated 40,000 x 40,000 pixel colour file (2.9 GB, Deflate,
+256-pixel tiles):
+
+| View | Without overviews | With |
+|---|---|---|
+| Whole file | 53 s | 0.02 s |
+| A quarter of it | 14 s | 0.02 s |
+| A full screen at actual size | 0.03 s | 0.03 s |
+| The same, reprojected | 0.05 s | 0.05 s |
+
+- Building them took 23 s and 0.7 GB, a quarter of the file. A 4,000 x 4,000 pixel file shows whole in 0.2 s without
+  them, so small files need none. Start with a limit of 50 million pixels, then measure in the program.
+- Stored in rows instead of tiles, a full screen at actual size takes 0.5 s with or without overviews, since each row is
+  decoded over its whole width. Such tiles must be read row by row together, not one by one.
+- Overviews can be built under a temporary name, through a small VRT file that points at the source, then renamed. They
+  matched those GDAL writes itself, with nodata, a mask and an opacity band, and the source was unchanged.
+- GDAL's warping functions are in `gdal-sys` 0.12.0. PROJ's ellipsoid functions (`geodesic.h`) are in the library we
+  already build, so measuring needs nothing new.
+- `rfd` 0.18.0 (2026-11-07, MIT, 71 commits in 12 months, mostly one author, no published advisory) for the system's
+  file dialogs. On Linux it needs a desktop portal and `libdbus`, or `zenity`, at run time, and returns the same answer
+  for "cancelled" and "no dialog available", so we must tell these apart ourselves. Our own version would mean calling
+  three systems' dialogs: not worth it.
+- `png` 0.18.1 is already in the build. Docking two panels left or right needs no library beyond egui.
+
 ## Open phases: proposed content
 
 Each is planned in detail with the user before it is built.
 
-1. **Map view.** Several layers with their order, visibility and opacity. The list holds any kind of layer, so that
-   vector layers fit in later. Pan and zoom on files larger than memory, overviews, layers with different coordinate
-   systems together, coordinates and scale, identify, measure, save the view as an image, and an "Open file" button. To
-   show: pixels without data must look different from dark ones.
+1. **Map view.** Planned [above](#next-map-view).
 2. **Styling.** Band choice, grey, colour ramps, classes, palettes, hillshade, stretch, nodata, smoothing, brightness
    and contrast, legend, and copying a style.
 3. **Convert and process files.** Save as, cloud-optimized GeoTIFF, reproject, resize, clip, merge, band stacking,
@@ -331,6 +408,9 @@ Each is planned in detail with the user before it is built.
     before this phase.
 13. **Remote files.** Reading by HTTP range. Needs limits on where it may connect, since a file or project could name
     an internal address.
+14. **The raster features marked "Later"** in the [feature list](docs/qgis-raster-features.md).
+15. **Background themes.** Other backgrounds behind the map than the grid, such as deep space or sky, chosen by the user
+    (asked for on 2026-12-13).
 
 QGIS is GPL-2.0 and this program is MIT or Apache-2.0: follow its behaviour, but copy none of its code, icons or text.
 
@@ -352,3 +432,5 @@ QGIS is GPL-2.0 and this program is MIT or Apache-2.0: follow its behaviour, but
 - 2026-12-12: our own formula reader for the raster calculator, with muparser as the fallback.
 - 2026-12-12: one full release, after everything marked "First" in the feature list, with no preview before it.
 - 2026-12-12: `convert` is the first long job. Formats other than GeoTIFF come with the convert phase.
+- 2026-12-13: the map view: overviews beside the file, dropped files as layers, a 3D grid where there is no data, and panels
+  that float or dock ([details](#next-map-view)).
