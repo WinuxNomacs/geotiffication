@@ -51,7 +51,7 @@ pub struct RasterInfo {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct BandInfo {
-    /// Such as `UInt8` or `Float32`.
+    /// Such as `Byte` or `Float32`.
     pub data_type: String,
     /// What the file calls the band.
     pub name: Option<String>,

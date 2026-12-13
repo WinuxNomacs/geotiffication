@@ -5,7 +5,7 @@ use std::time::{Instant, SystemTime};
 
 use eframe::egui::{Modifiers, pos2, vec2};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use tempfile::TempDir;
 
 use geotiffication_core::Colours;
@@ -62,6 +62,8 @@ fn is_quiet(app: &App) -> bool {
         && app.to_find.is_empty()
         && app.saving_styles.is_empty()
         && app.fetching_styles.is_empty()
+        && app.choosing_polygons.is_none()
+        && app.exporting.is_idle()
         && !app.identified.as_ref().is_some_and(Identified::is_waiting)
 }
 
@@ -232,7 +234,7 @@ fn closing_the_window_while_overviews_are_built_leaves_no_trace() {
     wait(&mut window, "the first overviews", |app| {
         app.building
             .as_ref()
-            .is_some_and(|build| build.progress() > 0.0)
+            .is_some_and(|build| build.progress.done() > 0.0)
     });
     app(&mut window).close();
     assert_eq!(names(&folder), ["map.tif"]);
@@ -1193,4 +1195,304 @@ fn colours_can_be_finished_and_values_hidden() {
     wait(&mut window, "the style", is_quiet);
     assert_eq!(range(&mut window, 0).0, 0.0);
     assert_eq!(colour(&mut window), before);
+}
+
+/// Opens the panel to export the top layer.
+fn open_export(path: &Path) -> Window {
+    let mut window = open(&[path]);
+    click(&mut window, "More for map");
+    click(&mut window, "Export");
+    wait(&mut window, "what will be made", is_quiet);
+    window
+}
+
+/// Presses the button of the panel, with the file that the user would choose in the dialog.
+fn export(window: &mut Window, result: &Path) {
+    let button = window.get_by_label("Export to a file");
+    assert!(!button.accesskit_node().is_disabled());
+    let context = window.ctx.clone();
+    let order = app(window).export_order().unwrap();
+    let result = result.to_owned();
+    app(window).write_export(order, &context, move || Ok(Some(result)));
+    wait(window, "the export", is_quiet);
+}
+
+fn write_in(window: &mut Window, label: &str, text: &str) {
+    let field = |window: &Window| {
+        window
+            .get_by_role_and_label(egui::Role::TextInput, label)
+            .focus()
+    };
+    field(window);
+    window.step();
+    window.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    window.step();
+    window
+        .get_by_role_and_label(egui::Role::TextInput, label)
+        .type_text(text);
+    window.step();
+    window.key_press(Key::Enter);
+    window.run_steps(2);
+    wait(window, "what will be made", is_quiet);
+}
+
+fn info(path: &Path) -> geotiffication_core::RasterInfo {
+    geotiffication_core::Raster::open(path)
+        .unwrap()
+        .info()
+        .clone()
+}
+
+#[test]
+fn an_export_is_foretold_and_becomes_a_layer() {
+    let (folder, path) = file(|path| test_files::write(path, "ZSTD"));
+    let mut window = open_export(&path);
+    window.get_by_label("300 x 200 pixels of 10, 1 band. 240.0 KB before compression.");
+    // The dialog can give a name without an ending.
+    export(&mut window, &folder.path().join("result"));
+    assert_eq!(names(&folder), ["map.tif", "result.tif"]);
+    assert_eq!(layers(&mut window), ["result", "map"]);
+    window.get_by_label_contains("Exported ");
+    let (before, after) = (info(&path), info(&folder.path().join("result.tif")));
+    assert_eq!(before.placement, after.placement);
+}
+
+#[test]
+fn a_rectangle_drawn_on_the_map_is_exported() {
+    let (folder, path) = file(|path| test_files::write(path, "ZSTD"));
+    let mut window = open_export(&path);
+    choose(&mut window, "Keep:", "A rectangle drawn on the map");
+    window.get_by_label("Draw it on the map first");
+    assert!(
+        (window.get_by_label("Export to a file"))
+            .accesskit_node()
+            .is_disabled()
+    );
+    let one = click_map(&mut window, 60.0, 50.0);
+    let other = click_map(&mut window, -40.0, -30.0);
+    wait(&mut window, "what will be made", is_quiet);
+    assert!(app(&mut window).identified.is_none());
+    let result = folder.path().join("result.tif");
+    export(&mut window, &result);
+    let place = info(&result).placement.unwrap();
+    for (edge, drawn) in [
+        (place.west, other.0),
+        (place.east, one.0),
+        (place.south, one.1),
+        (place.north, other.1),
+    ] {
+        assert!((edge - drawn).abs() <= 10.0, "{edge} for {drawn}");
+    }
+
+    // Clicks ask for values again, until another one is drawn.
+    click_map(&mut window, 0.0, 0.0);
+    assert!(app(&mut window).identified.is_some());
+    click(&mut window, "Draw again");
+    assert!(app(&mut window).exporting.is_drawing());
+    click(&mut window, "Measure length");
+    assert!(!app(&mut window).exporting.is_drawing());
+}
+
+#[test]
+fn what_lies_outside_an_outline_is_left_out() {
+    let (folder, path) = file(|path| test_files::write(path, "ZSTD"));
+    let mut window = open_export(&path);
+    choose(&mut window, "Keep:", "An outline drawn on the map");
+    for (x, y) in [(-60.0, 50.0), (60.0, 50.0), (60.0, -50.0)] {
+        click_map(&mut window, x, y);
+    }
+    window.key_press(Key::Enter);
+    window.run_steps(2);
+    wait(&mut window, "what will be made", is_quiet);
+    let result = folder.path().join("result.tif");
+    export(&mut window, &result);
+    let raster = geotiffication_core::Raster::open(&result).unwrap();
+    let (width, height) = (raster.info().width, raster.info().height);
+    let statistics = raster.statistics(1, &mut |_| std::ops::ControlFlow::Continue(()));
+    let share = statistics.unwrap().pixels_with_data as f64 / (width * height) as f64;
+    assert!((share - 0.5).abs() < 0.05, "{share}");
+}
+
+#[test]
+fn the_part_that_the_map_shows_follows_the_map() {
+    let (_folder, path) = file(|path| test_files::write(path, "ZSTD"));
+    let mut window = open_export(&path);
+    choose(&mut window, "Keep:", "What the map shows");
+    window.get_by_label_contains("300 x 200 pixels");
+    let view = app(&mut window).view.unwrap();
+    app(&mut window).view = Some(View {
+        scale: view.scale / 10.0,
+        ..view
+    });
+    wait(&mut window, "what will be made", is_quiet);
+    assert!(
+        window
+            .query_by_label_contains("300 x 200 pixels of")
+            .is_none()
+    );
+    window.get_by_label_contains(" pixels of 10, 1 band");
+}
+
+#[test]
+fn typed_limits_count_once_they_make_sense() {
+    let (folder, path) = file(|path| test_files::write(path, "ZSTD"));
+    let mut window = open_export(&path);
+    choose(&mut window, "Keep:", "Typed limits");
+    write_in(&mut window, "East:", "half");
+    window.get_by_label("Every limit has to be a number");
+    write_in(&mut window, "East:", "500100");
+    window.get_by_label_contains("10 x 200 pixels of 10");
+    write_in(&mut window, "East:", "499000");
+    window.get_by_label_contains("the area is empty");
+    write_in(&mut window, "East:", "500200");
+    write_in(&mut window, "Pixel size:", "20");
+    window.get_by_label_contains("10 x 100 pixels of 20");
+    window.get_by_role_and_label(egui::Role::ComboBox, "New pixels:");
+    let result = folder.path().join("result.tif");
+    export(&mut window, &result);
+    assert_eq!((info(&result).width, info(&result).height), (10, 100));
+}
+
+#[test]
+fn the_polygons_of_a_file_are_exported() {
+    let (folder, path) = file(|path| test_files::write(path, "ZSTD"));
+    let mut window = open_export(&path);
+    choose(&mut window, "Keep:", "The polygons of a file");
+    window.get_by_label("Choose a file with polygons");
+    let areas = folder.path().join("areas.geojson");
+    assert!(Polygons::load(&areas).is_err());
+    let corners = "[[[3.0, 44.99], [3.01, 44.99], [3.01, 45.0], [3.0, 45.0], [3.0, 44.99]]]";
+    let text = format!(r#"{{"type": "Polygon", "coordinates": {corners}}}"#);
+    fs::write(&areas, text).unwrap();
+    let context = window.ctx.clone();
+    let layer = app(&mut window).map.layers()[0].id();
+    let job = Job::start(&context, move || Polygons::load(&areas).map(Some));
+    app(&mut window).choosing_polygons = Some((layer, job));
+    wait(&mut window, "the polygons", is_quiet);
+    window.get_by_label("areas.geojson");
+    window.get_by_label_contains(" pixels of 10, 1 band");
+    assert!(
+        window
+            .query_by_label_contains("300 x 200 pixels of")
+            .is_none()
+    );
+}
+
+#[test]
+fn bands_can_be_left_out_and_put_in_another_order() {
+    let (folder, path) = file(test_files::write_multispectral);
+    let count = info(&path).bands.len();
+    let mut window = open_export(&path);
+    click(&mut window, &format!("Bands: {count} of {count}"));
+    window.run_steps(30);
+    click(&mut window, "Move band 2 up");
+    wait(&mut window, "what will be made", is_quiet);
+    window
+        .get_all_by_role(egui::Role::CheckBox)
+        .find(|node| {
+            (node.accesskit_node().label()).is_some_and(|label| label.starts_with("Band 1"))
+        })
+        .unwrap()
+        .click();
+    window.run_steps(2);
+    wait(&mut window, "what will be made", is_quiet);
+    let kept = count - 1;
+    window.get_by_label_contains(&format!(", {kept} band"));
+    let result = folder.path().join("result.tif");
+    export(&mut window, &result);
+    let (before, after) = (info(&path).bands, info(&result).bands);
+    let descriptions = |bands: &[geotiffication_core::BandInfo]| -> Vec<_> {
+        bands
+            .iter()
+            .map(|band| (band.name.clone(), band.role.clone()))
+            .collect()
+    };
+    assert_eq!(descriptions(&after), descriptions(&before[1..]));
+}
+
+#[test]
+fn values_that_do_not_fit_stop_an_export_unless_they_may_change() {
+    let (folder, path) = file(|path| test_files::write(path, "ZSTD"));
+    let mut window = open_export(&path);
+    choose(&mut window, "Numbers:", "whole, 0 to 255");
+    window.get_by_label("Fractions are rounded to whole numbers.");
+    let result = folder.path().join("result.tif");
+    export(&mut window, &result);
+    assert_eq!(names(&folder), ["map.tif"]);
+    window.get_by_label_contains("do not fit");
+    choose(&mut window, "Misfits:", "Stretch a range to fit");
+    write_in(&mut window, "From:", "9");
+    window.get_by_label_contains("The range has to be two numbers");
+    write_in(&mut window, "To:", "300");
+    export(&mut window, &result);
+    assert_eq!(info(&result).bands[0].data_type, "Byte");
+}
+
+#[test]
+fn an_export_can_take_another_coordinate_system() {
+    let (folder, path) = file(|path| test_files::write(path, "ZSTD"));
+    let mut window = open_export(&path);
+    write_in(&mut window, "Other code:", "EPSG");
+    window.get_by_label_contains("A code is a number");
+    write_in(&mut window, "Other code:", "32632");
+    assert!(window.query_by_label_contains("A code is").is_none());
+    let result = folder.path().join("result.tif");
+    export(&mut window, &result);
+    assert_eq!(info(&result).crs.unwrap().epsg, Some(32632));
+    click(&mut window, "Start over");
+    wait(&mut window, "what will be made", is_quiet);
+    window.get_by_label("300 x 200 pixels of 10, 1 band. 240.0 KB before compression.");
+}
+
+#[test]
+fn lossy_compression_is_pointed_out() {
+    let (folder, path) = file(|path| test_files::write(path, "ZSTD"));
+    let mut window = open_export(&path);
+    choose(&mut window, "Compress:", "Rounded (LERC), loses detail");
+    window.get_by_label("Rounding changes the values for good.");
+    window.get_by_label("Say by how much rounding may change a value");
+    write_in(&mut window, "At most:", "0.5");
+    export(&mut window, &folder.path().join("result.tif"));
+    assert_eq!(names(&folder), ["map.tif", "result.tif"]);
+    choose(&mut window, "Compress:", "JPEG, loses detail");
+    window.get_by_label_contains("JPEG changes the pixels for good");
+    window.get_by_label_contains("JPEG holds whole numbers of 8 bits");
+}
+
+/// Windows would refuse only once everything is written, and other systems would mix the old file with the new one.
+#[test]
+fn an_export_does_not_replace_a_file_that_a_layer_shows() {
+    let (folder, path) = file(|path| test_files::write(path, "ZSTD"));
+    let before = fs::read(&path).unwrap();
+    let mut window = open_export(&path);
+    let again = folder.path().join(".").join("map.tif");
+    export(&mut window, &again);
+    window.get_by_label_contains("is shown as the layer map");
+    assert_eq!(fs::read(&path).unwrap(), before);
+    assert_eq!(names(&folder), ["map.tif"]);
+}
+
+#[test]
+fn an_export_that_is_stopped_or_cut_off_by_closing_leaves_no_trace() {
+    let (folder, path) = file(test_files::write_survey);
+    let mut window = open_export(&path);
+    let before = names(&folder);
+    for is_closing in [false, true] {
+        let context = window.ctx.clone();
+        let order = app(&mut window).export_order().unwrap();
+        let result = folder.path().join("result.tif");
+        app(&mut window).write_export(order, &context, move || Ok(Some(result)));
+        wait(&mut window, "the first pixels", |app| {
+            (app.exporting.export.as_ref()).is_some_and(|export| export.progress.done() > 0.0)
+        });
+        match is_closing {
+            true => app(&mut window).close(),
+            false => {
+                click(&mut window, "Stop the export");
+                wait(&mut window, "the end", is_quiet);
+                assert!(app(&mut window).messages.is_empty());
+            }
+        }
+        assert_eq!(names(&folder), before);
+    }
 }

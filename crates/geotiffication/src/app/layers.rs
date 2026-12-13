@@ -32,6 +32,13 @@ pub enum Action {
     LoadStyle(LayerId),
     /// Gives a layer the style that suits its file, as if nothing had been chosen.
     FirstStyle(LayerId),
+    /// Opens the panel to make a new file from a layer.
+    ShowExport(LayerId),
+    /// Writes the file that the panel describes.
+    Export,
+    StopExport,
+    /// Asks for a file with the polygons to keep of a layer.
+    ChoosePolygons(LayerId),
     /// Finds the ranges of a layer again, in what the map shows now.
     LookAgain(LayerId),
 }
@@ -104,6 +111,7 @@ impl Panel<'_> {
                         ("Zoom to layer", Some(Action::ZoomTo(id))),
                         ("Actual size", Some(Action::ActualSize(id))),
                         ("Style", Some(Action::ShowStyle(id))),
+                        ("Export", Some(Action::ShowExport(id))),
                         ("Move up", up),
                         ("Move down", down),
                         ("Reload", Some(Action::Reload(id))),
@@ -179,10 +187,13 @@ impl Panel<'_> {
                     );
                     ui.horizontal(|ui| {
                         let stop = egui::Button::new("Stop").small();
-                        if ui.add_enabled(!build.is_stopping(), stop).clicked() {
+                        if ui
+                            .add_enabled(!build.progress.is_stopping(), stop)
+                            .clicked()
+                        {
                             self.actions.push(Action::StopBuilding);
                         }
-                        ui.add(egui::ProgressBar::new(build.progress()).show_percentage());
+                        ui.add(egui::ProgressBar::new(build.progress.done()).show_percentage());
                     });
                 }
                 None => {

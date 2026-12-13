@@ -3,7 +3,7 @@
 use eframe::egui::{
     self, Align2, Color32, FontId, Key, Painter, Pos2, Rect, Response, Stroke, Ui, pos2, vec2,
 };
-use geotiffication_core::{Crs, Measure, Ruler, convert_points, crosses_itself};
+use geotiffication_core::{Area, Crs, Measure, Ruler, Shape, convert_points, crosses_itself};
 
 use super::view::View;
 
@@ -11,6 +11,8 @@ use super::view::View;
 pub enum Kind {
     Length,
     Area,
+    /// Two opposite corners.
+    Rectangle,
 }
 
 /// A line or an outline that the user draws.
@@ -43,6 +45,27 @@ impl Measuring {
         self.places.is_empty()
     }
 
+    pub fn is_finished(&self) -> bool {
+        self.is_finished
+    }
+
+    /// What has been drawn, once it is finished and has an inside.
+    pub fn shape(&self) -> Option<Shape> {
+        match (self.kind, &self.places[..]) {
+            _ if !self.is_finished => None,
+            (Kind::Rectangle, &[one, other]) => Some(Shape::Area(Area {
+                west: one.0.min(other.0),
+                south: one.1.min(other.1),
+                east: one.0.max(other.0),
+                north: one.1.max(other.1),
+            })),
+            (Kind::Area, places) if places.len() > 2 => {
+                Some(Shape::Polygons(vec![vec![places.to_vec()]]))
+            }
+            _ => None,
+        }
+    }
+
     /// Takes a click on the map and the keys. Says whether measuring goes on.
     pub fn follow_input(&mut self, ui: &Ui, map: &Response, window: Rect, view: View) -> bool {
         if map.double_clicked() {
@@ -57,6 +80,7 @@ impl Measuring {
                 self.is_finished = false;
             }
             self.places.push(view.to_map(window, pointer));
+            self.is_finished = self.kind == Kind::Rectangle && self.places.len() == 2;
         }
         if ui.memory(|memory| memory.focused().is_some()) {
             return true;
@@ -79,11 +103,14 @@ impl Measuring {
         true
     }
 
-    /// The places so far, and the one under the pointer as long as more are to come.
+    /// The corners so far, with the one under the pointer as long as more are to come.
     fn with_pointer(&self, pointer: Option<(f64, f64)>) -> Vec<(f64, f64)> {
         let mut places = self.places.clone();
         if !self.is_finished && !places.is_empty() {
             places.extend(pointer);
+        }
+        if let (Kind::Rectangle, &[one, other]) = (self.kind, &places[..]) {
+            places = vec![one, (other.0, one.1), other, (one.0, other.1)];
         }
         places
     }
@@ -96,7 +123,7 @@ impl Measuring {
                 length: ruler.length(&places[places.len().saturating_sub(2)..]),
                 crosses_itself: false,
             },
-            Kind::Area => {
+            Kind::Area | Kind::Rectangle => {
                 let outline: Vec<_> = places.iter().chain(places.first()).copied().collect();
                 Measured {
                     whole: ruler.area(&places),
@@ -121,7 +148,7 @@ impl Measuring {
             .map(|&place| view.to_window(window, place))
             .collect();
         let corners = line.len();
-        if self.kind == Kind::Area && corners > 2 {
+        if self.kind != Kind::Length && corners > 2 {
             line.push(line[0]);
         }
         // Dark around light, so that it can be seen on any map.
@@ -130,9 +157,9 @@ impl Measuring {
                 painter.line_segment([side[0], side[1]], Stroke::new(width, colour));
             }
         }
-        for &corner in &line[..self.places.len().min(corners)] {
+        for &place in &self.places {
             painter.circle(
-                corner,
+                view.to_window(window, place),
                 3.5,
                 Color32::WHITE,
                 Stroke::new(1.5, Color32::BLACK),
@@ -189,14 +216,14 @@ pub fn area_text(area: Option<Measure>) -> String {
 pub fn text(kind: Kind, measured: &Measured) -> String {
     match kind {
         Kind::Length => length_text(measured.whole),
-        Kind::Area => area_text(measured.whole),
+        Kind::Area | Kind::Rectangle => area_text(measured.whole),
     }
 }
 
 pub fn show(ui: &mut Ui, measuring: &Measuring, measured: &Measured) {
     let (title, other) = match measuring.kind {
         Kind::Length => ("Length", "Last part"),
-        Kind::Area => ("Area", "Outline"),
+        Kind::Area | Kind::Rectangle => ("Area", "Outline"),
     };
     egui::Grid::new("measured").num_columns(2).show(ui, |ui| {
         ui.strong(title);

@@ -688,6 +688,25 @@ pub fn meaning(path: &Path, band: usize) -> (f64, f64) {
     (band.scale().unwrap_or(1.0), band.offset().unwrap_or(0.0))
 }
 
+/// Replaces what the overviews of the first band hold, which are in the file or beside it.
+pub fn spoil_overviews(path: &Path, value: f64) {
+    let dataset = Dataset::open_ex(
+        path,
+        DatasetOptions {
+            open_flags: GdalOpenFlags::GDAL_OF_UPDATE,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let count = dataset.rasterband(1).unwrap().overview_count().unwrap() as usize;
+    assert!(count > 0);
+    for number in 0..count {
+        let band = dataset.rasterband(1).unwrap();
+        band.overview(number).unwrap().fill(value, None).unwrap();
+    }
+    dataset.close().unwrap();
+}
+
 /// The values of the smallest overview of the first band.
 pub fn smallest_overview(path: &Path) -> Vec<f64> {
     let dataset = Dataset::open(path).unwrap();

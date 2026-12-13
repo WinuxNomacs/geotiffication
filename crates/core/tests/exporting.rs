@@ -390,6 +390,25 @@ fn larger_pixels_are_means_and_those_of_classes_are_not() {
     }
 }
 
+/// They can be old, or made in a way that does not suit.
+#[test]
+fn new_pixels_come_from_the_file_and_not_from_its_overviews() {
+    let (_folder, path) = folder_with(|path| test_files::write_codes(path, 1500, 1200));
+    let options = ConvertOptions {
+        pixel_size: Some(80.0),
+        resampling: Some(Resampling::Average),
+        numbers: Some(Numbers::Float32),
+        ..Default::default()
+    };
+    let (_result, before) = export(&path, &options);
+    let overviews = (Raster::open(&path).unwrap()).build_overviews(false, &mut go_on);
+    assert!(overviews.unwrap().install().unwrap().is_none());
+    test_files::spoil_overviews(&path, 99.0);
+    assert!(test_files::smallest_overview(&path).contains(&99.0));
+    let (_result, after) = export(&path, &options);
+    assert!(read(&before, 1) == read(&after, 1));
+}
+
 /// GDAL's own choice for such overviews would mix the classes.
 #[test]
 fn overviews_of_classes_hold_classes() {
@@ -919,7 +938,8 @@ fn damage_found_halfway_stops_every_kind_of_conversion() {
 
 #[test]
 fn a_computed_result_can_be_stopped_at_any_point() {
-    let (_folder, path) = heights();
+    // Large enough for GDAL to say more than once how far it is.
+    let (_folder, path) = folder_with(|path| test_files::write_codes(path, 1500, 1200));
     let source = Raster::open(&path).unwrap();
     for layout in [Layout::Tiles, Layout::CloudOptimized] {
         let options = ConvertOptions {

@@ -761,7 +761,7 @@ fn choose_value_colours(ui: &mut Ui, values: &mut UniqueValues, palette: Option<
 }
 
 /// Something to choose, with what it is for in front of it.
-fn labelled(ui: &mut Ui, label: &str, show: impl FnOnce(&mut Ui, egui::Id)) {
+pub fn labelled(ui: &mut Ui, label: &str, show: impl FnOnce(&mut Ui, egui::Id)) {
     ui.horizontal(|ui| {
         // All begin in line.
         let start = ui.cursor().left() + 80.0;
@@ -772,7 +772,7 @@ fn labelled(ui: &mut Ui, label: &str, show: impl FnOnce(&mut Ui, egui::Id)) {
 }
 
 /// A list to choose from.
-fn choice(ui: &mut Ui, label: &str, chosen: &str, show: impl FnOnce(&mut Ui)) {
+pub fn choice(ui: &mut Ui, label: &str, chosen: &str, show: impl FnOnce(&mut Ui)) {
     labelled(ui, label, |ui, label| {
         ComboBox::from_id_salt(label)
             .selected_text(chosen)
@@ -802,7 +802,7 @@ fn choose_band(
     });
 }
 
-fn band_name(info: &RasterInfo, number: usize) -> String {
+pub fn band_name(info: &RasterInfo, number: usize) -> String {
     let band = number
         .checked_sub(1)
         .and_then(|index| info.bands.get(index));
