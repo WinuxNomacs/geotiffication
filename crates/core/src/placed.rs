@@ -1,5 +1,6 @@
 use crate::crs::{Conversion, Crs};
 use crate::error::{Error, Result};
+use crate::identify::Pixel;
 use crate::picture::{Look, MAX_DECODED, Picture};
 use crate::raster::{Raster, Window};
 
@@ -164,6 +165,20 @@ impl PlacedRaster {
     /// Whether the file says where it lies. If not, its pixels are counted from 0, 0.
     pub fn has_position(&self) -> bool {
         self.from_pixels != Affine::UNPLACED
+    }
+
+    /// The pixel at a place on the map, as the file stores it. `None` beside the raster.
+    pub fn identify(&self, place: (f64, f64)) -> Result<Option<Pixel>> {
+        let mut place = [place];
+        if let Some(conversion) = &self.to_raster {
+            conversion.convert(&mut place);
+        }
+        let (x, y) = self.to_pixels.apply(place[0]);
+        let info = self.raster.info();
+        if !(x >= 0.0 && y >= 0.0 && x < info.width as f64 && y < info.height as f64) {
+            return Ok(None);
+        }
+        self.raster.pixel(x as usize, y as usize).map(Some)
     }
 
     /// Draws part of the map in `width` by `height` pixels, each with the nearest pixel of the raster, or of an overview

@@ -40,7 +40,7 @@ impl Crs {
         }
     }
 
-    fn reference(&self) -> Result<SpatialRef> {
+    pub(crate) fn reference(&self) -> Result<SpatialRef> {
         let Some(definition) = &self.definition else {
             return Err(Error::new(format!(
                 "the coordinate system {} is incomplete",

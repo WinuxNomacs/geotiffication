@@ -1499,6 +1499,7 @@ dependencies = [
  "flate2",
  "gdal",
  "gdal-sys",
+ "png",
  "tempfile",
  "test-files",
 ]
