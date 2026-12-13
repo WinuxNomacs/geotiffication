@@ -5,11 +5,13 @@
 mod crs;
 mod engine;
 mod error;
+mod picture;
 mod raster;
 
 pub use crs::{Crs, transform_point};
 pub use engine::engine_version;
 pub use error::{Error, Result};
+pub use picture::Picture;
 pub use raster::{BandInfo, MAX_PIXELS_PER_READ, Placement, Raster, RasterInfo, Window};
 
 #[cfg(test)]

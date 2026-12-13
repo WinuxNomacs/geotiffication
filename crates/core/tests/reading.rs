@@ -249,3 +249,18 @@ fn absurd_dimensions_are_refused_before_memory_is_reserved() {
     let error = outcome.unwrap_err().to_string();
     assert!(error.contains("too large"), "{error}");
 }
+
+#[test]
+fn a_picture_runs_from_black_to_white_and_fits_the_size_asked_for() {
+    let (_folder, path) = sample("DEFLATE");
+    let raster = Raster::open(&path).unwrap();
+    let whole = raster.picture(1000).unwrap();
+    assert_eq!((whole.width, whole.height), (WIDTH, HEIGHT));
+    assert_eq!(whole.rgba[..4], [0, 0, 0, 255]);
+    assert_eq!(whole.rgba[whole.rgba.len() - 4..], [255, 255, 255, 255]);
+    let small = raster.picture(30).unwrap();
+    assert_eq!(
+        (small.width, small.height, small.rgba.len()),
+        (30, 20, 30 * 20 * 4)
+    );
+}

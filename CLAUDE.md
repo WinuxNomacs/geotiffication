@@ -7,7 +7,7 @@ Stack: Rust, with GDAL and PROJ linked statically, and egui for the app.
 
 ## State
 
-Phase 1, proving the stack. [upcoming-changes.md](upcoming-changes.md) holds the phases, the stack research, the
+The stack is proven. [upcoming-changes.md](upcoming-changes.md) holds the phases, the stack research, the
 decisions and the results so far.
 
 ## Environment
@@ -33,10 +33,12 @@ docker build -t geotiffication-build:el9 docker/build-el9
 docker run --rm -v "${PWD}:/src:ro" -v geotiffication-cargo-el9:/cache geotiffication-build:el9 cargo nextest run --release --locked
 ```
 
+After a change to the app, use the `check-window` skill: the tests draw without a real window and miss driver crashes.
+
 ## Structure
 
 - `crates/core`: the engine. No GDAL types in its public API.
-- `crates/geotiffication`: the program.
+- `crates/geotiffication`: the program: command line (`main.rs`, `info.rs`) and window (`app.rs`).
 - `crates/gdal-src`: builds GDAL's official release and replaces the crates.io package of that name. To update GDAL,
   change the version and checksum in its `archive.rs`.
 - `crates/test-files`: writes the synthetic GeoTIFFs the tests use.

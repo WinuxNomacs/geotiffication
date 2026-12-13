@@ -3,11 +3,12 @@
 View, edit and analyse GeoTIFF files from one self-contained program: a native desktop app, a command line for
 automation, and an SDK for Rust and then Python, all on the same engine.
 
-**Status: early development.** There are no downloads yet. So far it can describe a GeoTIFF from the command line. The
-design and the order of work are in [upcoming-changes.md](upcoming-changes.md).
+**Status: early development.** There are no downloads yet. So far it can describe a GeoTIFF from the command line
+and show it in a window. The design and the order of work are in [upcoming-changes.md](upcoming-changes.md).
 
 ```
 geotiffication info elevation.tif
+geotiffication view elevation.tif
 ```
 
 ## Build it
