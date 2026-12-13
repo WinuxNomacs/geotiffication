@@ -1,0 +1,205 @@
+use std::ffi::OsString;
+use std::fs::{self, OpenOptions};
+use std::path::{Path, PathBuf};
+
+use tempfile::TempDir;
+
+use crate::error::{Error, Result};
+
+/// Files GDAL keeps beside a GeoTIFF, by what they add to its name. They describe the pixels of that one file.
+const COMPANIONS: [&str; 3] = [".aux.xml", ".msk", ".ovr"];
+
+/// A file being written. It takes its final name only when [`NewFile::finish`] is called, so an interrupted or failed
+/// write leaves whatever was there as it was.
+pub(crate) struct NewFile {
+    /// Lies beside the result, so that moving the file out needs no copying. Deleted with everything in it on drop. Only
+    /// when the program is killed does it stay behind, so its name says what it is.
+    folder: TempDir,
+    unfinished: PathBuf,
+    result: PathBuf,
+    overwrite: bool,
+}
+
+impl NewFile {
+    /// `sources` are the files the result is made from: it can never replace one of them.
+    pub(crate) fn create(result: &Path, sources: &[&Path], overwrite: bool) -> Result<Self> {
+        let mut result = std::path::absolute(result).map_err(cannot)?;
+        // Write to where a link points, rather than replace the link.
+        if fs::symlink_metadata(&result).is_ok_and(|found| found.is_symlink()) {
+            result = fs::canonicalize(&result).map_err(cannot)?;
+        }
+        if result.is_dir() {
+            return Err(Error::new("it is a folder"));
+        }
+        if let Ok(existing) = fs::canonicalize(&result) {
+            for source in sources {
+                if fs::canonicalize(source).is_ok_and(|source| source == existing) {
+                    return Err(Error::new("it is the file being read"));
+                }
+            }
+        }
+        refuse_existing(&result, overwrite)?;
+        let (Some(parent), Some(name)) = (result.parent(), result.file_name()) else {
+            return Err(Error::new("it has no file name"));
+        };
+        if !parent.is_dir() {
+            return Err(Error::new(format!(
+                "there is no folder {}",
+                parent.display()
+            )));
+        }
+        let folder = tempfile::Builder::new()
+            .prefix("geotiffication-unfinished-")
+            .tempdir_in(parent)
+            .map_err(|error| {
+                Error::new(format!("cannot write in {}: {}", parent.display(), error))
+            })?;
+        Ok(NewFile {
+            unfinished: folder.path().join(name),
+            folder,
+            result,
+            overwrite,
+        })
+    }
+
+    /// Where to write for now. No file exists there yet.
+    pub(crate) fn path(&self) -> &Path {
+        &self.unfinished
+    }
+
+    /// Gives the file its name. It must be complete and closed.
+    pub(crate) fn finish(self) -> Result<()> {
+        // On the disk first, then renamed: otherwise a power cut could leave the new name on an empty file.
+        OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&self.unfinished)
+            .and_then(|file| file.sync_all())
+            .map_err(cannot)?;
+        refuse_existing(&self.result, self.overwrite)?;
+        fs::rename(&self.unfinished, &self.result).map_err(cannot)?;
+        for companion in COMPANIONS {
+            let (new, old) = (
+                with_suffix(&self.unfinished, companion),
+                with_suffix(&self.result, companion),
+            );
+            if new.exists() {
+                fs::rename(&new, &old).map_err(cannot)?;
+            } else if old.exists() {
+                // It described the file just replaced.
+                fs::remove_file(&old).map_err(cannot)?;
+            }
+        }
+        #[cfg(unix)]
+        if let Some(parent) = self.result.parent() {
+            // The new name itself. Some network disks refuse this, and the file is complete either way.
+            let _ = fs::File::open(parent).and_then(|folder| folder.sync_all());
+        }
+        // A folder that cannot be removed is litter, not a failed write.
+        let _ = self.folder.close();
+        Ok(())
+    }
+}
+
+fn refuse_existing(result: &Path, overwrite: bool) -> Result<()> {
+    if overwrite {
+        return Ok(());
+    }
+    if result.exists() {
+        return Err(Error::new("it exists already"));
+    }
+    for companion in COMPANIONS {
+        let file = with_suffix(result, companion);
+        if file.exists() {
+            return Err(Error::new(format!(
+                "{} exists already, and would be taken for a part of it",
+                file.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = OsString::from(path);
+    name.push(suffix);
+    name.into()
+}
+
+fn cannot(error: std::io::Error) -> Error {
+    Error::new(error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(folder: &Path) -> Vec<String> {
+        let mut names: Vec<_> = fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn a_file_that_is_not_finished_leaves_no_trace() {
+        let folder = tempfile::tempdir().unwrap();
+        let result = folder.path().join("map.tif");
+        fs::write(&result, "old").unwrap();
+        let new = NewFile::create(&result, &[], true).unwrap();
+        fs::write(new.path(), "half").unwrap();
+        drop(new);
+        assert_eq!(names(folder.path()), ["map.tif"]);
+        assert_eq!(fs::read(&result).unwrap(), b"old");
+    }
+
+    #[test]
+    fn a_finished_file_replaces_the_old_one_and_what_described_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let result = folder.path().join("map.tif");
+        for name in ["map.tif", "map.tif.ovr", "map.tif.aux.xml"] {
+            fs::write(folder.path().join(name), "old").unwrap();
+        }
+        let new = NewFile::create(&result, &[], true).unwrap();
+        fs::write(new.path(), "new").unwrap();
+        fs::write(with_suffix(new.path(), ".aux.xml"), "new").unwrap();
+        new.finish().unwrap();
+        assert_eq!(names(folder.path()), ["map.tif", "map.tif.aux.xml"]);
+        for name in names(folder.path()) {
+            assert_eq!(fs::read(folder.path().join(name)).unwrap(), b"new");
+        }
+    }
+
+    #[test]
+    fn nothing_is_replaced_without_permission() {
+        let folder = tempfile::tempdir().unwrap();
+        let result = folder.path().join("map.tif");
+        let companion = folder.path().join("map.tif.ovr");
+        for existing in [&result, &companion] {
+            // Also when it appears while the new file is being written.
+            let new = NewFile::create(&result, &[], false).unwrap();
+            fs::write(new.path(), "new").unwrap();
+            fs::write(existing, "old").unwrap();
+            assert!(NewFile::create(&result, &[], false).is_err());
+            assert!(new.finish().is_err());
+            assert_eq!(fs::read(existing).unwrap(), b"old");
+            fs::remove_file(existing).unwrap();
+        }
+        assert!(names(folder.path()).is_empty());
+    }
+
+    #[test]
+    fn a_result_is_never_one_of_its_sources() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = folder.path().join("map.tif");
+        fs::write(&source, "source").unwrap();
+        fs::create_dir(folder.path().join("sub")).unwrap();
+        let roundabout = folder.path().join("sub").join("..").join("map.tif");
+        for result in [&source, &roundabout] {
+            assert!(NewFile::create(result, &[&source], true).is_err());
+        }
+        assert_eq!(fs::read(&source).unwrap(), b"source");
+    }
+}

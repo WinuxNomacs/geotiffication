@@ -21,6 +21,6 @@ zstd-sys = { version = "=2.2.0", default-features = false }
 
 [build-dependencies]
 cmake = "=0.1.58"
-flate2 = "=1.1.11"
+flate2.workspace = true
 sha2 = "=0.11.3"
 tar = "=0.4.46"

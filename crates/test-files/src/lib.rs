@@ -143,3 +143,38 @@ pub fn write_multispectral(path: &Path) {
     }
     dataset.close().unwrap();
 }
+
+/// Writes 48 MB of pixels that do not compress, so that converting them takes long enough to interrupt.
+pub fn write_large(path: &Path) {
+    let (width, height) = (6000, 4000);
+    let driver = DriverManager::get_driver_by_name("GTiff").unwrap();
+    let dataset = driver
+        .create_with_band_type::<u16, _>(path, width, height, 1)
+        .unwrap();
+    // A small random number generator (xorshift), the same on every run.
+    let mut state = 1_u32;
+    let values = std::iter::repeat_with(|| {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        state as u16
+    })
+    .take(width * height)
+    .collect();
+    let mut band = dataset.rasterband(1).unwrap();
+    band.write(
+        (0, 0),
+        (width, height),
+        &mut Buffer::new((width, height), values),
+    )
+    .unwrap();
+    dataset.close().unwrap();
+}
+
+/// Spoils some bytes in the middle of the pixels, leaving the description of the file whole.
+pub fn damage_pixels(path: &Path) {
+    let mut bytes = std::fs::read(path).unwrap();
+    let middle = bytes.len() * 3 / 4;
+    bytes[middle..middle + 64].fill(0xff);
+    std::fs::write(path, bytes).unwrap();
+}

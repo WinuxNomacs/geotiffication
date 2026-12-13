@@ -1,26 +1,66 @@
 use std::error::Error;
 use std::fmt::Write as _;
-use std::io::{self, ErrorKind, Write as _};
 use std::path::Path;
 
 use geotiffication_core::{Raster, RasterInfo};
+use serde_json::{Value, json};
 
-pub fn run(file: &Path) -> Result<(), Box<dyn Error>> {
+use crate::output::{self, number};
+
+pub fn run(file: &Path, json: bool) -> Result<(), Box<dyn Error>> {
     let raster = Raster::open(file)?;
-    match io::stdout()
-        .lock()
-        .write_all(describe(raster.info()).as_bytes())
-    {
-        // The reader has seen enough, as with `| head`.
-        Err(error) if error.kind() == ErrorKind::BrokenPipe => Ok(()),
-        outcome => Ok(outcome?),
+    if json {
+        output::print_json(&as_json(raster.info()))
+    } else {
+        output::print(&describe(raster.info()))
     }
+}
+
+/// The names are documented in docs/command-line.md: scripts depend on them.
+fn as_json(info: &RasterInfo) -> Value {
+    let bands: Vec<Value> = info
+        .bands
+        .iter()
+        .enumerate()
+        .map(|(index, band)| {
+            json!({
+                "type": band.data_type,
+                "nodata": band.nodata.map(number),
+                "block_width": band.block_size.0,
+                "block_height": band.block_size.1,
+                "overviews": band.overviews,
+                "opacity": info.opacity_band == Some(index + 1),
+            })
+        })
+        .collect();
+    json!({
+        "file": info.path.display().to_string(),
+        "file_size": info.file_size,
+        "width": info.width,
+        "height": info.height,
+        "compression": info.compression,
+        "crs": info.crs.as_ref().map(|crs| json!({ "name": crs.name, "epsg": crs.epsg })),
+        "placement": info.placement.map(|place| json!({
+            "west": number(place.west),
+            "south": number(place.south),
+            "east": number(place.east),
+            "north": number(place.north),
+            "pixel_width": number(place.pixel_width),
+            "pixel_height": number(place.pixel_height),
+            "centre": place.centre.map(|(longitude, latitude)| json!({
+                "longitude": number(longitude),
+                "latitude": number(latitude),
+            })),
+        })),
+        "bands": bands,
+        "mask": info.has_mask,
+    })
 }
 
 fn describe(info: &RasterInfo) -> String {
     let mut text = String::new();
     let mut line = |label: &str, value: String| {
-        writeln!(text, "{label:<12}{value}").expect("a String takes any text")
+        writeln!(text, "{label:<14}{value}").expect("a String takes any text")
     };
 
     line("File", info.path.display().to_string());

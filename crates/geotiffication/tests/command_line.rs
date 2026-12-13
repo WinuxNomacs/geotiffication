@@ -1,7 +1,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Child, Command, Output};
+use std::time::{Duration, Instant};
 
+use serde_json::{Value, json};
 use tempfile::TempDir;
 use test_files::Hiding;
 
@@ -29,9 +31,10 @@ fn assert_describes_the_sample(output: &Output) {
     let text = stdout(output);
     for expected in [
         "300 x 200 pixels",
-        "Compression ZSTD",
+        "Compression   ZSTD",
         "WGS 84 / UTM zone 31N (EPSG:32631)",
-        "500000, 503000",
+        "West, east    500000, 503000",
+        "South, north  4981000, 4983000",
         "Float32, blocks of 128 x 128, nodata -9999",
         "longitude 3.019029, latitude 44.991443",
     ] {
@@ -46,15 +49,56 @@ fn info_describes_a_file() {
 }
 
 #[test]
+fn info_gives_scripts_the_same_facts_as_json() {
+    let (_folder, path) = sample("sample.tif");
+    let output = geotiffication()
+        .args(["info", "--json"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    let mut found: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let centre = found["placement"]["centre"].take();
+    assert!((centre["longitude"].as_f64().unwrap() - 3.019_029).abs() < 1e-6);
+    assert!((centre["latitude"].as_f64().unwrap() - 44.991_443).abs() < 1e-6);
+    let expected = json!({
+        "file": path.display().to_string(),
+        "file_size": fs::metadata(&path).unwrap().len(),
+        "width": 300,
+        "height": 200,
+        "compression": "ZSTD",
+        "crs": { "name": "WGS 84 / UTM zone 31N", "epsg": 32631 },
+        "placement": {
+            "west": 500000.0,
+            "south": 4981000.0,
+            "east": 503000.0,
+            "north": 4983000.0,
+            "pixel_width": 10.0,
+            "pixel_height": 10.0,
+            "centre": null,
+        },
+        "bands": [{
+            "type": "Float32",
+            "nodata": -9999.0,
+            "block_width": 128,
+            "block_height": 128,
+            "overviews": 0,
+            "opacity": false,
+        }],
+        "mask": false,
+    });
+    assert_eq!(found, expected);
+}
+
+#[test]
 fn info_says_what_makes_pixels_see_through() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("hidden.tif");
     for (hiding, expected) in [
         (
             Hiding::Opacity,
-            "Band 2      UInt16, blocks of 300 x 6, opacity",
+            "Band 2        UInt16, blocks of 300 x 6, opacity",
         ),
-        (Hiding::Mask, "Mask        marks pixels without data"),
+        (Hiding::Mask, "Mask          marks pixels without data"),
     ] {
         test_files::write_half_hidden(&path, hiding);
         let output = geotiffication().arg("info").arg(&path).output().unwrap();
@@ -119,7 +163,7 @@ fn a_file_that_cannot_be_read_gives_one_error_line_and_exit_code_1() {
 fn a_wrong_command_line_gives_exit_code_2() {
     for arguments in [
         &["info"][..],
-        &["nonsense"],
+        &["nonsense", "a.tif"],
         &["info", "a.tif", "--nonsense"],
     ] {
         assert_eq!(
@@ -132,4 +176,194 @@ fn a_wrong_command_line_gives_exit_code_2() {
             Some(2)
         );
     }
+}
+
+fn run(arguments: &[&str], file: &Path) -> Output {
+    geotiffication().args(arguments).arg(file).output().unwrap()
+}
+
+#[test]
+fn stats_describes_each_band_and_gives_the_same_as_json() {
+    let (_folder, path) = sample("sample.tif");
+    // Each pixel is (3x + 7y) / 4, so the last one is the highest and the mean lies halfway.
+    let text = stdout(&run(&["stats"], &path));
+    for expected in [
+        "Band 1\n",
+        "  Pixels with data    60000 of 60000 (100.00%)\n",
+        "  Lowest              0\n",
+        "  Highest             572.5\n",
+    ] {
+        assert!(text.contains(expected), "no {expected:?} in\n{text}");
+    }
+    let found: Value = serde_json::from_slice(&run(&["stats", "--json"], &path).stdout).unwrap();
+    let band = &found["bands"][0];
+    assert_eq!(band["pixels"], 60_000);
+    assert_eq!(band["pixels_with_data"], 60_000);
+    assert_eq!(band["highest"], 572.5);
+    assert!((band["mean"].as_f64().unwrap() - 286.25).abs() < 1e-9);
+    assert!(band["standard_deviation"].as_f64().unwrap() > 0.0);
+}
+
+#[test]
+fn validate_tells_a_script_about_damage_by_its_exit_code() {
+    let (_folder, path) = sample("sample.tif");
+    let output = run(&["validate"], &path);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(stdout(&output), "No damage found in 6 blocks\n");
+
+    test_files::damage_pixels(&path);
+    let output = run(&["validate"], &path);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stdout(&output).starts_with("Damaged: band 1, "));
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(errors.trim_end(), "error: 1 of 6 blocks are damaged");
+
+    let output = run(&["validate", "--json"], &path);
+    assert_eq!(output.status.code(), Some(1));
+    let found: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        (&found["blocks"], &found["damaged"]),
+        (&json!(6), &json!(1))
+    );
+    assert_eq!(found["damage"][0]["band"], 1);
+}
+
+#[test]
+fn convert_writes_what_was_asked_for_and_replaces_nothing_unasked() {
+    let (folder, path) = sample("sample.tif");
+    let result = folder.path().join("result.tif");
+    let convert = |extra: &[&str]| {
+        let mut command = geotiffication();
+        command.arg("convert").args([&path, &result]).args(extra);
+        command.output().unwrap()
+    };
+    let output = convert(&["--compression", "lzw", "--layout", "cog"]);
+    let errors = String::from_utf8_lossy(&output.stderr);
+    // Nothing is printed: progress only appears in a terminal.
+    assert_eq!((output.status.code(), errors.as_ref()), (Some(0), ""));
+    assert_eq!(stdout(&output), "");
+    assert!(stdout(&run(&["info"], &result)).contains("Compression   LZW"));
+
+    assert_eq!(convert(&[]).status.code(), Some(1));
+    assert!(stdout(&run(&["info"], &result)).contains("Compression   LZW"));
+    assert_eq!(convert(&["--overwrite"]).status.code(), Some(0));
+    assert!(stdout(&run(&["info"], &result)).contains("Compression   DEFLATE"));
+}
+
+fn unfinished(folder: &Path) -> Option<PathBuf> {
+    let mut entries = fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().path());
+    entries.find(|path| {
+        path.to_string_lossy()
+            .contains("geotiffication-unfinished-")
+    })
+}
+
+/// Starts converting a large file over an old result, and returns once the writing has begun.
+fn converting(folder: &Path, prepare: fn(&mut Command)) -> Child {
+    let (source, result) = (folder.join("large.tif"), folder.join("result.tif"));
+    test_files::write_large(&source);
+    fs::write(&result, "old").unwrap();
+    let mut command = geotiffication();
+    command
+        .arg("convert")
+        .args([&source, &result])
+        .arg("--overwrite");
+    prepare(&mut command);
+    let mut child = command.spawn().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while unfinished(folder).is_none() {
+        assert!(Instant::now() < deadline, "nothing was written");
+        assert_eq!(child.try_wait().unwrap(), None, "ended before writing");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    child
+}
+
+#[test]
+fn a_killed_program_leaves_the_old_result_and_the_next_run_works() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut child = converting(folder.path(), |_| ());
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let result = folder.path().join("result.tif");
+    assert_eq!(fs::read(&result).unwrap(), b"old");
+    assert!(unfinished(folder.path()).is_some(), "it ended by itself");
+    let output = geotiffication()
+        .arg("convert")
+        .args([&folder.path().join("large.tif"), &result])
+        .arg("--overwrite")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+}
+
+#[test]
+fn ctrl_c_removes_the_unfinished_file_and_gives_exit_code_130() {
+    let folder = tempfile::tempdir().unwrap();
+    let child = converting(folder.path(), in_own_group);
+    interrupt(&child);
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(130));
+    assert_eq!(unfinished(folder.path()), None);
+    let result = folder.path().join("result.tif");
+    assert_eq!(fs::read(result).unwrap(), b"old");
+}
+
+#[cfg(unix)]
+fn in_own_group(_: &mut Command) {}
+
+#[cfg(unix)]
+fn interrupt(child: &Child) {
+    // SAFETY: only sends a signal, to the child this test started and has not yet waited for.
+    assert_eq!(unsafe { libc::kill(child.id() as i32, libc::SIGINT) }, 0);
+}
+
+/// Windows sends console events to a group, which must not be the one the tests run in.
+#[cfg(windows)]
+fn in_own_group(command: &mut Command) {
+    use std::os::windows::process::CommandExt as _;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x200;
+    command.creation_flags(CREATE_NEW_PROCESS_GROUP);
+}
+
+/// Ctrl+Break, which the program treats as Ctrl+C: Windows does not pass Ctrl+C to a single group.
+#[cfg(windows)]
+fn interrupt(child: &Child) {
+    use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, GenerateConsoleCtrlEvent};
+    // SAFETY: only sends an event, to the group of the child this test started and has not yet waited for.
+    let sent = unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, child.id()) };
+    assert_ne!(sent, 0, "{}", std::io::Error::last_os_error());
+}
+
+/// Stands in for a full disk: the system refuses to let any file grow beyond 1 MB.
+#[cfg(unix)]
+#[test]
+fn a_full_disk_is_one_error_line_and_leaves_no_trace() {
+    let folder = tempfile::tempdir().unwrap();
+    let (source, result) = (
+        folder.path().join("large.tif"),
+        folder.path().join("result.tif"),
+    );
+    test_files::write_large(&source);
+    fs::write(&result, "old").unwrap();
+    let output = Command::new("bash")
+        .args([
+            "-c",
+            "trap '' XFSZ; ulimit -f 1024; exec \"$0\" convert \"$1\" \"$2\" --overwrite",
+        ])
+        .arg(env!("CARGO_BIN_EXE_geotiffication"))
+        .args([&source, &result])
+        .output()
+        .unwrap();
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{errors}");
+    assert!(
+        errors.starts_with("error: ") && errors.lines().count() == 1,
+        "{errors}"
+    );
+    assert!(errors.contains("File too large"), "{errors}");
+    assert_eq!(unfinished(folder.path()), None);
+    assert_eq!(fs::read(&result).unwrap(), b"old");
 }

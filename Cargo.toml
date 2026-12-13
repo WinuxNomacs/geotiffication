@@ -19,6 +19,9 @@ eframe = "=0.38.0"
 egui_kittest = { version = "=0.38.0", features = ["wgpu"] }
 windows-sys = { version = "=0.61.2", features = ["Win32_System_Console"] }
 clap = { version = "=4.6.10", features = ["derive", "string"] }
+flate2 = "=1.1.11"
+libc = "=0.2.191"
+serde_json = { version = "=1.0.157", features = ["preserve_order"] }
 tempfile = "=3.27.0"
 
 [patch.crates-io]
