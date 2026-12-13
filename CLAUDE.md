@@ -24,7 +24,8 @@ cargo fmt --all --check
 cargo deny check
 ```
 
-The first build of each profile compiles GDAL and takes minutes; later ones take seconds.
+The first build of each profile compiles GDAL and takes minutes; later ones take seconds. Run it in the background or
+without a time limit, so that it is not cut off.
 
 Linux builds and tests run in a container of the oldest supported system, from PowerShell or bash at the repo root:
 
