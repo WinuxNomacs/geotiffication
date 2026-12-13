@@ -833,6 +833,17 @@ fn a_file_without_data_says_so() {
 }
 
 #[test]
+fn of_complex_numbers_the_real_part_is_shown_and_that_is_said() {
+    let (_folder, path) = file(test_files::write_complex);
+    let mut window = open(&[&path]);
+    click(&mut window, "More for map");
+    click(&mut window, "Style");
+    choose(&mut window, "Range:", "Lowest to highest");
+    assert_eq!(range(&mut window, 0), (3.0, 5.0));
+    window.get_by_label("Of its complex numbers only the real part is shown.");
+}
+
+#[test]
 fn a_range_that_cannot_be_found_leaves_the_old_one_and_says_why() {
     let (_folder, path) = file(|path| test_files::write(path, "ZSTD"));
     let mut window = open(&[&path]);

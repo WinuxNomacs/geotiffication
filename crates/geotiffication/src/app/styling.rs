@@ -210,7 +210,7 @@ impl Styling {
         } else if channels.iter().any(|it| it.is_estimate && follows(it)) {
             note(
                 ui,
-                "An estimate, from overviews or samples: reading every pixel would take too long.",
+                "An estimate, from overviews or samples, since the file is large.",
             );
         }
         let is_complex = |channel: &Channel| {
@@ -287,15 +287,15 @@ impl Styling {
 /// A list to choose from, with what it is for in front of it.
 fn choice(ui: &mut Ui, label: &str, chosen: &str, show: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
-        let label = ui.add_sized(vec2(60.0, 18.0), |ui: &mut Ui| {
-            let layout = egui::Layout::left_to_right(egui::Align::Center);
-            ui.with_layout(layout, |ui| ui.label(label)).inner
-        });
+        // All lists begin in line.
+        let start = ui.cursor().left() + 64.0;
+        let label = ui.label(label);
+        ui.add_space((start - ui.cursor().left()).max(0.0));
         ComboBox::from_id_salt(label.id)
             .selected_text(chosen)
             .width(ui.available_width())
             .truncate()
-            .height(400.0)
+            .height(480.0)
             .show_ui(ui, show)
             .response
             .labelled_by(label.id);

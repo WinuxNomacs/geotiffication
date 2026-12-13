@@ -428,3 +428,40 @@ pub fn write_nothing(path: &Path) {
     band.fill(NODATA, None).unwrap();
     dataset.close().unwrap();
 }
+
+/// Writes two pixels of complex numbers, as radar images have them: 3 + 100i and 5 - 100i.
+pub fn write_complex(path: &Path) {
+    let driver = DriverManager::get_driver_by_name("GTiff").unwrap();
+    let name = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
+    let mut values = [3.0_f64, 100.0, 5.0, -100.0];
+    // The `gdal` crate knows no complex numbers.
+    // SAFETY: the name and the values outlive the calls, and the values are two pixels of two 64-bit numbers.
+    unsafe {
+        let dataset = gdal_sys::GDALCreate(
+            driver.c_driver(),
+            name.as_ptr(),
+            2,
+            1,
+            1,
+            gdal_sys::GDALDataType::GDT_CFloat32,
+            std::ptr::null_mut(),
+        );
+        assert!(!dataset.is_null());
+        let written = gdal_sys::GDALRasterIO(
+            gdal_sys::GDALGetRasterBand(dataset, 1),
+            gdal_sys::GDALRWFlag::GF_Write,
+            0,
+            0,
+            2,
+            1,
+            values.as_mut_ptr().cast(),
+            2,
+            1,
+            gdal_sys::GDALDataType::GDT_CFloat64,
+            0,
+            0,
+        );
+        assert_eq!(written, gdal_sys::CPLErr::CE_None);
+        gdal_sys::GDALClose(dataset);
+    }
+}

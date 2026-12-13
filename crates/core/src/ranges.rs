@@ -5,7 +5,10 @@ use crate::picture::MAX_DECODED;
 use crate::raster::{Raster, Window};
 use crate::style::{Channel, Range, Rule, Style, Within};
 
-/// Enough pixels to find a range in.
+/// A raster of no more pixels than this is read whole.
+const MOST_READ: usize = 4 * 1024 * 1024;
+
+/// The longer side of what is read of a larger one: enough pixels to find a range in.
 const SIDE: usize = 1024;
 
 /// The values of a band that can be seen.
@@ -112,7 +115,8 @@ impl Raster {
 
     fn sample(&self, band: usize, window: Window) -> Result<Sample> {
         let longest = window.width.max(window.height);
-        let reduced = |length: usize| match longest > SIDE {
+        let is_part = window.width.saturating_mul(window.height) > MOST_READ;
+        let reduced = |length: usize| match is_part {
             true => ((length as f64 / longest as f64 * SIDE as f64) as usize).max(1),
             false => length,
         };
@@ -120,7 +124,6 @@ impl Raster {
         if self.decoded_pixels(window, width, height) <= MAX_DECODED
             && let Ok(values) = self.visible_values(band, window, width, height)
         {
-            let is_part = longest > SIDE;
             return Ok(Sample { values, is_part });
         }
         let (mut values, mut any_read, mut problem) = (Vec::new(), false, None);
