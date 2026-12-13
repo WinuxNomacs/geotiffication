@@ -8,7 +8,8 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Up next**
 
-1. Convert and process files, in three parts. Planned with the user, [below](#next-convert-and-process-files)
+1. Convert and process files, parts 2 (coordinates) and 3 (more tools and formats). Planned with the user,
+   [below](#next-convert-and-process-files). Part 1 is done.
 
 **Then, up to the first release**
 
@@ -30,6 +31,10 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Done**
 
+- Convert, part 1 (2026-12-13): the Export panel, and `convert` with an area, polygons, coordinate system, pixel size, bands,
+  kind of number, JPEG and LERC. Code in `crates/core/src` (`convert.rs`, `compute.rs`, `cut.rs`, `numbers.rs`,
+  `translate.rs`), `crates/geotiffication/src/app/exporting.rs` and `crates/geotiffication/src/convert.rs`, tests beside them, in
+  `crates/core/tests/exporting.rs` and in `crates/geotiffication/src/app/tests.rs`, results [below](#results-of-convert-part-1).
 - Styling, part 3 (2026-12-13): finishing, styles kept as files, and the command `picture`. Code in `crates/core/src`
   (`finish.rs`, `style_file.rs`, `picture.rs`), `crates/geotiffication/src/app` (`styling.rs`, `saving.rs`) and
   `crates/geotiffication/src/picture.rs`, tests beside them, in `crates/core/tests/finishing.rs` and in
@@ -145,7 +150,7 @@ number or way of storing. Each tool is in the window and is also a command.
 
 **Build, in three parts, each merged when tested:**
 
-Part 1, export:
+Part 1, export (done):
 
 1. One job in the core library that clips, reprojects, resizes, picks and reorders bands, and changes the kind of number,
    so that pixels are resampled once. `convert` gets the same options, and works as today without them.
@@ -192,6 +197,35 @@ position, coordinate system, kinds of numbers and nodata must be what was asked 
 | The result is a source, or a file that a layer shows | A source is always refused. For another layer's file the message says which |
 
 Each row gets a test that makes it happen.
+
+### Results of convert, part 1
+
+2026-12-13:
+
+- Where pixels keep their values (a copy, an area, other bands) GDAL copies them and every pixel is compared. Everything else is
+  computed by our own loop over parts of the file, from a virtual raster in which GDAL resamples. It gives the same pixels as
+  `gdalwarp` for polygons, Web Mercator, new pixel sizes and the kinds of resampling that were compared.
+- Time and memory for 20,000 x 20,000 pixels of Float32 (933 MB with Deflate), 20 threads, reading the result back included. Other
+  programs were running:
+
+  | Conversion | Time | Most memory |
+  |---|---|---|
+  | Copy | 20 s | 616 MB |
+  | Web Mercator | 24 s | 816 MB |
+  | Web Mercator, cloud-optimized | 42 s | 797 MB |
+  | Pixels 4 times as wide | 13 s | 762 MB |
+  | Int16 | 14 s | 695 MB |
+  | LERC, to 0.01 | 13 s | 714 MB |
+  | Inside a polygon | 12 s | 726 MB |
+
+  GDAL 3.12.2 from rasterio takes 13 s for Web Mercator, without reading the result back.
+- GDAL's warping ignores a mask beside a nodata value, so the mask is given to it as a band of opacity. A file with both a mask and
+  an opacity band is refused on a new grid.
+- A file that is placed by control points can be copied, but not given a new grid.
+- A compressed copy with the same pixels starts even when the disk may be too small, since its size is not known. If the disk
+  fills up, the export fails and leaves nothing behind.
+
+Not checked: the Export panel and its dialogs in a real window on Linux.
 
 ### Checked before planning
 
