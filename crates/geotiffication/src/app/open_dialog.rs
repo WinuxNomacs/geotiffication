@@ -3,14 +3,25 @@ use std::path::PathBuf;
 /// Asks for files with the dialog of the system. An empty list means that the user chose none. Blocks until the dialog
 /// is closed, so it has its own thread.
 pub fn ask(dialog: rfd::FileDialog) -> Result<Vec<PathBuf>, String> {
+    let files = answer(|| dialog.pick_files(), "Drop files on the window instead.")?;
+    Ok(files.unwrap_or_default())
+}
+
+/// Asks for the name of a new file. The dialog itself asks before it lets the user choose one that exists. Blocks too.
+pub fn ask_where_to_save(dialog: rfd::FileDialog) -> Result<Option<PathBuf>, String> {
+    answer(
+        || dialog.save_file(),
+        "It needs a desktop portal or the program zenity.",
+    )
+}
+
+fn answer<T>(ask: impl FnOnce() -> Option<T>, instead: &str) -> Result<Option<T>, String> {
     failure::forget();
-    match dialog.pick_files() {
-        Some(files) => Ok(files),
-        None if failure::has_happened() => Err(
-            "This system has no file dialog to offer. Drop files on the window instead, or name one on the command line."
-                .into(),
-        ),
-        None => Ok(Vec::new()),
+    match ask() {
+        None if failure::has_happened() => Err(format!(
+            "This system has no file dialog to offer. {instead}"
+        )),
+        answer => Ok(answer),
     }
 }
 
@@ -72,6 +83,8 @@ mod tests {
             std::env::set_var("PATH", "/nowhere");
         }
         let message = ask(rfd::FileDialog::new()).unwrap_err();
+        assert!(message.contains("no file dialog"), "{message}");
+        let message = ask_where_to_save(rfd::FileDialog::new()).unwrap_err();
         assert!(message.contains("no file dialog"), "{message}");
     }
 }

@@ -1,10 +1,14 @@
 mod background;
 mod canvas;
+mod identify;
 mod jobs;
 mod layers;
+mod measuring;
 mod open_dialog;
 mod panels;
 mod reader;
+mod saving;
+mod status;
 #[cfg(test)]
 mod tests;
 mod tiles;
@@ -14,13 +18,16 @@ use std::collections::{HashMap, VecDeque};
 use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use eframe::egui::{self, Key, Rect, Ui};
-use geotiffication_core::{Area, Crs, LayerData, LayerId, Look, Map, TemporaryOverviews};
+use geotiffication_core::{Area, Crs, LayerData, LayerId, Look, Map, Ruler, TemporaryOverviews};
 
+use identify::{Asked, Identified};
 use jobs::{Build, Built, Job, Opened, Position};
 use layers::{Action, CrsChoice};
+use measuring::{Measured, Measuring};
 use panels::Panel;
 use reader::{Reader, Source};
 use tiles::{Division, Tiles};
@@ -89,6 +96,24 @@ struct App {
     renaming: layers::Renaming,
     crs_choice: Option<CrsChoice>,
     messages: Vec<String>,
+
+    /// Measures in the coordinate system beside it, which is that of the map in the last frame.
+    ruler: Option<(Option<Crs>, Ruler)>,
+    /// The scale of the view beside it.
+    scale: Option<(View, Option<f64>)>,
+    /// The place on the map under the pointer, in the last frame.
+    pointer: Option<(f64, f64)>,
+    measuring: Option<Measuring>,
+    measured: Option<Measured>,
+    identified: Option<Identified>,
+    saving: Option<Saving>,
+}
+
+struct Saving {
+    /// What to tell the user, or `None` when no file was chosen.
+    job: Job<Result<Option<String>, String>>,
+    /// The user has chosen a file, and it is being written.
+    is_writing: Arc<AtomicBool>,
 }
 
 type Moved = (LayerId, Result<Position, String>);
@@ -144,6 +169,13 @@ impl App {
             renaming: None,
             crs_choice: None,
             messages: Vec::new(),
+            ruler: None,
+            scale: None,
+            pointer: None,
+            measuring: None,
+            measured: None,
+            identified: None,
+            saving: None,
         }
     }
 
@@ -156,8 +188,14 @@ impl App {
         });
         self.waiting.extend(dropped);
         self.receive(&context);
+        self.prepare_ruler();
 
-        let window = ui.max_rect();
+        let bar = egui::Panel::bottom("status")
+            .resizable(false)
+            .exact_size(status::HEIGHT)
+            .show(ui, |ui| ui.max_rect())
+            .inner;
+        let window = ui.available_rect_before_wrap();
         let mut actions = Vec::new();
         let mut panels = std::mem::replace(&mut self.panels, [Panel::new(""), Panel::new("")]);
         panels::show_docked(ui, &mut panels, &mut |index, ui| {
@@ -168,6 +206,11 @@ impl App {
             self.show_panel(index, ui, &mut actions);
         });
         self.panels = panels;
+        // After the map, so that it belongs to the view that is seen.
+        self.show_status(
+            &mut ui.new_child(egui::UiBuilder::new().max_rect(bar)),
+            &mut actions,
+        );
 
         if let Some(mut choice) = self.crs_choice.take()
             && choice.show(&context, &self.map, &mut actions)
@@ -184,7 +227,7 @@ impl App {
 
     fn show_panel(&mut self, index: usize, ui: &mut Ui, actions: &mut Vec<Action>) {
         if index == 1 {
-            ui.weak("Nothing to show yet.");
+            self.show_results(ui);
             return;
         }
         let name = |file: &PathBuf| {
@@ -201,6 +244,53 @@ impl App {
             actions,
         }
         .show(ui);
+    }
+
+    fn show_results(&self, ui: &mut Ui) {
+        let measured = self.measuring.as_ref().zip(self.measured.as_ref());
+        if let Some((measuring, measured)) = measured {
+            measuring::show(ui, measuring, measured);
+        }
+        if let Some(identified) = &self.identified {
+            if measured.is_some() {
+                ui.separator();
+            }
+            identified.show(ui, &self.map);
+        } else if measured.is_none() {
+            let hint = match self.map.layers().is_empty() {
+                true => "Nothing to show yet.",
+                false => "Click on the map to see the values there.",
+            };
+            ui.weak(hint);
+        }
+    }
+
+    fn show_status(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        let ruler = self.ruler.as_ref().map(|(_, ruler)| ruler);
+        let is_known = |(view, _): &(View, Option<f64>)| Some(*view) == self.view;
+        if !self.scale.as_ref().is_some_and(is_known) {
+            let scale = |view| (view, ruler.and_then(|ruler| status::scale(ruler, view)));
+            self.scale = self.view.map(scale);
+        }
+        let status = status::Status {
+            pointer: self.pointer,
+            view: self.view,
+            crs: self.map.crs.as_ref(),
+            ruler,
+            scale: self.scale.and_then(|(_, scale)| scale),
+        };
+        status.show(ui, actions);
+    }
+
+    fn prepare_ruler(&mut self) {
+        let is_ready = (self.ruler.as_ref()).is_some_and(|(crs, _)| *crs == self.map.crs);
+        if !is_ready {
+            let crs = self.map.crs.clone();
+            // A system that is incomplete has no place on the earth: then the map is flat.
+            let ruler = Ruler::new(crs.as_ref()).or_else(|_| Ruler::new(None));
+            self.ruler = ruler.ok().map(|ruler| (crs, ruler));
+            self.scale = None;
+        }
     }
 
     /// Takes in what the threads have finished, and starts what is next.
@@ -222,6 +312,19 @@ impl App {
         self.receive_moved(context);
         self.receive_reloaded(context);
         self.receive_overviews(context);
+        if let Some(identified) = &mut self.identified {
+            identified.receive();
+        }
+        if let Some(saving) = self.saving.take() {
+            match saving.job.result() {
+                None => self.saving = Some(saving),
+                Some(Some(Ok(message))) => self.messages.extend(message),
+                Some(Some(Err(message))) => self.messages.push(message),
+                Some(None) => self
+                    .messages
+                    .push("Saving the picture stopped unexpectedly".into()),
+            }
+        }
 
         if let Some(job) = self.asking.take() {
             match job.result() {
@@ -333,6 +436,13 @@ impl App {
                         self.read_anew(layer);
                     }
                 }
+                if let Some(old) = &old {
+                    if let Some(measuring) = &mut self.measuring {
+                        measuring.move_to(old, &crs);
+                    }
+                    let identified = self.identified.take();
+                    self.identified = identified.and_then(|it| it.moved(old, &crs));
+                }
                 self.view = self.view.and_then(|view| view.moved(&old?, &crs));
                 self.history = History::default();
                 context.request_repaint();
@@ -373,6 +483,9 @@ impl App {
         temporary: Option<Arc<TemporaryOverviews>>,
         context: &egui::Context,
     ) {
+        if let Some(identified) = &mut self.identified {
+            identified.forget(layer);
+        }
         let is_asked = (self.building.as_ref()).is_some_and(|build| build.layer == layer)
             || self.to_build.iter().any(|(next, _)| *next == layer);
         // A layer that has been removed meanwhile.
@@ -481,6 +594,8 @@ impl App {
             self.view = None;
             self.division = None;
             self.history = History::default();
+            self.measuring = None;
+            self.identified = None;
         }
     }
 
@@ -514,6 +629,76 @@ impl App {
             .reduce(|all, extent| all.with(&extent))
     }
 
+    /// The layers that can be seen, from the top down.
+    fn visible(&self) -> impl Iterator<Item = (&geotiffication_core::Layer, &Shown)> {
+        (self.map.layers().iter())
+            .filter(|layer| layer.is_visible && layer.opacity > 0.0)
+            .filter_map(|layer| Some((layer, self.shown.get(&layer.id())?)))
+            .filter(|(_, shown)| shown.position.is_ok())
+    }
+
+    /// Looks up what the files hold at a place on the map.
+    fn identify(&mut self, place: (f64, f64), view: View, context: &egui::Context) {
+        let layers = self.visible().map(|(layer, shown)| Asked {
+            layer: layer.id(),
+            file: shown.file.clone(),
+            overviews: shown.temporary.clone(),
+        });
+        let layers = layers.collect();
+        let degrees = (self.ruler.as_ref()).and_then(|(_, ruler)| ruler.longitude_latitude(place));
+        let text = status::place_text(place, view.scale);
+        let map = self.map.crs.clone();
+        self.identified = Some(Identified::start(
+            context, place, text, degrees, layers, map,
+        ));
+    }
+
+    /// What the map shows now, to be drawn again for a picture.
+    fn order(&self, pixels_per_point: f32) -> Option<saving::Order> {
+        let (area, width, height) = saving::frame(self.view?, self.canvas.size(), pixels_per_point);
+        let mut layers: Vec<_> = self
+            .visible()
+            .map(|(layer, shown)| saving::Part {
+                file: shown.file.clone(),
+                overviews: shown.temporary.clone(),
+                look: shown.look.clone(),
+                opacity: layer.opacity,
+            })
+            .collect();
+        layers.reverse();
+        Some(saving::Order {
+            layers,
+            map: self.map.crs.clone(),
+            area,
+            width,
+            height,
+        })
+    }
+
+    fn save_picture(&mut self, context: &egui::Context, frame: Option<&eframe::Frame>) {
+        let Some(order) = self.order(context.pixels_per_point()) else {
+            return;
+        };
+        let mut dialog = rfd::FileDialog::new()
+            .set_title("Save the map as a picture")
+            .set_file_name("map.png")
+            .add_filter("PNG pictures", &["png"]);
+        if let Some(frame) = frame {
+            dialog = dialog.set_parent(frame);
+        }
+        let is_writing = Arc::new(AtomicBool::new(false));
+        let writing = is_writing.clone();
+        let job = Job::start(context, move || {
+            let Some(chosen) = open_dialog::ask_where_to_save(dialog)? else {
+                return Ok(None);
+            };
+            writing.store(true, Ordering::Relaxed);
+            let (file, overwrite) = saving::png_name(chosen);
+            saving::save(&order, &file, overwrite).map(Some)
+        });
+        self.saving = Some(Saving { job, is_writing });
+    }
+
     fn ask_for_files(&mut self, context: &egui::Context, frame: Option<&eframe::Frame>) {
         if self.asking.is_some() {
             return;
@@ -535,6 +720,11 @@ impl App {
             build.stop();
         }
         self.reader.stop(Duration::from_secs(3));
+        if let Some(saving) = self.saving.take()
+            && saving.is_writing.load(Ordering::Relaxed)
+        {
+            saving.job.wait(Duration::from_secs(5));
+        }
         if let Some(build) = self.building.take() {
             build.job.wait(Duration::from_secs(5));
         }

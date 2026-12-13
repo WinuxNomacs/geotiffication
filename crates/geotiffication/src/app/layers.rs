@@ -59,22 +59,12 @@ impl Panel<'_> {
             return;
         }
         for (place, &id) in ids.iter().enumerate() {
+            if place > 0 {
+                ui.separator();
+            }
             let row = ui.push_id(id, |ui| self.row(ui, place, id)).response;
             self.accept_dropped(ui, &row, place);
-            ui.separator();
         }
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Map:");
-            let crs = match &self.map.crs {
-                Some(crs) => crs.name.as_str(),
-                None => "no coordinate system",
-            };
-            let button = ui.button(crs).on_hover_text("Choose another");
-            name(&button, "Coordinate system of the map");
-            if button.clicked() {
-                self.actions.push(Action::ChooseCrs);
-            }
-        });
     }
 
     fn row(&mut self, ui: &mut Ui, place: usize, id: LayerId) {
@@ -283,7 +273,7 @@ fn note(ui: &mut Ui, text: &str) {
     ui.add(egui::Label::new(RichText::new(text).small()).wrap());
 }
 
-fn warning(ui: &mut Ui, text: &str) {
+pub fn warning(ui: &mut Ui, text: &str) {
     let colour = match ui.visuals().dark_mode {
         true => Color32::from_rgb(255, 180, 90),
         false => Color32::from_rgb(160, 80, 0),

@@ -1,10 +1,12 @@
 //! The map itself, with what lies on top of it.
 
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use eframe::egui::{self, Id, Key, Rect, RichText, Ui, vec2};
 use geotiffication_core::LayerId;
 
+use super::measuring::{Kind, Measuring};
 use super::tiles::{Division, Seen};
 use super::view::View;
 use super::{App, background};
@@ -25,6 +27,7 @@ impl App {
             });
         }
         background::draw(ui.painter(), window, ui.visuals().dark_mode);
+        self.pointer = None;
 
         if self.view.is_none() {
             self.view = (self.everything()).map(|area| View::of(&area, window.size()));
@@ -49,6 +52,7 @@ impl App {
             let seen = self.seen();
             let wanted = self.tiles.draw(&painter, window, view, division, &seen);
             self.reader.want(wanted);
+            self.use_tools(ui, &map, window, view);
         } else {
             self.reader.want(Vec::new());
         }
@@ -67,20 +71,58 @@ impl App {
         }
     }
 
+    /// Clicks on the map measure when a tool for that is chosen, and ask for the values there when none is.
+    fn use_tools(&mut self, ui: &Ui, map: &egui::Response, window: Rect, view: View) {
+        let context = ui.ctx();
+        let painter = ui.painter().with_clip_rect(window);
+        self.pointer = map.hover_pos().map(|pointer| view.to_map(window, pointer));
+        if let Some(measuring) = &mut self.measuring {
+            if map.hovered() {
+                context.set_cursor_icon(egui::CursorIcon::Crosshair);
+            }
+            if !measuring.follow_input(ui, map, window, view) {
+                self.measuring = None;
+            }
+        } else if map.clicked()
+            && let Some(pointer) = map.interact_pointer_pos()
+        {
+            self.identify(view.to_map(window, pointer), view, context);
+        } else if context.input(|input| input.key_pressed(Key::Escape))
+            && context.memory(|memory| memory.focused().is_none())
+        {
+            self.identified = None;
+        }
+        if let Some(identified) = &self.identified {
+            identified.draw(&painter, window, view);
+        }
+        let ruler = self.ruler.as_ref().map(|(_, ruler)| ruler);
+        self.measured = (self.measuring.as_ref().zip(ruler))
+            .map(|(measuring, ruler)| measuring.measured(ruler, self.pointer));
+        if let (Some(measuring), Some(measured)) = (&self.measuring, &self.measured) {
+            let text = super::measuring::text(measuring.kind, measured);
+            measuring.draw(&painter, window, view, self.pointer, &text);
+            if context.input(|input| input.pointer.is_moving() || input.pointer.any_released()) {
+                // The panel with the results was drawn before this.
+                context.request_repaint();
+            }
+        }
+    }
+
     /// The layers to draw, from the bottom up.
     fn seen(&self) -> Vec<Seen> {
-        let seen = |layer: &geotiffication_core::Layer| {
-            Some(Seen {
-                layer: layer.id(),
-                extent: self.position(layer.id())?.extent,
-                opacity: layer.opacity,
-                number: self.shown.get(&layer.id())?.number,
+        let mut seen: Vec<_> = self
+            .visible()
+            .filter_map(|(layer, shown)| {
+                Some(Seen {
+                    layer: layer.id(),
+                    extent: shown.position.as_ref().ok()?.extent,
+                    opacity: layer.opacity,
+                    number: shown.number,
+                })
             })
-        };
-        (self.map.layers().iter().rev())
-            .filter(|layer| layer.is_visible && layer.opacity > 0.0)
-            .filter_map(seen)
-            .collect()
+            .collect();
+        seen.reverse();
+        seen
     }
 
     fn follow_input(&self, ui: &Ui, map: &egui::Response, window: Rect, view: &mut View) {
@@ -151,8 +193,11 @@ impl App {
             .fixed_pos(window.min + vec2(8.0, 8.0))
             .constrain(false)
             .show(context, |ui| {
-                egui::Frame::popup(ui.style())
-                    .show(ui, |ui| ui.horizontal(|ui| self.show_buttons(ui, frame)));
+                // Goes on in another row when the window is narrow.
+                ui.set_max_width((window.width() - 32.0).max(80.0));
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| self.show_buttons(ui, frame))
+                });
             });
     }
 
@@ -201,7 +246,36 @@ impl App {
         {
             self.history.forward(view);
         }
-        if self.moving.is_some() {
+        ui.separator();
+        for (text, kind, hint) in [
+            (
+                "Measure length",
+                Kind::Length,
+                "Click along a line on the map",
+            ),
+            (
+                "Measure area",
+                Kind::Area,
+                "Click around an area on the map",
+            ),
+        ] {
+            let is_chosen = (self.measuring.as_ref()).is_some_and(|it| it.kind == kind);
+            let button = egui::Button::new(text).selected(is_chosen);
+            let button = ui
+                .add_enabled(self.view.is_some(), button)
+                .on_hover_text(hint);
+            if button.clicked() {
+                self.measuring = (!is_chosen).then(|| Measuring::new(kind));
+            }
+        }
+        ui.separator();
+        let can_save = self.view.is_some() && self.saving.is_none();
+        let hint = "Save what the map shows as a PNG file";
+        if button(ui, "Save picture", can_save, hint) {
+            self.save_picture(&context, frame);
+        }
+        let is_writing = |saving: &super::Saving| saving.is_writing.load(Ordering::Relaxed);
+        if self.moving.is_some() || self.saving.as_ref().is_some_and(is_writing) {
             ui.spinner();
         }
     }
