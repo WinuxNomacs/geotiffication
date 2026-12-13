@@ -1,5 +1,6 @@
 use crate::crs::Crs;
 use crate::raster::RasterInfo;
+use crate::style::Style;
 
 /// Layers drawn over each other, in one coordinate system.
 #[derive(Debug, Clone, Default)]
@@ -29,7 +30,13 @@ pub struct Layer {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum LayerData {
-    Raster(Box<RasterInfo>),
+    Raster(Box<RasterLayer>),
+}
+
+#[derive(Debug, Clone)]
+pub struct RasterLayer {
+    pub info: RasterInfo,
+    pub style: Style,
 }
 
 impl Layer {
@@ -41,7 +48,7 @@ impl Layer {
 impl LayerData {
     pub fn crs(&self) -> Option<&Crs> {
         match self {
-            LayerData::Raster(info) => info.crs.as_ref(),
+            LayerData::Raster(raster) => raster.info.crs.as_ref(),
         }
     }
 }
@@ -98,9 +105,10 @@ impl Map {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::style::{Channel, Rule};
 
     fn data(epsg: Option<u32>) -> LayerData {
-        LayerData::Raster(Box::new(RasterInfo {
+        let info = RasterInfo {
             path: "map.tif".into(),
             file_size: 0,
             width: 1,
@@ -111,7 +119,9 @@ mod tests {
             compression: None,
             crs: epsg.map(|code| Crs::from_epsg(code).unwrap()),
             placement: None,
-        }))
+        };
+        let style = Style::grey(Channel::new(1, Rule::USUAL));
+        LayerData::Raster(Box::new(RasterLayer { info, style }))
     }
 
     fn names(map: &Map) -> String {

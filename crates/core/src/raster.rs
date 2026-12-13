@@ -1,6 +1,7 @@
 use std::ffi::{CStr, c_int};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use gdal::errors::GdalError;
 use gdal::raster::{RasterBand, ResampleAlg};
@@ -9,6 +10,7 @@ use gdal::{Dataset, DatasetOptions, GdalOpenFlags, Metadata};
 use crate::crs::{self, Crs};
 use crate::engine;
 use crate::error::{Error, Result, printable};
+use crate::identify::short;
 use crate::overviews::TemporaryOverviews;
 
 /// The most pixels one read returns. Larger areas are read in parts, or at a lower resolution.
@@ -48,6 +50,12 @@ pub struct RasterInfo {
 pub struct BandInfo {
     /// Such as `UInt8` or `Float32`.
     pub data_type: String,
+    /// What the file calls the band.
+    pub name: Option<String>,
+    /// What the file says it shows, such as `Red` or `NIR`.
+    pub role: Option<String>,
+    /// Red, green, blue and opacity for each value, counted from 0.
+    pub palette: Option<Arc<[[u8; 4]]>>,
     /// The value that marks a pixel without data.
     pub nodata: Option<f64>,
     /// The size in pixels of the tiles or strips the band is stored in.
@@ -255,6 +263,9 @@ fn describe(dataset: &Dataset, path: PathBuf, file_size: u64) -> Result<RasterIn
         }
         bands.push(BandInfo {
             data_type: type_name(&band),
+            name: band.description().ok().and_then(|name| short(&name)),
+            role: role(&band),
+            palette: palette(&band),
             nodata: band.no_data_value(),
             block_size: band.block_size(),
             overviews: band.overview_count()?.try_into().unwrap_or(0),
@@ -371,6 +382,31 @@ fn type_name(band: &RasterBand) -> String {
         (!name.is_null()).then(|| CStr::from_ptr(name).to_string_lossy().into_owned())
     };
     name.unwrap_or_else(|| "Unknown".into())
+}
+
+/// The same as [`BandInfo::role`].
+fn role(band: &RasterBand) -> Option<String> {
+    // SAFETY: the handle belongs to `band`, which outlives the call. The name is a constant inside GDAL, or null.
+    unsafe {
+        let role = gdal_sys::GDALGetRasterColorInterpretation(band.c_rasterband());
+        let name = gdal_sys::GDALGetColorInterpretationName(role);
+        (role != gdal_sys::GDALColorInterp::GCI_Undefined && !name.is_null())
+            .then(|| CStr::from_ptr(name).to_string_lossy().into_owned())
+    }
+}
+
+/// The same as [`BandInfo::palette`].
+fn palette(band: &RasterBand) -> Option<Arc<[[u8; 4]]>> {
+    /// As many as a TIFF file can have: one for each value of 16 bits.
+    const MOST: usize = 65_536;
+    let table = band.color_table()?;
+    let level = |part: i16| part.clamp(0, 255) as u8;
+    (0..table.entry_count().min(MOST))
+        .map(|value| {
+            let entry = table.entry_as_rgb(value)?;
+            Some([entry.r, entry.g, entry.b, entry.a].map(level))
+        })
+        .collect()
 }
 
 fn holds_opacity(band: &RasterBand) -> bool {

@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 use geotiffication_core::{
-    Area, Crs, LayerId, Look, OnProgress, PlacedRaster, Raster, RasterInfo, TemporaryOverviews,
+    Area, Crs, LayerId, OnProgress, PlacedRaster, Raster, RasterInfo, Style, TemporaryOverviews,
 };
 
 use super::open_raster;
@@ -79,7 +79,8 @@ impl Position {
 
 pub struct Opened {
     pub info: RasterInfo,
-    pub look: Look,
+    /// The one that was given, with its ranges found again, if it suits the file. Otherwise its first one.
+    pub style: Style,
     /// On the map, or the reason why it has none there.
     pub position: Result<Position, String>,
     pub has_position: bool,
@@ -88,17 +89,20 @@ pub struct Opened {
 }
 
 /// Reads what the window needs to know about a file. `map` is the coordinate system of the map. If it has none, the file
-/// sets it.
+/// sets it. `style` is that of its layer, if there is one already.
 pub fn open(
     file: &Path,
     overviews: Option<&TemporaryOverviews>,
     map: Option<&Crs>,
+    style: Option<&Style>,
 ) -> Result<Opened, String> {
     let raster = open_raster(file, overviews)?;
-    let look = raster
-        .look()
-        .map_err(|error| format!("cannot read {}: {error}", file.display()))?;
     let info = raster.info().clone();
+    let style = match style.filter(|style| style.check(&info).is_ok()) {
+        Some(style) => raster.find_ranges(style),
+        None => raster.first_style(),
+    }
+    .map_err(|error| format!("cannot read {}: {error}", file.display()))?;
     let needs_overviews = raster.needs_overviews();
     let has_old_overviews = overviews.is_none() && raster.has_old_overviews();
     let map = map.or(info.crs.as_ref());
@@ -108,12 +112,30 @@ pub fn open(
     };
     Ok(Opened {
         info,
-        look,
+        style,
         position,
         has_position,
         needs_overviews,
         has_old_overviews,
     })
+}
+
+/// Finds the ranges of a style again. `view` is the part of the map that is seen, for those that follow from it.
+pub fn find_ranges(
+    file: &Path,
+    overviews: Option<&TemporaryOverviews>,
+    map: Option<&Crs>,
+    style: &Style,
+    view: Option<Area>,
+) -> Result<Style, String> {
+    let raster = open_raster(file, overviews)?;
+    match view {
+        None => raster.find_ranges(style),
+        Some(view) => {
+            PlacedRaster::new(raster, map).and_then(|raster| raster.find_ranges(style, view))
+        }
+    }
+    .map_err(|error| format!("cannot read {}: {error}", file.display()))
 }
 
 /// Finds out where a layer lies on a map with another coordinate system.
@@ -153,6 +175,7 @@ impl Build {
         file: PathBuf,
         replace: bool,
         map: Option<Crs>,
+        style: Option<Style>,
         closer: Closer,
     ) -> Self {
         let progress = Arc::new(AtomicU64::new(0));
@@ -179,7 +202,7 @@ impl Build {
                     None
                 }
             };
-            match open(&file, overviews.as_deref(), map.as_ref()) {
+            match open(&file, overviews.as_deref(), map.as_ref(), style.as_ref()) {
                 Ok(opened) => Built::Done {
                     overviews,
                     opened: Box::new(opened),

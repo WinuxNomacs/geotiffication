@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use eframe::egui::{self, Color32, Painter, Pos2, Rect, Stroke, TextureHandle, pos2};
 use geotiffication_core::{Area, LayerId};
 
-use super::reader::{Drawn, TILE, TileKey, Wanted};
+use super::reader::{Drawn, TILE, TileKey, Version, Wanted};
 use super::view::View;
 
 /// Pictures kept in the memory of the graphics card, of 1 MB each. Those in view always are.
@@ -85,7 +85,7 @@ pub struct Seen {
     pub extent: Area,
     pub opacity: f32,
     /// Of the source the layer is drawn from now.
-    pub number: u64,
+    pub version: Version,
 }
 
 #[derive(Default)]
@@ -95,7 +95,7 @@ pub struct Tiles {
 }
 
 struct Tile {
-    number: u64,
+    version: Version,
     picture: Content,
     last_seen: u64,
 }
@@ -129,12 +129,12 @@ impl Tiles {
         self.kept.retain(|key, _| key.layer != layer);
     }
 
-    /// Takes drawn tiles in. `number` says which source a layer is drawn from now, if it still exists.
+    /// Takes drawn tiles in. `version` says which source a layer is drawn from now, if it still exists.
     pub fn take(
         &mut self,
         context: &egui::Context,
         mut next: impl FnMut() -> Option<Drawn>,
-        number: impl Fn(LayerId) -> Option<u64>,
+        version: impl Fn(LayerId) -> Option<Version>,
     ) -> News {
         let mut news = News::default();
         for _ in 0..MOST_TAKEN_AT_ONCE {
@@ -142,7 +142,15 @@ impl Tiles {
                 return news;
             };
             // Drawn from a source that has been replaced, perhaps in another coordinate system.
-            if number(drawn.key.layer) != Some(drawn.number) {
+            if version(drawn.key.layer).is_none_or(|now| now.file != drawn.version.file) {
+                continue;
+            }
+            // A style that has changed again meanwhile is still newer than what is seen. Without it nothing would move while
+            // the user drags a slider.
+            let is_late = |tile: &Tile| {
+                tile.version.file == drawn.version.file && tile.version.style > drawn.version.style
+            };
+            if self.kept.get(&drawn.key).is_some_and(is_late) {
                 continue;
             }
             let picture = match drawn.result {
@@ -165,7 +173,7 @@ impl Tiles {
                 }
             };
             let tile = Tile {
-                number: drawn.number,
+                version: drawn.version,
                 picture,
                 last_seen: self.frame,
             };
@@ -212,7 +220,7 @@ impl Tiles {
                     };
                     let place = on_pixels(painter, window, view, &division.area(level, x, y));
                     let found = self.draw_best(painter, window, view, division, key, place, tint);
-                    if found != Some(seen.number) {
+                    if found != Some(seen.version) {
                         // First what cannot be seen at all, and from the middle outwards.
                         let distance = (place.center() - window.center()).length();
                         let area = division.area(level, x, y);
@@ -231,8 +239,8 @@ impl Tiles {
     }
 
     /// Draws a tile, or else a part of a coarser one, or finer ones in its place. Never two over each other, which would
-    /// show when the layer is half see-through. Returns the number of the source that the tile itself was drawn from, or
-    /// `None` when it has not been drawn yet.
+    /// show when the layer is half see-through. Returns the version of the source that the tile itself was drawn from,
+    /// or `None` when it has not been drawn yet.
     #[expect(clippy::too_many_arguments)]
     fn draw_best(
         &mut self,
@@ -243,11 +251,11 @@ impl Tiles {
         key: TileKey,
         place: Rect,
         tint: Color32,
-    ) -> Option<u64> {
+    ) -> Option<Version> {
         if let Some(tile) = self.kept.get_mut(&key) {
             tile.last_seen = self.frame;
             tile.draw(painter, place, WHOLE, tint);
-            return Some(tile.number);
+            return Some(tile.version);
         }
         for up in 1..=COARSER {
             let coarser = TileKey {
@@ -363,6 +371,48 @@ mod tests {
         assert_eq!(DIVISION.level(19.0), 0);
         assert_eq!(DIVISION.level(20.0), 1);
         assert_eq!(DIVISION.level(4.0), -2);
+    }
+
+    /// Otherwise nothing would change while the user drags a slider, and a slow thread could bring back an old style.
+    #[test]
+    fn a_tile_is_replaced_by_one_in_a_newer_style_only() {
+        use geotiffication_core::{LayerData, Map, Picture, Raster, RasterLayer};
+
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("map.tif");
+        test_files::write(&file, "ZSTD");
+        let raster = Raster::open(&file).unwrap();
+        let (info, style) = (raster.info().clone(), raster.first_style().unwrap());
+        let data = LayerData::Raster(Box::new(RasterLayer { info, style }));
+        let layer = Map::default().add("map", data);
+        let key = TileKey {
+            layer,
+            level: 0,
+            x: 0,
+            y: 0,
+        };
+        let context = egui::Context::default();
+        let mut tiles = Tiles::default();
+        let now = Version { file: 2, style: 9 };
+        let mut take = |file, style| {
+            let picture = Picture {
+                width: 1,
+                height: 1,
+                rgba: vec![255; 4],
+            };
+            let mut drawn = Some(Drawn {
+                key,
+                version: Version { file, style },
+                result: Ok(picture),
+            });
+            tiles.take(&context, || drawn.take(), |_| Some(now));
+            tiles.kept.get(&key).map(|tile| tile.version.style)
+        };
+        assert_eq!(take(1, 1), None, "from the file before");
+        assert_eq!(take(2, 5), Some(5));
+        assert_eq!(take(2, 7), Some(7));
+        assert_eq!(take(2, 6), Some(7));
+        assert_eq!(take(2, 9), Some(9));
     }
 
     #[test]

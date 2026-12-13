@@ -1,8 +1,9 @@
 use crate::crs::{Conversion, Crs};
 use crate::error::{Error, Result};
 use crate::identify::Pixel;
-use crate::picture::{Look, MAX_DECODED, Picture};
+use crate::picture::{MAX_DECODED, Picture};
 use crate::raster::{Raster, Window};
+use crate::style::Style;
 
 /// A rectangle on a map, in the units of its coordinate system.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -181,9 +182,43 @@ impl PlacedRaster {
         self.raster.pixel(x as usize, y as usize).map(Some)
     }
 
+    /// The style with its ranges found again, from the whole file or from what `view` shows of it, as each asks for.
+    pub fn find_ranges(&self, style: &Style, view: Area) -> Result<Style> {
+        self.raster.find_ranges_in(style, Some(self.window(view)))
+    }
+
+    /// The pixels that lie in part of the map, with those around them where another coordinate system bends it.
+    fn window(&self, area: Area) -> Option<Window> {
+        let area = Area {
+            west: area.west.max(self.extent.west),
+            south: area.south.max(self.extent.south),
+            east: area.east.min(self.extent.east),
+            north: area.north.min(self.extent.north),
+        };
+        if !(area.width() > 0.0 && area.height() > 0.0) {
+            return None;
+        }
+        const SIDE: usize = 256;
+        let seen = Area::around(self.net(area, SIDE, SIDE).points.into_iter())?;
+        let info = self.raster.info();
+        let along = |from: f64, to: f64, whole: usize| {
+            let start = from.floor().clamp(0.0, whole as f64) as usize;
+            let end = to.ceil().clamp(0.0, whole as f64) as usize;
+            (end > start).then(|| (start, end - start))
+        };
+        let (x, width) = along(seen.west, seen.east, info.width)?;
+        let (y, height) = along(seen.south, seen.north, info.height)?;
+        Some(Window {
+            x,
+            y,
+            width,
+            height,
+        })
+    }
+
     /// Draws part of the map in `width` by `height` pixels, each with the nearest pixel of the raster, or of an overview
     /// when the raster is finer than the drawing.
-    pub fn draw(&self, look: &Look, area: Area, width: usize, height: usize) -> Result<Drawing> {
+    pub fn draw(&self, style: &Style, area: Area, width: usize, height: usize) -> Result<Drawing> {
         let pixels = width
             .checked_mul(height)
             .filter(|&pixels| pixels > 0 && pixels <= MAX_DRAWING);
@@ -207,7 +242,7 @@ impl PlacedRaster {
             width,
             height,
         };
-        self.draw_part(look, &net, whole, &mut drawing)?;
+        self.draw_part(style, &net, whole, &mut drawing)?;
         Ok(drawing)
     }
 
@@ -236,7 +271,13 @@ impl PlacedRaster {
         Net::new(points, columns, step)
     }
 
-    fn draw_part(&self, look: &Look, net: &Net, part: Window, drawing: &mut Drawing) -> Result<()> {
+    fn draw_part(
+        &self,
+        style: &Style,
+        net: &Net,
+        part: Window,
+        drawing: &mut Drawing,
+    ) -> Result<()> {
         let info = self.raster.info();
         let cells: Vec<Cell> = net.cells(part).collect();
         let corners = cells.iter().flat_map(|cell| cell.corners);
@@ -281,7 +322,7 @@ impl PlacedRaster {
             // Bent so much that most of what would be read is not seen. Smaller parts are bent less.
             if part.width > 4 * STEP && part.height > 4 * STEP && self.to_raster.is_some() {
                 for quarter in quarters(part) {
-                    self.draw_part(look, net, quarter, drawing)?;
+                    self.draw_part(style, net, quarter, drawing)?;
                 }
                 return Ok(());
             }
@@ -291,10 +332,10 @@ impl PlacedRaster {
         let width = window.width.div_ceil(1 << power);
         let height = window.height.div_ceil(1 << power);
         let source = if self.raster.decoded_pixels(window, width, height) <= MAX_DECODED {
-            self.raster.draw_window(look, window, width, height)?
+            self.raster.draw_window(style, window, width, height)?
         } else {
             drawing.is_rough = true;
-            self.raster.draw_roughly(look, window)?
+            self.raster.draw_roughly(style, window)?
         };
         let across = source.width as f64 / window.width as f64;
         let down = source.height as f64 / window.height as f64;

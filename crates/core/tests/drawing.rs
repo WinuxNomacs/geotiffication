@@ -1,15 +1,18 @@
 use std::path::PathBuf;
 
-use geotiffication_core::{Area, Crs, Drawing, Look, PlacedRaster, Raster, convert_points};
+use geotiffication_core::{
+    Area, Channel, Crs, Drawing, PlacedRaster, Range, Raster, Rule, Style, convert_points,
+};
 use tempfile::TempDir;
 use test_files::{HEIGHT, SURVEY_SIDE, WIDTH, value};
 
 /// One grey level for each step of 2.25 in the values that `test_files::write` writes.
-const GREY: Look = Look::Grey {
-    band: 1,
-    low: 0.0,
-    high: 2.25 * 255.0,
-};
+fn grey() -> Style {
+    Style::grey(Channel {
+        range: Range::new(0.0, 2.25 * 255.0),
+        ..Channel::new(1, Rule::Typed)
+    })
+}
 
 const WHOLE: Area = Area {
     west: 500_000.0,
@@ -54,7 +57,7 @@ fn at_actual_size_every_pixel_is_shown_as_it_is() {
             north: WHOLE.north + 200.0,
             ..WHOLE
         };
-        let drawing = raster.draw(&GREY, area, WIDTH + 20, HEIGHT + 20).unwrap();
+        let drawing = raster.draw(&grey(), area, WIDTH + 20, HEIGHT + 20).unwrap();
         assert!(!drawing.is_rough);
         for row in 0..HEIGHT + 20 {
             for column in 0..WIDTH + 20 {
@@ -74,7 +77,7 @@ fn enlarged_pixels_have_sharp_edges_in_the_right_place() {
         east: 501_040.0,
         south: 4_981_960.0,
     };
-    let drawing = placed(&path, None).draw(&GREY, area, 64, 64).unwrap();
+    let drawing = placed(&path, None).draw(&grey(), area, 64, 64).unwrap();
     for (column, row) in [(0, 0), (15, 15), (16, 15), (15, 16), (63, 63)] {
         let pixel = expected(100 + column / 16, 100 + row / 16);
         assert_eq!(level(&drawing, column, row), Some(pixel), "{column}, {row}");
@@ -101,7 +104,7 @@ fn another_coordinate_system_gives_the_picture_that_gdal_warps() {
             east: corner.0 + pixel * SIZE.0 as f64,
             south: corner.1 - pixel * SIZE.1 as f64,
         };
-        let drawing = raster.draw(&GREY, area, SIZE.0, SIZE.1).unwrap();
+        let drawing = raster.draw(&grey(), area, SIZE.0, SIZE.1).unwrap();
         let reference = test_files::warped(&path, epsg, corner, pixel, SIZE);
         let (mut shown, mut only_one) = (0, 0);
         for row in 0..SIZE.1 {
@@ -135,8 +138,8 @@ fn a_raster_without_a_position_is_counted_in_pixels() {
     let extent = raster.extent();
     assert_eq!((extent.west, extent.north), (0.0, 0.0));
     assert_eq!((extent.width(), extent.height()), (300.0, 200.0));
-    let look = raster.raster().look().unwrap();
-    let drawing = raster.draw(&look, extent, WIDTH, HEIGHT).unwrap();
+    let style = raster.raster().first_style().unwrap();
+    let drawing = raster.draw(&style, extent, WIDTH, HEIGHT).unwrap();
     assert_eq!(level(&drawing, WIDTH / 2 - 1, 5), None);
     assert_eq!(level(&drawing, WIDTH / 2, 5), Some(0));
     assert_eq!(level(&drawing, WIDTH / 2 + 1, 5), Some(255));
@@ -156,7 +159,7 @@ fn a_map_of_the_world_can_be_shown_where_the_poles_cannot() {
     };
     assert!((raster.extent().east - EDGE).abs() < 1.0);
     let drawing = raster
-        .draw(&raster.raster().look().unwrap(), area, 256, 256)
+        .draw(&raster.raster().first_style().unwrap(), area, 256, 256)
         .unwrap();
     for row in 0..256 {
         for column in 0..256 {
@@ -170,14 +173,14 @@ fn a_map_of_the_world_can_be_shown_where_the_poles_cannot() {
 fn what_the_map_cannot_hold_is_left_out() {
     let (_folder, path) = file(test_files::write_world);
     let raster = placed(&path, Some(32631));
-    let look = raster.raster().look().unwrap();
+    let style = raster.raster().first_style().unwrap();
     let area = Area {
         west: -2_000_000.0,
         south: 2_000_000.0,
         east: 3_000_000.0,
         north: 7_000_000.0,
     };
-    let drawing = raster.draw(&look, area, 256, 256).unwrap();
+    let drawing = raster.draw(&style, area, 256, 256).unwrap();
     assert_eq!(level(&drawing, 128, 128), Some(128));
     let far = Area {
         west: -3e8,
@@ -185,23 +188,17 @@ fn what_the_map_cannot_hold_is_left_out() {
         east: 3e8,
         north: 3e8,
     };
-    raster.draw(&look, far, 256, 256).unwrap();
+    raster.draw(&style, far, 256, 256).unwrap();
 }
 
 #[test]
 fn a_large_raster_without_overviews_is_drawn_from_samples() {
     let (_folder, path) = file(test_files::write_survey);
     let raster = placed(&path, None);
-    let look = raster.raster().look().unwrap();
-    assert_eq!(
-        look,
-        Look::Grey {
-            band: 1,
-            low: 40.0,
-            high: 200.0
-        }
-    );
-    let drawing = raster.draw(&look, raster.extent(), 512, 512).unwrap();
+    let style = raster.raster().first_style().unwrap();
+    assert_eq!(style.channels()[0].range, Range::new(40.0, 200.0));
+    assert!(style.channels()[0].is_estimate);
+    let drawing = raster.draw(&style, raster.extent(), 512, 512).unwrap();
     assert!(drawing.is_rough);
     assert_eq!(level(&drawing, 60, 60), None);
     assert_eq!(level(&drawing, 60, 400), Some(0));
@@ -217,7 +214,7 @@ fn a_large_raster_without_overviews_is_drawn_from_samples() {
         south: close.north - 200.0 * pixel,
         ..close
     };
-    let drawing = raster.draw(&look, close, 200, 200).unwrap();
+    let drawing = raster.draw(&style, close, 200, 200).unwrap();
     assert!(!drawing.is_rough);
 }
 
@@ -226,13 +223,13 @@ fn absurd_drawings_are_refused() {
     let (_folder, path) = file(|path| test_files::write(path, "ZSTD"));
     let raster = placed(&path, None);
     for (width, height) in [(0, 10), (1_000_000, 1_000_000), (usize::MAX, 2)] {
-        assert!(raster.draw(&GREY, WHOLE, width, height).is_err());
+        assert!(raster.draw(&grey(), WHOLE, width, height).is_err());
     }
     let nothing = Area {
         west: f64::NAN,
         ..WHOLE
     };
-    assert!(raster.draw(&GREY, nothing, 10, 10).is_err());
+    assert!(raster.draw(&grey(), nothing, 10, 10).is_err());
 }
 
 #[test]
@@ -246,25 +243,27 @@ fn points_that_cannot_be_converted_do_not_spoil_the_others() {
     assert!(Crs::from_epsg(999_999).is_err());
 }
 
-/// Without a block that cannot be read, a look is still chosen from the others.
+/// Without a block that cannot be read, a style is still chosen from the others.
 #[test]
 fn the_range_of_a_damaged_file_comes_from_what_can_be_read() {
     let (_folder, path) = file(|path| test_files::write(path, "DEFLATE"));
-    let range = || match Raster::open(&path).unwrap().look().unwrap() {
-        Look::Grey { low, high, .. } => (low, high),
-        colour => panic!("{colour:?}"),
+    let range = || {
+        let style = Raster::open(&path).unwrap().first_style().unwrap();
+        let range = style.channels()[0].range.unwrap();
+        (range.low(), range.high())
     };
     let whole = range();
     test_files::damage_pixels(&path);
     let damaged = range();
-    assert!(damaged.0 >= whole.0 && damaged.1 <= whole.1, "{damaged:?}");
+    let highest = f64::from(value(WIDTH - 1, HEIGHT - 1));
+    assert!(damaged.0 >= 0.0 && damaged.1 <= highest, "{damaged:?}");
     assert!(damaged.1 - damaged.0 > (whole.1 - whole.0) / 2.0);
 
     let bytes = std::fs::read(&path).unwrap();
     std::fs::write(&path, &bytes[..bytes.len() / 10]).unwrap();
     assert!(
         Raster::open(&path)
-            .and_then(|raster| raster.look())
+            .and_then(|raster| raster.first_style())
             .is_err()
     );
 }

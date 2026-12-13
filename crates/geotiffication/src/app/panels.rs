@@ -16,12 +16,16 @@ const DOCKS_WITHIN: f32 = 60.0;
 
 const WIDTH: f32 = 280.0;
 
-/// The room for the menu button at the end of a title.
-const BUTTON_WIDTH: f32 = 32.0;
+/// The room for the buttons at the end of a title.
+const BUTTONS_WIDTH: f32 = 56.0;
 
 pub struct Panel {
     name: &'static str,
     pub place: Place,
+    pub is_open: bool,
+    can_close: bool,
+    /// Drawn in this frame. One that moves is drawn in its new place from the next frame on, never twice in one.
+    is_drawn: bool,
     /// From the corner of the panel to the pointer that moves it.
     held: Option<Vec2>,
 }
@@ -31,7 +35,20 @@ impl Panel {
         Panel {
             name,
             place: Place::Left,
+            is_open: true,
+            can_close: false,
+            is_drawn: false,
             held: None,
+        }
+    }
+
+    /// One that opens on the right when it is needed, and can be closed again.
+    pub fn closed(name: &'static str) -> Self {
+        Panel {
+            place: Place::Right,
+            is_open: false,
+            can_close: true,
+            ..Panel::new(name)
         }
     }
 
@@ -40,8 +57,8 @@ impl Panel {
         let id = Id::unique(("panel", self.name));
         let corner = ui.max_rect().min;
         let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
-        // Without the button at its end. A click alone does not move the panel: only Sense::drag would start at once.
-        let title = bar.with_max_x(bar.right() - BUTTON_WIDTH);
+        // Without the buttons at its end. A click alone does not move the panel: only Sense::drag would start at once.
+        let title = bar.with_max_x(bar.right() - BUTTONS_WIDTH);
         let moved = ui
             .interact(title, id, Sense::click_and_drag())
             .on_hover_cursor(CursorIcon::Grab);
@@ -52,6 +69,11 @@ impl Panel {
         );
         content.add(egui::Label::new(RichText::new(self.name).strong()).selectable(false));
         content.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if self.can_close {
+                let close = ui.button("×");
+                name(&close, &format!("Close the panel {}", self.name));
+                self.is_open &= !close.clicked();
+            }
             let menu = ui.menu_button("...", |ui| {
                 let floating = Place::Floating(window.min + vec2(320.0, 60.0));
                 for (text, place) in [
@@ -61,6 +83,7 @@ impl Panel {
                 ] {
                     if ui.button(text).clicked() {
                         self.place = place;
+                        ui.ctx().request_repaint();
                         ui.close();
                     }
                 }
@@ -109,10 +132,19 @@ fn near_side(window: Rect, pointer: Pos2) -> Option<(Rect, Place)> {
 /// Shows the panels that are docked, one beneath the other, and takes their room from `ui`.
 pub fn show_docked(ui: &mut Ui, panels: &mut [Panel], show: &mut dyn FnMut(usize, &mut Ui)) {
     let window = ui.available_rect_before_wrap();
+    for panel in &mut *panels {
+        panel.is_drawn = false;
+    }
     for side in [Place::Left, Place::Right] {
         let here: Vec<usize> = (0..panels.len())
-            .filter(|&index| panels[index].place == side)
+            .filter(|&index| {
+                let panel = &panels[index];
+                panel.is_open && !panel.is_drawn && panel.place == side
+            })
             .collect();
+        for &index in &here {
+            panels[index].is_drawn = true;
+        }
         if here.is_empty() {
             continue;
         }
@@ -153,7 +185,8 @@ pub fn show_floating(
     show: &mut dyn FnMut(usize, &mut Ui),
 ) {
     for (index, panel) in panels.iter_mut().enumerate() {
-        let Place::Floating(corner) = panel.place else {
+        let is_next = panel.is_open && !panel.is_drawn;
+        let (true, Place::Floating(corner)) = (is_next, panel.place) else {
             continue;
         };
         // The part that can be held stays within reach when the window gets smaller.

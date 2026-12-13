@@ -16,9 +16,12 @@ mod overviews;
 mod parts;
 mod picture;
 mod placed;
+mod ramps;
+mod ranges;
 mod raster;
 mod ruler;
 mod statistics;
+mod style;
 
 pub use convert::{Compression, ConvertOptions, Layout, convert};
 pub use crs::{Crs, convert_points, transform_point};
@@ -27,14 +30,16 @@ pub use engine::engine_version;
 pub use error::{Error, Result};
 pub use identify::{BandValue, Number, Pixel};
 pub use job::OnProgress;
-pub use map::{Layer, LayerData, LayerId, Map};
+pub use map::{Layer, LayerData, LayerId, Map, RasterLayer};
 pub use map_picture::{Drawn, draw_map};
 pub use overviews::{NewOverviews, TemporaryOverviews};
-pub use picture::{Look, Picture};
+pub use picture::Picture;
 pub use placed::{Area, Drawing, PlacedRaster};
+pub use ramps::{Purpose, Ramp};
 pub use raster::{BandInfo, MAX_PIXELS_PER_READ, Placement, Raster, RasterInfo, Window};
 pub use ruler::{Measure, Ruler, crosses_itself};
 pub use statistics::{Statistics, Values};
+pub use style::{Channel, Range, Rule, Style, Within};
 
 #[cfg(test)]
 mod tests {

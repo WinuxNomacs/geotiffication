@@ -138,7 +138,7 @@ fn ask(asked: &Asked, place: (f64, f64), map: Option<&Crs>) -> Result<Option<Pix
 }
 
 fn show_pixel(ui: &mut Ui, pixel: &Pixel, layer: LayerId, data: &LayerData) {
-    let LayerData::Raster(info) = data else {
+    let LayerData::Raster(raster) = data else {
         return;
     };
     if pixel.is_hidden {
@@ -149,7 +149,7 @@ fn show_pixel(ui: &mut Ui, pixel: &Pixel, layer: LayerId, data: &LayerData) {
         .striped(true)
         .show(ui, |ui| {
             for (index, band) in pixel.bands.iter().enumerate() {
-                let is_opacity = info.opacity_band == Some(index + 1);
+                let is_opacity = raster.info.opacity_band == Some(index + 1);
                 ui.label(band_name(index + 1, band, is_opacity));
                 ui.label(value_text(band));
                 ui.end_row();

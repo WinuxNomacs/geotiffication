@@ -216,19 +216,22 @@ pub fn write_empty_giant(path: &Path) {
         .unwrap();
 }
 
+fn class_colours() -> ColorTable<'static> {
+    let mut colours = ColorTable::new(PaletteInterpretation::Rgba);
+    for (class, [r, g, b, a]) in [(10, [0, 90, 200, 255]), (90, [60, 160, 60, 255])] {
+        colours.set_color_entry(class, &ColorEntry::rgba(r, g, b, a));
+    }
+    colours
+}
+
 /// Writes classes with a colour table: 10 in the columns with an even number, 90 in the others.
 pub fn write_classes(path: &Path) {
     let driver = DriverManager::get_driver_by_name("GTiff").unwrap();
     let dataset = driver
         .create_with_band_type::<u8, _>(path, WIDTH, HEIGHT, 1)
         .unwrap();
-    let mut colours = ColorTable::new(PaletteInterpretation::Rgba);
-    for (class, colour) in [(10, [0, 90, 200, 255]), (90, [60, 160, 60, 255])] {
-        let [r, g, b, a] = colour;
-        colours.set_color_entry(class, &ColorEntry::rgba(r, g, b, a));
-    }
     let mut band = dataset.rasterband(1).unwrap();
-    band.set_color_table(&colours);
+    band.set_color_table(&class_colours());
     let values = (0..HEIGHT)
         .flat_map(|_| (0..WIDTH).map(|x| if x % 2 == 0 { 10 } else { 90 }))
         .collect();
@@ -371,5 +374,57 @@ pub fn describe_band(path: &Path) {
     band.set_scale(0.1).unwrap();
     band.set_offset(-20.0).unwrap();
     band.set_description("warmth").unwrap();
+    dataset.close().unwrap();
+}
+
+/// Writes four 16-bit bands in the order of many satellites: blue, green, red and near infrared. A pixel holds 1000 times the
+/// number of its band, and its column.
+pub fn write_satellite(path: &Path) {
+    let driver = DriverManager::get_driver_by_name("GTiff").unwrap();
+    let dataset = driver
+        .create_with_band_type::<u16, _>(path, WIDTH, HEIGHT, 4)
+        .unwrap();
+    for (number, role) in [(1, 5), (2, 4), (3, 3), (4, 20)] {
+        let mut band = dataset.rasterband(number).unwrap();
+        // SAFETY: the handle belongs to `band`, which outlives the call.
+        unsafe { gdal_sys::GDALSetRasterColorInterpretation(band.c_rasterband(), role) };
+        let values = (0..HEIGHT)
+            .flat_map(|_| (0..WIDTH).map(|x| (1000 * number + x) as u16))
+            .collect();
+        let mut values = Buffer::new((WIDTH, HEIGHT), values);
+        band.write((0, 0), (WIDTH, HEIGHT), &mut values).unwrap();
+    }
+    dataset.close().unwrap();
+}
+
+/// Writes the pixels of [`write_classes`] in a raster too large to read whole for one picture, without overviews.
+pub fn write_large_classes(path: &Path) {
+    let options =
+        RasterCreationOptions::from_iter(["TILED=YES", "COMPRESS=DEFLATE", "NUM_THREADS=ALL_CPUS"]);
+    let driver = DriverManager::get_driver_by_name("GTiff").unwrap();
+    let dataset = driver
+        .create_with_band_type_with_options::<u8, _>(path, SURVEY_SIDE, SURVEY_SIDE, 1, &options)
+        .unwrap();
+    let mut band = dataset.rasterband(1).unwrap();
+    band.set_color_table(&class_colours());
+    let rows = 256;
+    for top in (0..SURVEY_SIDE).step_by(rows) {
+        let size = (SURVEY_SIDE, rows);
+        let mut values = Buffer::new(size, [10_u8, 90].repeat(SURVEY_SIDE / 2 * rows));
+        band.write((0, top as isize), size, &mut values).unwrap();
+    }
+    dataset.close().unwrap();
+}
+
+/// Writes a raster in which every pixel holds [`NODATA`].
+pub fn write_nothing(path: &Path) {
+    let driver = DriverManager::get_driver_by_name("GTiff").unwrap();
+    let mut dataset = driver
+        .create_with_band_type::<f32, _>(path, WIDTH, HEIGHT, 1)
+        .unwrap();
+    place(&mut dataset, 10.0, -10.0);
+    let mut band = dataset.rasterband(1).unwrap();
+    band.set_no_data_value(Some(NODATA)).unwrap();
+    band.fill(NODATA, None).unwrap();
     dataset.close().unwrap();
 }

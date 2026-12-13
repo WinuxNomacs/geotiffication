@@ -56,6 +56,8 @@ fn is_quiet(app: &App) -> bool {
         && app.to_build.is_empty()
         && app.reader.is_idle()
         && app.saving.is_none()
+        && app.finding.is_none()
+        && app.to_find.is_empty()
         && !app.identified.as_ref().is_some_and(Identified::is_waiting)
 }
 
@@ -447,14 +449,14 @@ fn a_click_shows_the_values_of_every_visible_layer_there() {
     let (column, row) = (column as usize, row as usize);
     window.get_by_label(&test_files::value(column, row).to_string());
     window.get_by_label(&format!("Column {column}, row {row}"));
-    // That of the world.
-    window.get_by_label("100");
+    // That of the world, and once more in its legend.
+    assert_eq!(window.query_all_by_label("100").count(), 2);
     window.get_by_label("Column 183, row 45");
 
     click(&mut window, "Show world");
     click_map(&mut window, 40.0, -30.0);
     wait(&mut window, "the values", is_quiet);
-    assert!(window.query_by_label("100").is_none());
+    assert_eq!(window.query_all_by_label("100").count(), 1);
     click_map(&mut window, -350.0, 0.0);
     wait(&mut window, "the values", is_quiet);
     window.get_by_label("No layer here.");
@@ -635,4 +637,240 @@ fn closing_the_window_waits_for_a_picture_that_is_being_written() {
     app(&mut window).saving = Some(Saving { job, is_writing });
     app(&mut window).close();
     assert!(is_done.load(Ordering::Relaxed));
+}
+
+fn style(window: &mut Window, place: usize) -> Style {
+    let app = app(window);
+    let layer = app.map.layers()[place].id();
+    app.style(layer).unwrap().clone()
+}
+
+fn range(window: &mut Window, channel: usize) -> (f64, f64) {
+    let range = style(window, 0).channels()[channel].range.unwrap();
+    (range.low(), range.high())
+}
+
+/// Opens the list behind a label and chooses from it.
+fn choose(window: &mut Window, list: &str, entry: &str) {
+    let list = window.get_by_role_and_label(egui::Role::ComboBox, list);
+    list.click();
+    window.run_steps(4);
+    window
+        .get_by_role_and_label(egui::Role::Button, entry)
+        .click();
+    window.run_steps(2);
+    wait(window, "the style", is_quiet);
+}
+
+fn type_into(window: &mut Window, field: usize, text: &str) {
+    let fields: Vec<_> = window.get_all_by_role(egui::Role::TextInput).collect();
+    fields[field].focus();
+    window.step();
+    window.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    window.step();
+    let fields: Vec<_> = window.get_all_by_role(egui::Role::TextInput).collect();
+    fields[field].type_text(text);
+    window.step();
+    window.key_press(Key::Enter);
+    window.run_steps(2);
+    wait(window, "the style", is_quiet);
+}
+
+/// The colour of the top layer in the middle of the map.
+fn colour(window: &mut Window) -> [u8; 4] {
+    let order = app(window).order(1.0).unwrap();
+    let part = order.layers.last().unwrap();
+    let raster = open_raster(&part.file, None).unwrap();
+    let raster = geotiffication_core::PlacedRaster::new(raster, order.map.as_ref()).unwrap();
+    let (width, height) = (order.width, order.height);
+    let drawing = raster.draw(&part.style, order.area, width, height).unwrap();
+    drawing.picture.rgba.as_chunks().0[height / 2 * width + width / 2]
+}
+
+#[test]
+fn the_panel_for_the_style_opens_from_a_layer_and_can_be_closed() {
+    let (_folder, path) = file(|path| test_files::write(path, "ZSTD"));
+    let mut window = open(&[&path]);
+    assert!(window.query_by_label("Layer:").is_none());
+    click(&mut window, "More for map");
+    click(&mut window, "Style");
+    let label = window.get_by_role_and_label(egui::Role::Label, "Layer:");
+    assert!(label.rect().left() > 600.0);
+    click(&mut window, "Close the panel Style");
+    assert!(window.query_by_label("Layer:").is_none());
+}
+
+#[test]
+fn a_band_gets_the_colours_and_the_range_that_are_chosen() {
+    let (_folder, path) = file(|path| test_files::write(path, "ZSTD"));
+    let mut window = open(&[&path]);
+    let tiles_before = app(&mut window).tiles.count();
+    let files_before = app(&mut window).shown.values().next().unwrap().version.file;
+    click(&mut window, "More for map");
+    click(&mut window, "Style");
+    let usual = range(&mut window, 0);
+    let highest = f64::from(test_files::value(
+        test_files::WIDTH - 1,
+        test_files::HEIGHT - 1,
+    ));
+    assert!(usual.0 > 0.0 && usual.1 < highest, "{usual:?}");
+
+    choose(&mut window, "Range:", "Lowest to highest");
+    assert_eq!(range(&mut window, 0), (0.0, highest));
+    let grey = colour(&mut window);
+    assert!(grey[0] == grey[1] && grey[1] == grey[2], "{grey:?}");
+    choose(&mut window, "Colours:", "viridis");
+    let colourful = colour(&mut window);
+    assert!(colourful[0] != colourful[1], "{colourful:?}");
+    click(&mut window, "The other way round");
+    wait(&mut window, "the tiles", is_quiet);
+    assert!(colour(&mut window) != colourful);
+
+    let app = app(&mut window);
+    let shown = app.shown.values().next().unwrap();
+    assert_eq!(
+        shown.version.file, files_before,
+        "the file was opened again"
+    );
+    assert!(app.tiles.count() >= tiles_before && shown.problem.is_none());
+}
+
+#[test]
+fn a_typed_range_counts_once_it_makes_sense() {
+    let (_folder, path) = file(|path| test_files::write(path, "ZSTD"));
+    let mut window = open(&[&path]);
+    click(&mut window, "More for map");
+    click(&mut window, "Style");
+    let before = range(&mut window, 0);
+    type_into(&mut window, 0, "1000");
+    window.get_by_label("The first value has to be the lower one.");
+    assert_eq!(range(&mut window, 0), before);
+    type_into(&mut window, 1, "many");
+    window.get_by_label_contains("Both have to be numbers");
+    assert_eq!(range(&mut window, 0), before);
+    type_into(&mut window, 1, "2000.5");
+    assert_eq!(range(&mut window, 0), (1000.0, 2000.5));
+    assert!(window.query_by_label_contains("have to be").is_none());
+    assert_eq!(
+        style(&mut window, 0).channels()[0].rule,
+        geotiffication_core::Rule::Typed
+    );
+    // It survives loading the file again.
+    let layer = app(&mut window).map.layers()[0].id();
+    let context = window.ctx.clone();
+    app(&mut window).reload(layer, &context);
+    wait(&mut window, "the file", is_quiet);
+    assert_eq!(range(&mut window, 0), (1000.0, 2000.5));
+}
+
+#[test]
+fn a_range_from_the_view_stays_until_it_is_asked_for_again() {
+    let (_folder, path) = file(|path| test_files::write(path, "ZSTD"));
+    let mut window = open(&[&path]);
+    click(&mut window, "More for map");
+    click(&mut window, "Style");
+    choose(&mut window, "Range:", "Lowest to highest");
+    let whole = range(&mut window, 0);
+    click(&mut window, "Actual size");
+    app(&mut window).view.as_mut().unwrap().scale /= 10.0;
+    click(&mut window, "In what the map shows");
+    wait(&mut window, "the range", is_quiet);
+    let seen = range(&mut window, 0);
+    assert!(seen.0 > whole.0 && seen.1 < whole.1, "{seen:?}");
+    app(&mut window).view.as_mut().unwrap().centre.0 += 300.0;
+    window.run_steps(3);
+    wait(&mut window, "the tiles", is_quiet);
+    assert_eq!(range(&mut window, 0), seen);
+    click(&mut window, "Look again");
+    wait(&mut window, "the range", is_quiet);
+    assert!(range(&mut window, 0).0 > seen.0);
+
+    app(&mut window).view.as_mut().unwrap().centre.0 += 1e6;
+    window.run_steps(2);
+    click(&mut window, "Look again");
+    wait(&mut window, "the range", is_quiet);
+    window.get_by_label_contains("no pixels with data of this layer");
+}
+
+#[test]
+fn a_satellite_image_opens_in_colour_and_can_show_other_bands() {
+    let (_folder, path) = file(test_files::write_satellite);
+    let mut window = open(&[&path]);
+    window.get_by_label("Bands 3, 2 and 1 as red, green and blue");
+    click(&mut window, "More for map");
+    click(&mut window, "Style");
+    choose(&mut window, "Red:", "4: NIR");
+    window.get_by_label("Bands 4, 2 and 1 as red, green and blue");
+    assert!((range(&mut window, 0).0 - 4005.98).abs() < 1e-6);
+    assert!((range(&mut window, 1).0 - 2005.98).abs() < 1e-6);
+    choose(&mut window, "Show as:", "One band");
+    assert_eq!(style(&mut window, 0).channels()[0].band, 4);
+}
+
+#[test]
+fn a_palette_is_listed_with_its_layer() {
+    let (_folder, path) = file(test_files::write_classes);
+    let mut window = open(&[&path]);
+    window.get_by_label("2 colours");
+    window.get_by_label("10");
+    window.get_by_label("90");
+    click(&mut window, "More for map");
+    click(&mut window, "Style");
+    choose(&mut window, "Show as:", "One band");
+    assert_eq!(range(&mut window, 0), (10.0, 90.0));
+    assert!(window.query_by_label("2 colours").is_none());
+    choose(&mut window, "Show as:", "The palette of the file");
+    window.get_by_label("2 colours");
+}
+
+#[test]
+fn a_file_without_data_says_so() {
+    let (_folder, path) = file(test_files::write_nothing);
+    let mut window = open(&[&path]);
+    click(&mut window, "More for map");
+    click(&mut window, "Style");
+    window.get_by_label("The file has no pixels with data.");
+}
+
+#[test]
+fn a_range_that_cannot_be_found_leaves_the_old_one_and_says_why() {
+    let (_folder, path) = file(|path| test_files::write(path, "ZSTD"));
+    let mut window = open(&[&path]);
+    click(&mut window, "More for map");
+    click(&mut window, "Style");
+    let before = range(&mut window, 0);
+    let shown = app(&mut window).shown.values_mut().next().unwrap();
+    shown.file = path.with_file_name("gone.tif");
+    choose(&mut window, "Range:", "Lowest to highest");
+    assert_eq!(range(&mut window, 0), before);
+    window.get_by_label_contains("cannot open");
+}
+
+/// The overviews are made from what the file holds, and a style that the user has chosen meanwhile is kept.
+#[test]
+fn a_style_survives_the_building_of_overviews() {
+    let (_folder, path) = file(test_files::write_survey);
+    let mut window = window();
+    app(&mut window).waiting.push_back(path);
+    wait(&mut window, "the first overviews", |app| {
+        app.building.is_some()
+    });
+    let layer = app(&mut window).map.layers()[0].id();
+    let mut chosen = style(&mut window, 0);
+    if let Style::Ramp { ramp, channel, .. } = &mut chosen {
+        *ramp = geotiffication_core::Ramp::Batlow;
+        channel.rule = geotiffication_core::Rule::Extremes;
+    }
+    app(&mut window).change_style(layer, chosen);
+    assert!(
+        app(&mut window).building.is_some(),
+        "too late to see anything"
+    );
+    wait(&mut window, "the overviews", is_quiet);
+    let Style::Ramp { channel, ramp, .. } = style(&mut window, 0) else {
+        panic!("another kind");
+    };
+    assert_eq!(ramp, geotiffication_core::Ramp::Batlow);
+    assert_eq!(channel.rule, geotiffication_core::Rule::Extremes);
+    assert_eq!(range(&mut window, 0), (40.0, 200.0));
 }

@@ -3,12 +3,14 @@ mod canvas;
 mod identify;
 mod jobs;
 mod layers;
+mod legend;
 mod measuring;
 mod open_dialog;
 mod panels;
 mod reader;
 mod saving;
 mod status;
+mod styling;
 #[cfg(test)]
 mod tests;
 mod tiles;
@@ -22,14 +24,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use eframe::egui::{self, Key, Rect, Ui};
-use geotiffication_core::{Area, Crs, LayerData, LayerId, Look, Map, Ruler, TemporaryOverviews};
+use geotiffication_core::{
+    Area, Channel, Crs, LayerData, LayerId, Map, RasterLayer, Ruler, Style, TemporaryOverviews,
+    Within,
+};
 
 use identify::{Asked, Identified};
 use jobs::{Build, Built, Job, Opened, Position};
 use layers::{Action, CrsChoice};
 use measuring::{Measured, Measuring};
 use panels::Panel;
-use reader::{Reader, Source};
+use reader::{Reader, Source, Version};
+use styling::Styling;
 use tiles::{Division, Tiles};
 use view::{History, View};
 
@@ -92,7 +98,11 @@ struct App {
     building: Option<Build>,
     moving: Option<(Crs, Job<Vec<Moved>>)>,
 
-    panels: [Panel; 2],
+    panels: [Panel; 3],
+    styling: Styling,
+    /// The layer whose ranges are being found, and those that are next, with the part of the map that was seen.
+    finding: Option<(LayerId, Job<Result<Style, String>>)>,
+    to_find: VecDeque<(LayerId, Option<Area>)>,
     renaming: layers::Renaming,
     crs_choice: Option<CrsChoice>,
     messages: Vec<String>,
@@ -120,7 +130,6 @@ type Moved = (LayerId, Result<Position, String>);
 
 struct Shown {
     file: PathBuf,
-    look: Look,
     /// Overviews that could not be kept beside the file.
     temporary: Option<Arc<TemporaryOverviews>>,
     overviews: Overviews,
@@ -129,7 +138,7 @@ struct Shown {
     has_crs: bool,
     has_wide_blocks: bool,
     /// Of the source that the reader has now.
-    number: u64,
+    version: Version,
     problem: Option<String>,
 }
 
@@ -165,7 +174,14 @@ impl App {
             to_build: VecDeque::new(),
             building: None,
             moving: None,
-            panels: [Panel::new("Layers"), Panel::new("Results")],
+            panels: [
+                Panel::new("Layers"),
+                Panel::new("Results"),
+                Panel::closed("Style"),
+            ],
+            styling: Styling::default(),
+            finding: None,
+            to_find: VecDeque::new(),
             renaming: None,
             crs_choice: None,
             messages: Vec::new(),
@@ -197,7 +213,7 @@ impl App {
             .inner;
         let window = ui.available_rect_before_wrap();
         let mut actions = Vec::new();
-        let mut panels = std::mem::replace(&mut self.panels, [Panel::new(""), Panel::new("")]);
+        let mut panels = std::mem::replace(&mut self.panels, [""; 3].map(Panel::new));
         panels::show_docked(ui, &mut panels, &mut |index, ui| {
             self.show_panel(index, ui, &mut actions);
         });
@@ -226,9 +242,16 @@ impl App {
     }
 
     fn show_panel(&mut self, index: usize, ui: &mut Ui, actions: &mut Vec<Action>) {
-        if index == 1 {
-            self.show_results(ui);
-            return;
+        match index {
+            1 => return self.show_results(ui),
+            2 => {
+                let finding = self.finding.iter().map(|(layer, _)| layer);
+                let finding: Vec<_> = finding
+                    .chain(self.to_find.iter().map(|(it, _)| it))
+                    .collect();
+                return self.styling.show(ui, &self.map, &finding, actions);
+            }
+            _ => {}
         }
         let name = |file: &PathBuf| {
             let name = file.file_name().unwrap_or_default();
@@ -298,7 +321,7 @@ impl App {
         let news = self.tiles.take(
             context,
             || self.reader.next_drawn(),
-            |layer| self.shown.get(&layer).map(|shown| shown.number),
+            |layer| self.shown.get(&layer).map(|shown| shown.version),
         );
         for (layer, problem) in news.problems {
             if let Some(shown) = self.shown.get_mut(&layer) {
@@ -312,6 +335,7 @@ impl App {
         self.receive_moved(context);
         self.receive_reloaded(context);
         self.receive_overviews(context);
+        self.receive_ranges(context);
         if let Some(identified) = &mut self.identified {
             identified.receive();
         }
@@ -352,7 +376,7 @@ impl App {
             && let Some(file) = self.waiting.pop_front()
         {
             let (path, map) = (file.clone(), self.map.crs.clone());
-            let job = Job::start(context, move || jobs::open(&path, None, map.as_ref()));
+            let job = Job::start(context, move || jobs::open(&path, None, map.as_ref(), None));
             self.opening = Some((file, job));
         }
     }
@@ -402,8 +426,9 @@ impl App {
         {
             if let Some(shown) = self.shown.get(&layer) {
                 let (file, map) = (shown.file.clone(), self.map.crs.clone());
+                let style = self.style(layer).cloned();
                 let closer = self.reader.closer();
-                let build = Build::start(context, layer, file, replace, map, closer);
+                let build = Build::start(context, layer, file, replace, map, style, closer);
                 self.building = Some(build);
             }
         }
@@ -452,20 +477,20 @@ impl App {
 
     /// Adds a file that has been opened as a layer.
     fn add(&mut self, opened: Opened, context: &egui::Context) {
-        let info = opened.info.clone();
+        let (info, style) = (opened.info.clone(), opened.style.clone());
         let file = info.path.clone();
         let name = file.file_stem().unwrap_or_default().to_string_lossy();
-        let layer = self.map.add(name, LayerData::Raster(Box::new(info)));
+        let data = LayerData::Raster(Box::new(RasterLayer { info, style }));
+        let layer = self.map.add(name, data);
         let shown = Shown {
             file,
-            look: opened.look.clone(),
             temporary: None,
             overviews: Overviews::Fine,
             position: opened.position.clone(),
             has_position: true,
             has_crs: true,
             has_wide_blocks: false,
-            number: 0,
+            version: Version { file: 0, style: 0 },
             problem: None,
         };
         self.shown.insert(layer, shown);
@@ -492,7 +517,6 @@ impl App {
         let Some(shown) = self.shown.get_mut(&layer) else {
             return;
         };
-        shown.look = opened.look;
         shown.position = opened.position;
         shown.has_position = opened.has_position;
         shown.has_crs = opened.info.crs.is_some();
@@ -512,25 +536,45 @@ impl App {
             _ => Overviews::Missing("the file has none".into()),
         };
         shown.temporary = temporary;
-        if let Some(layer) = self.map.layer_mut(layer) {
-            layer.data = LayerData::Raster(Box::new(opened.info));
+        if let Some(LayerData::Raster(raster)) = self.map.layer_mut(layer).map(|it| &mut it.data) {
+            raster.info = opened.info;
+            if let Err(error) = raster.style.check(&raster.info) {
+                let file = raster.info.path.display();
+                (self.messages).push(format!("{file} is shown in its first style again: {error}"));
+                raster.style = opened.style;
+            } else if !raster.style.take_ranges(&opened.style) {
+                // It has changed since the file was asked.
+                self.to_find.push_back((layer, None));
+            }
         }
         self.read_anew(layer);
         context.request_repaint();
     }
 
-    /// Has the reader draw a layer again, from what is known about it now.
+    /// Has the reader open the file of a layer again and draw it, from what is known about it now.
     fn read_anew(&mut self, layer: LayerId) {
+        self.last_number += 1;
+        if let Some(shown) = self.shown.get_mut(&layer) {
+            shown.version.file = self.last_number;
+        }
+        self.draw_anew(layer);
+    }
+
+    /// Has the reader draw a layer again in the style it has now.
+    fn draw_anew(&mut self, layer: LayerId) {
+        let Some(style) = self.style(layer).cloned() else {
+            return;
+        };
         let Some(shown) = self.shown.get_mut(&layer) else {
             return;
         };
         self.last_number += 1;
-        shown.number = self.last_number;
+        shown.version.style = self.last_number;
         let source = shown.position.is_ok().then(|| Source {
-            number: shown.number,
+            version: shown.version,
             file: shown.file.clone(),
             overviews: shown.temporary.clone(),
-            look: shown.look.clone(),
+            style,
             map: self.map.crs.clone(),
             has_wide_blocks: shown.has_wide_blocks,
         });
@@ -563,6 +607,12 @@ impl App {
             Action::GiveUpOpening => self.opening = None,
             Action::ChooseCrs => self.crs_choice = Some(CrsChoice::new(&self.map)),
             Action::UseCrs(crs) => self.change_crs(crs, context),
+            Action::ShowStyle(layer) => {
+                self.styling.layer = Some(layer);
+                self.panels[2].is_open = true;
+            }
+            Action::ChangeStyle(layer, style) => self.change_style(layer, style),
+            Action::LookAgain(layer) => self.find_ranges(layer),
         }
         context.request_repaint();
     }
@@ -572,9 +622,9 @@ impl App {
             return;
         };
         let (file, temporary) = (shown.file.clone(), shown.temporary.clone());
-        let map = self.map.crs.clone();
+        let (map, style) = (self.map.crs.clone(), self.style(layer).cloned());
         let job = Job::start(context, move || {
-            jobs::open(&file, temporary.as_deref(), map.as_ref())
+            jobs::open(&file, temporary.as_deref(), map.as_ref(), style.as_ref())
         });
         self.reloading.retain(|(other, _)| *other != layer);
         self.reloading.push((layer, job));
@@ -587,6 +637,14 @@ impl App {
         self.tiles.remove(layer);
         self.to_build.retain(|(other, _)| *other != layer);
         self.reloading.retain(|(other, _)| *other != layer);
+        self.to_find.retain(|(other, _)| *other != layer);
+        if self
+            .finding
+            .as_ref()
+            .is_some_and(|(other, _)| *other == layer)
+        {
+            self.finding = None;
+        }
         if let Some(build) = self.building.as_ref().filter(|build| build.layer == layer) {
             build.stop();
         }
@@ -615,6 +673,85 @@ impl App {
             };
         let job = Job::start(context, move || layers.into_iter().map(place).collect());
         self.moving = Some((crs, job));
+    }
+
+    fn style(&self, layer: LayerId) -> Option<&Style> {
+        match &self.map.layer(layer)?.data {
+            LayerData::Raster(raster) => Some(&raster.style),
+            _ => None,
+        }
+    }
+
+    fn set_style(&mut self, layer: LayerId, style: Style) {
+        if let Some(LayerData::Raster(raster)) = self.map.layer_mut(layer).map(|it| &mut it.data) {
+            raster.style = style;
+        }
+    }
+
+    /// Draws a layer in another style, once the ranges that it asks for have been found.
+    fn change_style(&mut self, layer: LayerId, mut style: Style) {
+        let Some(before) = self.style(layer) else {
+            return;
+        };
+        let has_ranges = style.take_ranges(before);
+        self.set_style(layer, style);
+        match has_ranges {
+            true => self.draw_anew(layer),
+            false => self.find_ranges(layer),
+        }
+    }
+
+    fn find_ranges(&mut self, layer: LayerId) {
+        self.to_find.retain(|(other, _)| *other != layer);
+        let view = self.view.map(|view| view.area(self.canvas));
+        self.to_find.push_back((layer, view));
+    }
+
+    /// One layer after the other, and each in the style it has by then: the user may be dragging a slider.
+    fn receive_ranges(&mut self, context: &egui::Context) {
+        if let Some((layer, job)) = self.finding.take() {
+            match job.result() {
+                None => self.finding = Some((layer, job)),
+                Some(result) => {
+                    let result = result
+                        .unwrap_or_else(|| Err("Finding the range stopped unexpectedly".into()));
+                    match (result, self.style(layer).cloned()) {
+                        (Ok(found), Some(mut style)) => {
+                            let is_next = self.to_find.iter().any(|(next, _)| *next == layer);
+                            if !style.take_ranges(&found) && !is_next {
+                                self.find_ranges(layer);
+                            }
+                            self.set_style(layer, style);
+                        }
+                        (Err(problem), _) => {
+                            if let Some(shown) = self.shown.get_mut(&layer) {
+                                shown.problem = Some(problem);
+                            }
+                        }
+                        _ => {}
+                    }
+                    self.draw_anew(layer);
+                    context.request_repaint();
+                }
+            }
+        }
+        while self.finding.is_none()
+            && let Some((layer, view)) = self.to_find.pop_front()
+        {
+            let (Some(shown), Some(style)) = (self.shown.get(&layer), self.style(layer).cloned())
+            else {
+                continue;
+            };
+            let (file, overviews) = (shown.file.clone(), shown.temporary.clone());
+            let map = self.map.crs.clone();
+            // Without its place on the map, which not every layer has, when that does not matter.
+            let is_seen = |channel: &Channel| channel.within == Within::View;
+            let view = view.filter(|_| style.channels().iter().any(is_seen));
+            let job = Job::start(context, move || {
+                jobs::find_ranges(&file, overviews.as_deref(), map.as_ref(), &style, view)
+            });
+            self.finding = Some((layer, job));
+        }
     }
 
     fn position(&self, layer: LayerId) -> Option<Position> {
@@ -658,11 +795,13 @@ impl App {
         let (area, width, height) = saving::frame(self.view?, self.canvas.size(), pixels_per_point);
         let mut layers: Vec<_> = self
             .visible()
-            .map(|(layer, shown)| saving::Part {
-                file: shown.file.clone(),
-                overviews: shown.temporary.clone(),
-                look: shown.look.clone(),
-                opacity: layer.opacity,
+            .filter_map(|(layer, shown)| {
+                Some(saving::Part {
+                    file: shown.file.clone(),
+                    overviews: shown.temporary.clone(),
+                    style: self.style(layer.id())?.clone(),
+                    opacity: layer.opacity,
+                })
             })
             .collect();
         layers.reverse();
