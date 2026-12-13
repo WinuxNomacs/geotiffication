@@ -885,3 +885,190 @@ fn a_style_survives_the_building_of_overviews() {
     assert_eq!(channel.rule, geotiffication_core::Rule::Extremes);
     assert_eq!(range(&mut window, 0), (40.0, 200.0));
 }
+
+fn open_styled(path: &Path) -> Window {
+    let mut window = open(&[path]);
+    click(&mut window, "More for map");
+    click(&mut window, "Style");
+    window
+}
+
+fn classes(window: &mut Window) -> geotiffication_core::Classes {
+    match style(window, 0) {
+        Style::Classes(classes) => classes,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn values(window: &mut Window) -> geotiffication_core::UniqueValues {
+    match style(window, 0) {
+        Style::Values(values) => values,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Types into a field that shows a number until it is clicked.
+fn type_number(window: &mut Window, label: &str, text: &str) {
+    window
+        .get_by_role_and_label(egui::Role::SpinButton, label)
+        .click();
+    window.run_steps(2);
+    window.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    window.event(egui::Event::Text(text.into()));
+    window.step();
+    window.key_press(Key::Enter);
+    window.run_steps(2);
+    wait(window, "the style", is_quiet);
+}
+
+#[test]
+fn a_band_can_be_shown_in_classes() {
+    let (_folder, path) = file(|path| test_files::write(path, "ZSTD"));
+    let mut window = open_styled(&path);
+    choose(&mut window, "Show as:", "Classes");
+    // From 0 to 572.5.
+    assert_eq!(classes(&mut window).limits(), [114.5, 229.0, 343.5, 458.0]);
+    window.get_by_label("5 classes");
+    window.get_by_label("114.5 to 229");
+    assert_eq!(
+        colour(&mut window),
+        classes(&mut window).classes()[2].colour
+    );
+
+    type_number(&mut window, "Classes:", "2");
+    assert_eq!(classes(&mut window).limits(), [286.25]);
+    choose(&mut window, "Limits:", "Equal numbers of pixels");
+    let half = classes(&mut window).limits()[0];
+    assert!((half - 286.25).abs() < 1.0, "{half}");
+
+    let before = colour(&mut window);
+    choose(&mut window, "Colours:", "magma");
+    assert_ne!(colour(&mut window), before);
+    assert_eq!(classes(&mut window).limits(), [half]);
+    choose(&mut window, "Limits:", "Typed in");
+    assert_eq!(classes(&mut window).limits(), [half]);
+    type_number(&mut window, "Classes:", "3");
+    assert_eq!(classes(&mut window).limits().len(), 2);
+}
+
+#[test]
+fn a_class_can_have_a_name_and_gets_drawn_anew_only_for_another_colour() {
+    let (_folder, path) = file(|path| test_files::write(path, "ZSTD"));
+    let mut window = open_styled(&path);
+    choose(&mut window, "Show as:", "Classes");
+    let version = |window: &mut Window| {
+        let shown = app(window).shown.values().next().unwrap();
+        shown.version.style
+    };
+    let before = version(&mut window);
+    // After the two ends of the range.
+    type_into(&mut window, 2, "valley");
+    assert_eq!(classes(&mut window).classes()[0].name, "valley");
+    window.get_by_label("valley");
+    assert_eq!(version(&mut window), before);
+
+    let layer = app(&mut window).map.layers()[0].id();
+    let mut changed = style(&mut window, 0);
+    if let Style::Classes(classes) = &mut changed {
+        classes.classes_mut()[2].colour = [1, 2, 3, 255];
+        classes.set_limit(0, 10.0);
+    }
+    app(&mut window).change_style(layer, changed);
+    wait(&mut window, "the tiles", is_quiet);
+    assert!(version(&mut window) > before);
+    assert_eq!(colour(&mut window), [1, 2, 3, 255]);
+    window.get_by_label("10 to 229");
+}
+
+#[test]
+fn the_values_of_a_band_are_listed_and_can_be_added_to() {
+    let (_folder, path) = file(|path| test_files::write_codes(path, 400, 300));
+    let mut window = open_styled(&path);
+    choose(&mut window, "Show as:", "Unique values");
+    window.get_by_label("3 values");
+    let listed = |window: &mut Window| -> Vec<f64> {
+        let values = values(window);
+        values.values().iter().map(|value| value.value()).collect()
+    };
+    assert_eq!(listed(&mut window), [10.0, 30.0, 77.0]);
+    let fields = window.get_all_by_role(egui::Role::TextInput).count();
+    type_into(&mut window, 1, "road");
+    window.get_by_label("road");
+    type_into(&mut window, fields - 1, "nonsense");
+    assert_eq!(listed(&mut window).len(), 3);
+    type_into(&mut window, fields - 1, "42");
+    assert_eq!(listed(&mut window), [10.0, 30.0, 42.0, 77.0]);
+    let before = colour(&mut window);
+    choose(&mut window, "Colours:", "batlow");
+    assert_ne!(colour(&mut window), before);
+    assert_eq!(values(&mut window).values()[1].name, "road");
+    click(&mut window, "Look again");
+    wait(&mut window, "the values", is_quiet);
+    assert_eq!(listed(&mut window).len(), 4);
+}
+
+#[test]
+fn a_band_with_too_many_values_is_better_shown_in_classes() {
+    let (_folder, path) = file(|path| {
+        test_files::write_hills(path, 32631, (500_000.0, 4_983_000.0), (10.0, -10.0));
+    });
+    let mut window = open_styled(&path);
+    choose(&mut window, "Show as:", "Unique values");
+    window.get_by_label("1000 values");
+    // Too many to be listed unasked below the layer, so only the panel names the first one.
+    let first = values(&mut window).values()[0].value();
+    let first = (first as f32).to_string();
+    assert_eq!(window.query_all_by_label(&first).count(), 1);
+    window.get_by_label_contains("Classes may suit it better");
+}
+
+#[test]
+fn a_palette_becomes_a_list_of_values_with_the_same_colours() {
+    let (_folder, path) = file(test_files::write_classes);
+    let mut window = open_styled(&path);
+    let before = colour(&mut window);
+    choose(&mut window, "Show as:", "Unique values");
+    window.get_by_label("2 values");
+    assert_eq!(colour(&mut window), before);
+}
+
+#[test]
+fn a_relief_is_lit_alone_or_with_colours() {
+    let (_folder, path) = file(|path| {
+        test_files::write_hills(path, 32631, (500_000.0, 4_983_000.0), (10.0, -10.0));
+    });
+    let mut window = open_styled(&path);
+    choose(&mut window, "Colours:", "viridis");
+    let flat = colour(&mut window);
+    click(&mut window, "Shade the relief");
+    wait(&mut window, "the tiles", is_quiet);
+    assert_ne!(colour(&mut window), flat);
+    choose(&mut window, "Show as:", "Relief (hillshade)");
+    let [red, green, blue, _] = colour(&mut window);
+    assert!(red == green && green == blue);
+    type_number(&mut window, "Light from:", "135");
+    assert_ne!(colour(&mut window)[0], red);
+    window.get_by_label("Relief, with light from 135°");
+    type_number(&mut window, "At height:", "500");
+    assert_eq!(style(&mut window, 0).light().unwrap().height, 90.0);
+}
+
+#[test]
+fn a_file_without_data_has_nothing_to_list() {
+    let (_folder, path) = file(test_files::write_nothing);
+    let mut window = open_styled(&path);
+    for kind in ["Classes", "Unique values"] {
+        choose(&mut window, "Show as:", kind);
+        window.get_by_label("The file has no pixels with data.");
+    }
+}
+
+#[test]
+fn values_that_cannot_be_found_say_why() {
+    let (_folder, path) = file(|path| test_files::write(path, "ZSTD"));
+    let mut window = open_styled(&path);
+    let shown = app(&mut window).shown.values_mut().next().unwrap();
+    shown.file = path.with_file_name("gone.tif");
+    choose(&mut window, "Show as:", "Unique values");
+    window.get_by_label_contains("cannot open");
+}

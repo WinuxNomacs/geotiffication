@@ -67,7 +67,11 @@ impl Conversion {
         if unsafe { gdal_sys::OSRIsSame(from.to_c_hsrs(), to.to_c_hsrs()) } != 0 {
             return Ok(None);
         }
-        Ok(Some(Conversion(CoordTransform::new(&from, &to)?)))
+        Conversion::from_to(&from, &to).map(Some)
+    }
+
+    pub(crate) fn from_to(from: &SpatialRef, to: &SpatialRef) -> Result<Self> {
+        Ok(Conversion(CoordTransform::new(from, to)?))
     }
 
     /// Converts the points in place. One that the other system cannot hold becomes infinite or not a number.

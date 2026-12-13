@@ -8,7 +8,7 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Up next**
 
-1. Styling, parts 2 and 3: classes and relief, then finishing. Planned with the user, [below](#next-styling)
+1. Styling, part 3: finishing. Planned with the user, [below](#next-styling)
 
 **Then, up to the first release**
 
@@ -31,6 +31,9 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Done**
 
+- Styling, part 2 (2026-12-13): classes, unique values and relief. Code in `crates/core/src` (`classes.rs`, `relief.rs`,
+  `ranges.rs`, `picture.rs`) and `crates/geotiffication/src/app` (`styling.rs`, `legend.rs`), tests beside them and in
+  `crates/core/tests` (`classes.rs`, `relief.rs`), results [below](#results-of-styling-part-2).
 - Styling, part 1 (2026-12-13): bands, colour ramps, palettes and ranges, the Style panel and the legend. Code in
   `crates/core/src` (`style.rs`, `ranges.rs`, `ramps.rs`, `picture.rs`) and `crates/geotiffication/src/app` (`styling.rs`,
   `legend.rs`), tests beside them and in `crates/core/tests/styling.rs`, results [below](#results-of-styling-part-1).
@@ -150,7 +153,7 @@ Part 1, colours and ranges (done):
    bands or more, with 8-bit values as they are and others from 2% to 98%; otherwise the first band in grey.
 5. The Style panel, and a legend under each layer in the Layers panel.
 
-Part 2, classes and relief:
+Part 2, classes and relief (done):
 
 1. Classes with equal steps or equal numbers of pixels, whose limits, colours and names can be changed.
 2. Unique values, each with a colour and a name. The number of them is limited.
@@ -196,6 +199,28 @@ Passed on Windows and Linux, 2026-12-13.
 - Found on the way: a panel that moved to the other side was drawn twice in one frame. Fixed.
 
 Not checked: the Style panel in a real window on Linux.
+
+### Results of styling, part 2
+
+Passed on Windows and Linux, 2026-12-13.
+
+- The outermost classes are open, so every pixel with data belongs to one. To leave some out, a class gets a see-through
+  colour. There are at most 64 classes.
+- Limits match numpy (`linspace`, `percentile`) on the drone survey's heights. Classes of equal size have fewer limits than
+  asked for when many pixels share one value, and the panel says so.
+- Unique values are looked for in the pixels themselves, never in overviews. At most 1000 are listed, the most common ones,
+  and every other value shares one colour. In a file of more than 4 million pixels they come from samples, so rare values can
+  be missing: the panel says so, and a value can be added by hand.
+- Overviews that the program makes no longer average a single band of whole numbers with at most 40 different values, since
+  the mean of two classes is a third one. Overviews made elsewhere by averaging still show such values at the edges of areas.
+- The relief matches GDAL's own hillshade to 1.5 of 255 levels, also in degrees with GDAL told the scale. The size of a pixel
+  is measured on the ellipsoid for each row, so maps in degrees and in Mercator's projection need no scale from the user.
+  Heights in feet are known by the unit that the band names.
+- Shading takes 3 ms for each tile of 256 x 256 pixels on one thread, classes 0.6 ms and unique values 1.3 ms. Finding the
+  values of a file of 10,000 x 10,000 pixels takes 0.2 s.
+- Over a ramp, slopes in full light or shadow keep a third of their colour or more, since black and white ones cannot be read.
+
+Not checked: the Style panel in a real window on Linux, and dragging the fields with a real mouse.
 
 ### Checked before planning
 

@@ -1,5 +1,6 @@
 //! Finds the values between which the colours of a style change.
 
+use crate::classes::Split;
 use crate::error::{Error, Result};
 use crate::picture::MAX_DECODED;
 use crate::raster::{Raster, Window};
@@ -77,6 +78,27 @@ impl Raster {
             values.dedup();
             *found = values.into_iter().map(|value| value as usize).collect();
         }
+        if let Style::Values(values) = &mut style {
+            let sample = self.sample_codes(values.band)?;
+            let palette = self.info().bands[values.band - 1].palette.as_deref();
+            values.add_found(sample.values, sample.is_part, palette);
+        }
+        if let Style::Classes(classes) = &mut style
+            && let Some(within) = classes.needs_values()
+        {
+            let window = match (within, view) {
+                (Within::File, _) => Some(self.whole()),
+                (Within::View, Some(window)) => window,
+                (Within::View, None) => return Ok(style),
+            };
+            let mut sample = self.sample_in(classes.channel.band, window)?;
+            classes.channel.is_estimate = sample.is_part;
+            classes.divide_values(&mut sample.values);
+            return Ok(style);
+        }
+        if matches!(&style, Style::Classes(classes) if classes.split == Split::Typed) {
+            return Ok(style);
+        }
         for channel in style.channels_mut() {
             if matches!(channel.rule, Rule::Typed) {
                 continue;
@@ -91,15 +113,12 @@ impl Raster {
                 (Within::View, Some(window)) => window,
                 (Within::View, None) => continue,
             };
-            let sample = match window {
-                Some(window) => self.sample(channel.band, window)?,
-                None => Sample {
-                    values: Vec::new(),
-                    is_part: false,
-                },
-            };
+            let sample = self.sample_in(channel.band, window)?;
             channel.is_estimate = sample.is_part;
             channel.range = range(sample.values, channel.rule);
+        }
+        if let Style::Classes(classes) = &mut style {
+            classes.divide_range();
         }
         Ok(style)
     }
@@ -111,6 +130,42 @@ impl Raster {
             width: self.info().width,
             height: self.info().height,
         }
+    }
+
+    fn sample_in(&self, band: usize, window: Option<Window>) -> Result<Sample> {
+        match window {
+            Some(window) => self.sample(band, window),
+            None => Ok(Sample {
+                values: Vec::new(),
+                is_part: false,
+            }),
+        }
+    }
+
+    /// Never from overviews, which hold means of values that stand for something else.
+    fn sample_codes(&self, band: usize) -> Result<Sample> {
+        let whole = self.whole();
+        match whole.width.saturating_mul(whole.height) > MOST_READ {
+            true => self.sample_patches(band, whole),
+            false => self.sample(band, whole),
+        }
+    }
+
+    /// Whether whole numbers in the first band stand for classes, as far as that can be told: there are only a few.
+    pub(crate) fn seems_classified(&self) -> bool {
+        /// More than a land cover map has, and fewer than the greys of a photograph.
+        const MOST: usize = 40;
+        let info = self.info();
+        let is_whole = |name: &str| name == "Byte" || name.contains("Int");
+        if info.bands.len() != 1 || !is_whole(&info.bands[0].data_type) {
+            return false;
+        }
+        let Ok(mut sample) = self.sample_codes(1) else {
+            return false;
+        };
+        sample.values.sort_unstable_by(f64::total_cmp);
+        sample.values.dedup();
+        sample.values.len() <= MOST
     }
 
     fn sample(&self, band: usize, window: Window) -> Result<Sample> {
@@ -126,6 +181,10 @@ impl Raster {
         {
             return Ok(Sample { values, is_part });
         }
+        self.sample_patches(band, window)
+    }
+
+    fn sample_patches(&self, band: usize, window: Window) -> Result<Sample> {
         let (mut values, mut any_read, mut problem) = (Vec::new(), false, None);
         for patch in self.patches(window, MAX_DECODED) {
             match self.visible_values(band, patch, patch.width, patch.height) {

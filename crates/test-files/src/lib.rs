@@ -465,3 +465,126 @@ pub fn write_complex(path: &Path) {
         gdal_sys::GDALClose(dataset);
     }
 }
+
+/// The height at a pixel of [`write_hills`], in metres: round hills on a slope. Exact in a 32-bit float.
+pub fn hill(x: usize, y: usize) -> f32 {
+    let (x, y) = (x as f64, y as f64);
+    let hills = (x / 17.0).sin() * (y / 23.0).cos() * 60.0;
+    ((hills + x * 0.4 - y * 0.25) * 64.0).round() as f32 / 64.0
+}
+
+/// Writes [`hill`] with pixels of this width and height, in the coordinate system with this EPSG code.
+pub fn write_hills(path: &Path, epsg: u32, corner: (f64, f64), pixel: (f64, f64)) {
+    let options = RasterCreationOptions::from_iter(["TILED=YES", "COMPRESS=DEFLATE"]);
+    let driver = DriverManager::get_driver_by_name("GTiff").unwrap();
+    let mut dataset = driver
+        .create_with_band_type_with_options::<f32, _>(path, WIDTH, HEIGHT, 1, &options)
+        .unwrap();
+    dataset
+        .set_spatial_ref(&SpatialRef::from_epsg(epsg).unwrap())
+        .unwrap();
+    dataset
+        .set_geo_transform(&[corner.0, pixel.0, 0.0, corner.1, 0.0, pixel.1])
+        .unwrap();
+    let values = (0..HEIGHT)
+        .flat_map(|y| (0..WIDTH).map(move |x| hill(x, y)))
+        .collect();
+    let mut band = dataset.rasterband(1).unwrap();
+    band.set_no_data_value(Some(NODATA)).unwrap();
+    let size = (WIDTH, HEIGHT);
+    let mut values = Buffer::new(size, values);
+    band.write((0, 0), size, &mut values).unwrap();
+    dataset.close().unwrap();
+}
+
+/// Has the first band say that its values are feet.
+pub fn measure_in_feet(path: &Path) {
+    let dataset = Dataset::open_ex(
+        path,
+        DatasetOptions {
+            open_flags: GdalOpenFlags::GDAL_OF_UPDATE,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let band = dataset.rasterband(1).unwrap();
+    // SAFETY: the handle belongs to `band`, and the name is copied.
+    unsafe { gdal_sys::GDALSetRasterUnitType(band.c_rasterband(), c"ft".as_ptr()) };
+    dataset.close().unwrap();
+}
+
+/// What GDAL's own hillshade makes of the first band: 1 to 255, and 0 in the outermost pixels. `options` are those of
+/// `gdaldem hillshade`.
+pub fn hillshade(path: &Path, options: &[&str]) -> Vec<u8> {
+    let source = Dataset::open(path).unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("shade.tif");
+    let name = std::ffi::CString::new(file.to_str().unwrap()).unwrap();
+    let options = gdal::cpl::CslStringList::from_iter(options.iter().copied());
+    // SAFETY: everything passed outlives the calls, and what they return is freed once.
+    unsafe {
+        let options = gdal_sys::GDALDEMProcessingOptionsNew(options.as_ptr(), std::ptr::null_mut());
+        assert!(!options.is_null());
+        let shade = gdal_sys::GDALDEMProcessing(
+            name.as_ptr(),
+            source.c_dataset(),
+            c"hillshade".as_ptr(),
+            std::ptr::null(),
+            options,
+            std::ptr::null_mut(),
+        );
+        gdal_sys::GDALDEMProcessingOptionsFree(options);
+        assert!(!shade.is_null());
+        gdal_sys::GDALClose(shade);
+    }
+    let shade = Dataset::open(&file).unwrap();
+    let size = shade.raster_size();
+    let band = shade.rasterband(1).unwrap();
+    let pixels = band.read_as::<u8>((0, 0), size, size, None).unwrap();
+    pixels.data().to_vec()
+}
+
+/// Writes whole numbers that stand for classes, without a colour table: 10 left of the middle, 30 right of it, and 77 in the
+/// one pixel at the top left.
+pub fn write_codes(path: &Path, width: usize, height: usize) {
+    let options = RasterCreationOptions::from_iter(["TILED=YES", "COMPRESS=DEFLATE"]);
+    let driver = DriverManager::get_driver_by_name("GTiff").unwrap();
+    let mut dataset = driver
+        .create_with_band_type_with_options::<u8, _>(path, width, height, 1, &options)
+        .unwrap();
+    place(&mut dataset, 10.0, -10.0);
+    let mut row = vec![10_u8; width];
+    // Not at the edge of a block, so that means of neighbours would mix both.
+    row[width / 2 + 1..].fill(30);
+    let mut band = dataset.rasterband(1).unwrap();
+    let rows = 256;
+    for top in (0..height).step_by(rows) {
+        let size = (width, rows.min(height - top));
+        let mut values = row.repeat(size.1);
+        if top == 0 {
+            values[0] = 77;
+        }
+        let mut values = Buffer::new(size, values);
+        band.write((0, top as isize), size, &mut values).unwrap();
+    }
+    dataset.close().unwrap();
+}
+
+/// Gives these pixels the value [`NODATA`].
+pub fn make_holes(path: &Path, pixels: &[(usize, usize)]) {
+    let dataset = Dataset::open_ex(
+        path,
+        DatasetOptions {
+            open_flags: GdalOpenFlags::GDAL_OF_UPDATE,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut band = dataset.rasterband(1).unwrap();
+    for &(x, y) in pixels {
+        let mut value = Buffer::new((1, 1), vec![NODATA as f32]);
+        band.write((x as isize, y as isize), (1, 1), &mut value)
+            .unwrap();
+    }
+    dataset.close().unwrap();
+}

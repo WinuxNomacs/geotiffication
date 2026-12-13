@@ -694,8 +694,11 @@ impl App {
             return;
         };
         let has_ranges = style.take_ranges(before);
+        let is_drawn = style.looks_like(before);
         self.set_style(layer, style);
         match has_ranges {
+            // Only a name is different.
+            true if is_drawn => {}
             true => self.draw_anew(layer),
             false => self.find_ranges(layer),
         }

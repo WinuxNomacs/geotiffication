@@ -1,7 +1,7 @@
 //! What the colours of a layer stand for.
 
 use eframe::egui::{self, Color32, Mesh, Rect, RichText, Sense, Shape, Ui, Vec2, vec2};
-use geotiffication_core::{Channel, Ramp, Range, RasterLayer, Style};
+use geotiffication_core::{Channel, Classes, Ramp, Range, RasterInfo, RasterLayer, Style};
 
 /// More colours than this are shown only when the user asks for them.
 const MOST_UNASKED: usize = 12;
@@ -20,9 +20,33 @@ pub fn show(ui: &mut Ui, raster: &RasterLayer) {
             channel,
             ramp,
             is_reversed,
+            ..
         } => {
             show_ramp(ui, *ramp, *is_reversed, vec2(ui.available_width(), 10.0));
             show_ends(ui, channel);
+        }
+        Style::Classes(classes) => {
+            let names = class_names(classes);
+            let entries = classes.classes().iter().zip(names);
+            let entries = entries.map(|(class, range)| match class.name.trim() {
+                "" => (class.colour, range),
+                name => (class.colour, name.to_owned()),
+            });
+            show_entries(ui, "class", "classes", entries.collect());
+        }
+        Style::Values(values) => {
+            let entries = values.values().iter().map(|value| {
+                let text = match value.name.trim() {
+                    "" => value_name(&raster.info, values.band, value.value()),
+                    name => name.to_owned(),
+                };
+                (value.colour, text)
+            });
+            show_entries(ui, "value", "values", entries.collect());
+        }
+        Style::Relief { light, .. } => {
+            let text = format!("Relief, with light from {}°", light.direction);
+            ui.add(egui::Label::new(RichText::new(text).weak().small()).wrap());
         }
         Style::Palette { band, found } => {
             let Some(palette) =
@@ -53,6 +77,72 @@ pub fn show(ui: &mut Ui, raster: &RasterLayer) {
                     });
                 });
         }
+    }
+}
+
+fn show_entries(ui: &mut Ui, one: &str, many: &str, entries: Vec<([u8; 4], String)>) {
+    let count = entries.len();
+    if count == 0 {
+        return;
+    }
+    let is_short = count <= MOST_UNASKED;
+    let title = format!("{count} {}", if count == 1 { one } else { many });
+    egui::CollapsingHeader::new(RichText::new(title).small())
+        // Whether a short list is open says nothing about a long one.
+        .id_salt(("entries", is_short))
+        .default_open(is_short)
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.spacing_mut().interact_size.y = 13.0;
+            for (colour, text) in entries.into_iter().take(MOST_LISTED) {
+                ui.horizontal(|ui| {
+                    show_colour(ui, colour);
+                    ui.add(egui::Label::new(RichText::new(text).small()).truncate());
+                });
+            }
+        });
+}
+
+fn show_colour(ui: &mut Ui, [red, green, blue, opacity]: [u8; 4]) {
+    let (place, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
+    let colour = Color32::from_rgba_unmultiplied(red, green, blue, opacity);
+    let edge = ui.visuals().widgets.noninteractive.bg_stroke;
+    (ui.painter()).rect(place, 2.0, colour, edge, egui::StrokeKind::Inside);
+}
+
+/// What the values of each class lie between.
+pub fn class_names(classes: &Classes) -> Vec<String> {
+    let limits = classes.limits();
+    let spread = class_spread(classes);
+    let texts: Vec<String> = limits.iter().map(|&it| number(it, spread)).collect();
+    let (Some(first), Some(last)) = (texts.first(), texts.last()) else {
+        return vec!["Every value".into()];
+    };
+    let between = texts
+        .windows(2)
+        .map(|ends| format!("{} to {}", ends[0], ends[1]));
+    std::iter::once(format!("below {first}"))
+        .chain(between)
+        .chain([format!("{last} and more")])
+        .collect()
+}
+
+/// How far apart the limits lie, which says how many digits tell them apart.
+pub fn class_spread(classes: &Classes) -> f64 {
+    let limits = classes.limits();
+    let spread = match (limits.first(), limits.last()) {
+        (Some(first), Some(last)) if last > first => last - first,
+        _ => (classes.channel.range).map_or(1.0, |range| range.high() - range.low()),
+    };
+    if spread > 0.0 { spread } else { 1.0 }
+}
+
+/// A value with the digits that its band can hold.
+pub fn value_name(info: &RasterInfo, band: usize, value: f64) -> String {
+    let is_short = (info.bands.get(band - 1)).is_some_and(|band| band.data_type == "Float32");
+    match is_short {
+        true => (value as f32).to_string(),
+        false => value.to_string(),
     }
 }
 
@@ -93,21 +183,24 @@ pub fn show_ramp(ui: &mut Ui, ramp: Ramp, is_reversed: bool, size: Vec2) -> egui
 /// Both ends of a range, with as many digits as it takes to tell its values apart.
 pub fn texts(range: &Range) -> [String; 2] {
     let spread = range.high() - range.low();
-    [range.low(), range.high()].map(|value| {
-        if spread == 0.0 {
-            return value.to_string();
-        }
-        if value.abs() >= 1e15 || spread < 1e-9 {
-            return format!("{value:e}");
-        }
-        let digits = (3.0 - spread.log10().floor()).clamp(0.0, 12.0) as usize;
-        let text = format!("{value:.digits$}");
-        let text = match text.contains('.') {
-            true => text.trim_end_matches('0').trim_end_matches('.'),
-            false => &text,
-        };
-        if text == "-0" { "0" } else { text }.to_owned()
-    })
+    [range.low(), range.high()].map(|value| number(value, spread))
+}
+
+/// A value among others that lie `spread` apart.
+pub fn number(value: f64, spread: f64) -> String {
+    if spread == 0.0 {
+        return value.to_string();
+    }
+    if value.abs() >= 1e15 || spread < 1e-9 {
+        return format!("{value:e}");
+    }
+    let digits = (3.0 - spread.log10().floor()).clamp(0.0, 12.0) as usize;
+    let text = format!("{value:.digits$}");
+    let text = match text.contains('.') {
+        true => text.trim_end_matches('0').trim_end_matches('.'),
+        false => &text,
+    };
+    if text == "-0" { "0" } else { text }.to_owned()
 }
 
 #[cfg(test)]

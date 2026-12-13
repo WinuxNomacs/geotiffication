@@ -279,6 +279,8 @@ impl PlacedRaster {
         drawing: &mut Drawing,
     ) -> Result<()> {
         let info = self.raster.info();
+        // A slope follows from the pixels around it, also at the edge of the drawing.
+        let around = u8::from(style.light().is_some());
         let cells: Vec<Cell> = net.cells(part).collect();
         let corners = cells.iter().flat_map(|cell| cell.corners);
         let Some(seen) = Area::around(corners) else {
@@ -294,8 +296,9 @@ impl PlacedRaster {
             let along = |from: f64, to: f64, whole: usize| {
                 let reduction = 1_usize << power;
                 // One more on each side, for the bend between the points of the net.
-                let start = (from.floor() - 1.0).clamp(0.0, whole as f64) as usize;
-                let end = (to.ceil() + 1.0).clamp(0.0, whole as f64) as usize;
+                let more = 1.0 + f64::from(around) * reduction as f64;
+                let start = (from.floor() - more).clamp(0.0, whole as f64) as usize;
+                let end = (to.ceil() + more).clamp(0.0, whole as f64) as usize;
                 let start = start / reduction * reduction;
                 let end = end.next_multiple_of(reduction).min(whole);
                 (end > start).then(|| (start, end - start))
