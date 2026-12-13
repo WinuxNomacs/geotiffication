@@ -163,12 +163,15 @@ impl Raster {
             .map(|power| 1 << power)
             .take_while(|&reduction| reduction == 2 || longest / reduction as usize >= SMALLEST)
             .collect();
-        // Between two entries of a colour table lies no meaning, and GDAL cannot average complex numbers of every kind.
+        // Between two classes lies no meaning, and GDAL cannot average complex numbers of every kind.
         let has_classes = (1..=info.bands.len()).any(|number| {
             self.band(number)
                 .is_ok_and(|band| band.color_table().is_some())
         });
-        let method = if has_classes || info.bands.iter().any(|band| band.is_complex()) {
+        let method = if has_classes
+            || self.seems_classified()
+            || info.bands.iter().any(|band| band.is_complex())
+        {
             c"NEAREST"
         } else {
             c"AVERAGE"

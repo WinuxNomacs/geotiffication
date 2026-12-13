@@ -29,6 +29,8 @@ and made see-through. Layers in other coordinate systems are placed where they b
   one of 15 colour ramps, or the palette of the file. The values at which the first and the last colour begin come from the
   whole file or from what the map shows, with or without outliers, or are typed in. Below each layer a legend shows what
   its colours stand for.
+- A band can also be shown in classes, of equal steps or equal numbers of pixels, or with a colour for each of its values.
+  Their limits, colours and names can be changed. Heights can be shown as a relief, lit from any side, alone or with colours.
 - The bar at the bottom shows where the pointer is, the scale, and the coordinate system, which can be changed there.
 - The panels can float over the map or dock on its left or right side: drag them by their title, or use their "..." menu.
 - A file of 50 million pixels or more gets smaller copies of itself (overviews) the first time it is opened, so that it

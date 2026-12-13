@@ -55,7 +55,10 @@ function Click($x,$y){ [Shot]::Click($h,$x,$y); Start-Sleep -Milliseconds 700 }
 try {
   Start-Sleep -Seconds 2
   Click 1200 700; [Shot]::Save($h,"$Out\values.png"); 'clicked on the map'
-  Press 'More for hills'; Press 'Style'; Choose 'Colours:' 'batlow'; Choose 'Range:' 'Lowest to highest'; [Shot]::Save($h,"$Out\style.png"); Press 'Close the panel Style'
+  Press 'More for hills'; Press 'Style'; Choose 'Colours:' 'batlow'; Choose 'Range:' 'Lowest to highest'; [Shot]::Save($h,"$Out\style.png")
+  Press 'Shade the relief'; [Shot]::Save($h,"$Out\shaded.png")
+  foreach($kind in 'Classes','Unique values','Relief (hillshade)'){ Choose 'Show as:' $kind; Start-Sleep 1; [Shot]::Save($h,"$Out\as-$kind.png") }
+  Press 'Close the panel Style'
   Press 'Measure area'; Click 900 500; Click 1300 500; Click 1300 800; [Shot]::Move($h,900,800); Start-Sleep -Milliseconds 400
   [Shot]::Save($h,"$Out\area.png"); Press 'Measure area'
   Remove-Item "$Out\saved.png" -ErrorAction SilentlyContinue

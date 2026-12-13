@@ -100,6 +100,7 @@ fn a_ramp_runs_from_the_lowest_value_to_the_highest_or_back() {
             channel,
             ramp: Ramp::Viridis,
             is_reversed,
+            light: None,
         };
         raster.draw(&style, raster.extent(), WIDTH, HEIGHT).unwrap()
     };

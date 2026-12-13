@@ -2,18 +2,21 @@
 
 use eframe::egui::{self, ComboBox, DragValue, Key, RichText, Ui, vec2};
 use geotiffication_core::{
-    BandInfo, Channel, LayerData, LayerId, Map, Purpose, Ramp, Range, RasterInfo, RasterLayer,
-    Rule, Style, Within,
+    BandInfo, Channel, Classes, LayerData, LayerId, Light, MOST_CLASSES, Map, Purpose, Ramp, Range,
+    RasterInfo, RasterLayer, Rule, Split, Style, UniqueValues, Within,
 };
 
 use super::layers::{Action, note, warning};
-use super::legend::{show_ramp, texts};
+use super::legend::{class_names, class_spread, number, show_ramp, texts, value_name};
+use super::panels;
 
 #[derive(Default)]
 pub struct Styling {
     /// The layer whose style is shown.
     pub layer: Option<LayerId>,
     typed: Option<Typed>,
+    /// A value to be added to a list.
+    added: String,
 }
 
 /// The ends of a range that the user is typing.
@@ -30,6 +33,9 @@ struct Typed {
 enum Kind {
     Colour,
     Ramp,
+    Classes,
+    Values,
+    Relief,
     Palette,
 }
 
@@ -38,6 +44,9 @@ impl Kind {
         match style {
             Style::Colour(_) => Kind::Colour,
             Style::Ramp { .. } => Kind::Ramp,
+            Style::Classes(_) => Kind::Classes,
+            Style::Values(_) => Kind::Values,
+            Style::Relief { .. } => Kind::Relief,
             Style::Palette { .. } => Kind::Palette,
         }
     }
@@ -46,6 +55,9 @@ impl Kind {
         match self {
             Kind::Colour => "Three bands in colour",
             Kind::Ramp => "One band",
+            Kind::Classes => "Classes",
+            Kind::Values => "Unique values",
+            Kind::Relief => "Relief (hillshade)",
             Kind::Palette => "The palette of the file",
         }
     }
@@ -89,21 +101,78 @@ impl Styling {
                 channel,
                 ramp,
                 is_reversed,
+                light,
             } => {
                 choose_band(ui, "Band:", &raster.info, &mut channel.band, |_| true);
                 choose_ramp(ui, ramp);
                 show_ramp(ui, *ramp, *is_reversed, vec2(ui.available_width(), 14.0));
                 ui.checkbox(is_reversed, "The other way round");
+                let mut is_lit = light.is_some();
+                let hint = "Light and shadow on the slopes, for a band that holds heights";
+                ui.checkbox(&mut is_lit, "Shade the relief")
+                    .on_hover_text(hint);
+                *light = is_lit.then(|| light.unwrap_or(Light::USUAL));
+                if let Some(light) = light {
+                    show_light(ui, light, &raster.info);
+                }
+            }
+            Style::Classes(classes) => {
+                choose_band(ui, "Band:", &raster.info, &mut classes.channel.band, |_| {
+                    true
+                });
+                choose_split(ui, classes);
+                let (mut ramp, mut is_reversed) = (classes.ramp(), classes.is_reversed());
+                choose_ramp(ui, &mut ramp);
+                ui.checkbox(&mut is_reversed, "The other way round");
+                if (ramp, is_reversed) != (classes.ramp(), classes.is_reversed()) {
+                    classes.set_ramp(ramp, is_reversed);
+                }
+            }
+            Style::Values(values) => {
+                let before = values.band;
+                choose_band(ui, "Band:", &raster.info, &mut values.band, |_| true);
+                if values.band != before {
+                    *values = UniqueValues::new(values.band);
+                }
+                let palette = raster.info.bands[values.band - 1].palette.as_deref();
+                choose_value_colours(ui, values, palette);
+            }
+            Style::Relief { band, light } => {
+                choose_band(ui, "Band:", &raster.info, band, |_| true);
+                show_light(ui, light, &raster.info);
             }
             Style::Palette { band, .. } => {
                 let has_palette = |band: &BandInfo| band.palette.is_some();
                 choose_band(ui, "Band:", &raster.info, band, has_palette);
             }
         }
-        if !style.channels().is_empty() {
+        let is_finding = finding.contains(&&id);
+        let has_range = match &style {
+            Style::Classes(classes) => classes.split == Split::EqualSteps,
+            _ => !style.channels().is_empty(),
+        };
+        if has_range {
             ui.separator();
-            let is_finding = finding.contains(&&id);
-            self.show_ranges(ui, id, &raster.info, &mut style, is_finding, actions);
+            self.show_ranges(ui, id, &raster.info, &mut style, actions);
+        }
+        if let Style::Classes(classes) = &mut style
+            && classes.split == Split::EqualCounts
+        {
+            ui.separator();
+            let channels = std::slice::from_mut(&mut classes.channel);
+            choose_where(ui, channels, || actions.push(Action::LookAgain(id)));
+        }
+        show_notes(ui, &raster.info, &style, is_finding);
+        match &mut style {
+            Style::Classes(classes) => {
+                ui.separator();
+                show_classes(ui, classes);
+            }
+            Style::Values(values) => {
+                ui.separator();
+                self.show_values(ui, id, &raster.info, values, is_finding, actions);
+            }
+            _ => {}
         }
         // Drawn anew only when something is different.
         if style != raster.style {
@@ -117,7 +186,14 @@ impl Styling {
         let has_palette = |band: &BandInfo| band.palette.is_some();
         let with_palette = info.bands.iter().position(has_palette);
         choice(ui, "Show as:", kind.name(), |ui| {
-            for other in [Kind::Colour, Kind::Ramp, Kind::Palette] {
+            for other in [
+                Kind::Colour,
+                Kind::Ramp,
+                Kind::Classes,
+                Kind::Values,
+                Kind::Relief,
+                Kind::Palette,
+            ] {
                 if other != Kind::Palette || with_palette.is_some() {
                     ui.selectable_value(&mut kind, other, other.name());
                 }
@@ -128,10 +204,8 @@ impl Styling {
         }
         self.typed = None;
         // Stays with the band that was seen.
-        let band = match style {
-            Style::Palette { band, .. } => *band,
-            _ => style.channels().first().map_or(1, |channel| channel.band),
-        };
+        let band = style.bands().first().copied().unwrap_or(1);
+        let light = style.light().copied().unwrap_or(Light::USUAL);
         *style = match (kind, with_palette) {
             (Kind::Colour, _) => {
                 let last = info.bands.len().max(1);
@@ -146,6 +220,12 @@ impl Styling {
                 band: index + 1,
                 found: Vec::new(),
             },
+            (Kind::Classes, _) => {
+                let channel = Channel::new(band, Rule::Extremes);
+                Style::Classes(Classes::new(channel, Split::EqualSteps, 5, Ramp::Viridis))
+            }
+            (Kind::Values, _) => Style::Values(UniqueValues::new(band)),
+            (Kind::Relief, _) => Style::Relief { band, light },
             _ => Style::grey(Channel::new(band, Rule::USUAL)),
         };
     }
@@ -156,7 +236,6 @@ impl Styling {
         layer: LayerId,
         info: &RasterInfo,
         style: &mut Style,
-        is_finding: bool,
         actions: &mut Vec<Action>,
     ) {
         let is_byte = (style.channels().iter()).all(|channel| holds_bytes(info, channel.band));
@@ -195,31 +274,75 @@ impl Styling {
             channels[0].range = Range::new(-far, far);
             channels[0].rule = Rule::Typed;
         }
+    }
 
-        if is_finding {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.small("Looking for the range");
-            });
-        } else if channels.iter().any(|channel| channel.range.is_none()) {
-            let text = match channels[0].within {
-                Within::File => "The file has no pixels with data.",
-                Within::View => "The map showed no pixels with data of this layer.",
-            };
-            warning(ui, text);
-        } else if channels.iter().any(|it| it.is_estimate && follows(it)) {
-            note(
-                ui,
-                "An estimate, from overviews or samples, since the file is large.",
-            );
+    fn show_values(
+        &mut self,
+        ui: &mut Ui,
+        layer: LayerId,
+        info: &RasterInfo,
+        values: &mut UniqueValues,
+        is_finding: bool,
+        actions: &mut Vec<Action>,
+    ) {
+        let count = values.values().len();
+        if count > 0 {
+            let band = values.band;
+            let height = ui.spacing().interact_size.y;
+            egui::ScrollArea::vertical()
+                .id_salt(("values", layer))
+                .max_height(320.0)
+                .show_rows(ui, height, count, |ui, rows| {
+                    for index in rows {
+                        let value = &mut values.values_mut()[index];
+                        let text = value_name(info, band, value.value());
+                        ui.push_id(index, |ui| {
+                            ui.horizontal(|ui| {
+                                choose_colour(ui, &mut value.colour, &text);
+                                let size = vec2(64.0, height);
+                                let label = egui::Label::new(&text).truncate();
+                                ui.add_sized(size, label);
+                                choose_name(ui, &mut value.name, "Name");
+                            });
+                        });
+                    }
+                });
         }
-        let is_complex = |channel: &Channel| {
-            let band = info.bands.get(channel.band - 1);
-            band.is_some_and(BandInfo::is_complex)
-        };
-        if channels.iter().any(is_complex) {
-            note(ui, "Of its complex numbers only the real part is shown.");
-        }
+        ui.horizontal(|ui| {
+            choose_colour(ui, &mut values.others, "every other value");
+            ui.label("Every other value");
+        });
+        ui.horizontal(|ui| {
+            let field = egui::TextEdit::singleline(&mut self.added)
+                .desired_width(80.0)
+                .hint_text("A value");
+            let field = ui.add(field);
+            let is_entered = field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
+            let number = self.added.trim().parse::<f64>().ok();
+            let number = number.filter(|number| number.is_finite());
+            let button = egui::Button::new("Add");
+            if (ui.add_enabled(number.is_some(), button).clicked() || is_entered)
+                && let Some(number) = number
+            {
+                // As the pixels of the band have it.
+                let band = &info.bands[values.band - 1];
+                let is_short = band.data_type == "Float32";
+                let number = if is_short {
+                    f64::from(number as f32)
+                } else {
+                    number
+                };
+                if values.add(number, band.palette.as_deref()) {
+                    self.added.clear();
+                }
+            }
+            let hint = "Adds the values that the file has and the list has not";
+            let button = egui::Button::new("Look again");
+            let button = ui.add_enabled(!is_finding, button).on_hover_text(hint);
+            if button.clicked() {
+                actions.push(Action::LookAgain(layer));
+            }
+        });
     }
 
     /// Two fields for the ends of a range. What is typed counts once it makes sense, and until then the old range stays.
@@ -284,21 +407,230 @@ impl Styling {
     }
 }
 
-/// A list to choose from, with what it is for in front of it.
-fn choice(ui: &mut Ui, label: &str, chosen: &str, show: impl FnOnce(&mut Ui)) {
+/// What colours the pixels of a style, and what it could not find.
+fn show_notes(ui: &mut Ui, info: &RasterInfo, style: &Style, is_finding: bool) {
+    if is_finding {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.small(match style {
+                Style::Values(_) => "Looking for the values",
+                Style::Classes(_) => "Looking for the limits",
+                _ => "Looking for the range",
+            });
+        });
+    } else {
+        show_findings(ui, info, style);
+    }
+    let is_complex = |band: usize| info.bands.get(band - 1).is_some_and(BandInfo::is_complex);
+    if style.bands().into_iter().any(is_complex) {
+        note(ui, "Of its complex numbers only the real part is shown.");
+    }
+}
+
+fn show_findings(ui: &mut Ui, info: &RasterInfo, style: &Style) {
+    const NO_DATA: &str = "The file has no pixels with data.";
+    match style {
+        Style::Values(values) => {
+            let (listed, found) = (values.values().len(), values.found());
+            if listed == 0 {
+                warning(ui, NO_DATA);
+            } else if found > listed {
+                let text = format!(
+                    "The band has at least {found} different values, and these are the {listed} most common. \
+                     Classes may suit it better."
+                );
+                warning(ui, &text);
+            } else if values.is_estimate() {
+                let text = "Found in samples, since the file is large or damaged. Rare values may be missing.";
+                note(ui, text);
+            }
+            return;
+        }
+        Style::Classes(classes) if classes.split == Split::Typed => return,
+        Style::Classes(classes) if classes.channel.range.is_some() => {
+            let count = classes.classes().len();
+            if count < classes.count() {
+                let text = "There are fewer classes than asked for, since many pixels have the same value.";
+                note(ui, text);
+            }
+        }
+        _ => {}
+    }
+    if style.light().is_some() && info.crs.is_none() {
+        let text = "The file has no coordinate system, so the width of its pixels is taken to be in metres.";
+        note(ui, text);
+    }
+    let channels = style.channels();
+    let follows = |channel: &Channel| !matches!(channel.rule, Rule::AsStored | Rule::Typed);
+    if channels.iter().any(|channel| channel.range.is_none()) {
+        let text = match channels[0].within {
+            Within::File => NO_DATA,
+            Within::View => "The map showed no pixels with data of this layer.",
+        };
+        warning(ui, text);
+    } else if channels.iter().any(|it| it.is_estimate && follows(it)) {
+        let text = "An estimate, from overviews or samples, since the file is large.";
+        note(ui, text);
+    }
+}
+
+fn show_light(ui: &mut Ui, light: &mut Light, info: &RasterInfo) {
+    let number = |value, range: std::ops::RangeInclusive<f64>| {
+        DragValue::new(value).range(range).max_decimals(2)
+    };
+    labelled(ui, "Light from:", |ui, label| {
+        let field = number(&mut light.direction, 0.0..=360.0).suffix("°");
+        let hint =
+            "Clockwise from the top: 315° is the top left. From below, mountains look like valleys";
+        ui.add(field).labelled_by(label).on_hover_text(hint);
+    });
+    labelled(ui, "At height:", |ui, label| {
+        let field = number(&mut light.height, 1.0..=90.0).suffix("°");
+        let hint = "Above the horizon. A low light brings out gentle slopes";
+        ui.add(field).labelled_by(label).on_hover_text(hint);
+    });
+    labelled(ui, "Heights:", |ui, label| {
+        let field = number(&mut light.exaggeration, 0.0..=1000.0)
+            .speed(0.02)
+            .suffix("×");
+        let hint = match info.crs {
+            Some(_) => "Makes the relief this many times higher than it is",
+            None => "Makes the relief this many times higher",
+        };
+        ui.add(field).labelled_by(label).on_hover_text(hint);
+    });
+}
+
+fn choose_split(ui: &mut Ui, classes: &mut Classes) {
+    let name = |split: Split| match split {
+        Split::EqualSteps => "Equal steps",
+        Split::EqualCounts => "Equal numbers of pixels",
+        Split::Typed => "Typed in",
+    };
+    let before = classes.split;
+    choice(ui, "Limits:", name(before), |ui| {
+        for split in [Split::EqualSteps, Split::EqualCounts, Split::Typed] {
+            ui.selectable_value(&mut classes.split, split, name(split));
+        }
+    });
+    if classes.split != before {
+        // Of as many classes as there are, whatever was asked for.
+        let count = match classes.split {
+            Split::Typed => classes.classes().len(),
+            _ => classes.count(),
+        };
+        classes.set_count(count);
+    }
+    labelled(ui, "Classes:", |ui, label| {
+        let mut count = classes.count();
+        let field = DragValue::new(&mut count)
+            .range(1..=MOST_CLASSES)
+            .speed(0.05);
+        ui.add(field).labelled_by(label);
+        if count != classes.count() {
+            classes.set_count(count);
+        }
+    });
+}
+
+/// The colour, the lower end and the name of each class.
+fn show_classes(ui: &mut Ui, classes: &mut Classes) {
+    let (texts, spread) = (class_names(classes), class_spread(classes));
+    for (index, text) in texts.iter().enumerate() {
+        ui.push_id(index, |ui| {
+            ui.horizontal(|ui| {
+                choose_colour(ui, &mut classes.classes_mut()[index].colour, text);
+                let size = vec2(72.0, ui.spacing().interact_size.y);
+                if index == 0 {
+                    ui.add_sized(size, egui::Label::new(RichText::new("lowest").weak()));
+                } else {
+                    show_limit(ui, classes, index - 1, spread, size);
+                }
+                let name = &mut classes.classes_mut()[index].name;
+                choose_name(ui, name, text);
+            });
+        });
+    }
+}
+
+/// A limit moves between the ones beside it.
+fn show_limit(ui: &mut Ui, classes: &mut Classes, index: usize, spread: f64, size: egui::Vec2) {
+    let limits = classes.limits();
+    let before = limits[index];
+    let below = index.checked_sub(1).map_or(f64::MIN, |it| limits[it]);
+    let above = limits.get(index + 1).copied().unwrap_or(f64::MAX);
+    let mut limit = before;
+    let field = DragValue::new(&mut limit)
+        .range(below..=above)
+        .speed(spread / 200.0)
+        .update_while_editing(false)
+        .custom_formatter(|value, _| number(value, spread));
+    ui.add_sized(size, field)
+        .on_hover_text("Where the class begins");
+    // Leaving the field without a change must not round the limit to what is shown.
+    if number(limit, spread) != number(before, spread) {
+        classes.set_limit(index, limit);
+    }
+}
+
+fn choose_colour(ui: &mut Ui, colour: &mut [u8; 4], of: &str) {
+    let button = ui.color_edit_button_srgba_unmultiplied(colour);
+    panels::name(&button, &format!("Colour of {of}"));
+}
+
+/// Without a name, the values themselves stand for a class.
+fn choose_name(ui: &mut Ui, name: &mut String, instead: &str) {
+    let field = egui::TextEdit::singleline(name)
+        .hint_text(instead)
+        .char_limit(200)
+        .desired_width(ui.available_width());
+    ui.add(field)
+        .on_hover_text("The name that the legend shows");
+}
+
+fn choose_value_colours(ui: &mut Ui, values: &mut UniqueValues, palette: Option<&[[u8; 4]]>) {
+    let own = match palette {
+        Some(_) => "Those of the file",
+        None => "Easy to tell apart",
+    };
+    let (mut ramp, mut is_reversed) = (values.ramp(), values.is_reversed());
+    choice(ui, "Colours:", ramp.map_or(own, Ramp::name), |ui| {
+        ui.selectable_value(&mut ramp, None, own);
+        ui.separator();
+        list_ramps(ui, |ui, other| {
+            ui.selectable_value(&mut ramp, Some(other), other.name());
+        });
+    });
+    if ramp.is_some() {
+        ui.checkbox(&mut is_reversed, "The other way round");
+    }
+    if (ramp, is_reversed) != (values.ramp(), values.is_reversed()) {
+        values.set_ramp(ramp, is_reversed, palette);
+    }
+}
+
+/// Something to choose, with what it is for in front of it.
+fn labelled(ui: &mut Ui, label: &str, show: impl FnOnce(&mut Ui, egui::Id)) {
     ui.horizontal(|ui| {
-        // All lists begin in line.
-        let start = ui.cursor().left() + 64.0;
+        // All begin in line.
+        let start = ui.cursor().left() + 72.0;
         let label = ui.label(label);
         ui.add_space((start - ui.cursor().left()).max(0.0));
-        ComboBox::from_id_salt(label.id)
+        show(ui, label.id);
+    });
+}
+
+/// A list to choose from.
+fn choice(ui: &mut Ui, label: &str, chosen: &str, show: impl FnOnce(&mut Ui)) {
+    labelled(ui, label, |ui, label| {
+        ComboBox::from_id_salt(label)
             .selected_text(chosen)
             .width(ui.available_width())
             .truncate()
             .height(480.0)
             .show_ui(ui, show)
             .response
-            .labelled_by(label.id);
+            .labelled_by(label);
     });
 }
 
@@ -338,25 +670,31 @@ fn holds_bytes(info: &RasterInfo, number: usize) -> bool {
 
 fn choose_ramp(ui: &mut Ui, chosen: &mut Ramp) {
     choice(ui, "Colours:", chosen.name(), |ui| {
-        let mut purpose = Purpose::Anything;
-        for ramp in Ramp::ALL {
-            if ramp.purpose() != purpose {
-                purpose = ramp.purpose();
-                ui.separator();
-                let text = match purpose {
-                    Purpose::Anything => "For any values",
-                    Purpose::Differences => "For differences, the middle standing out",
-                    Purpose::Heights => "For heights, the sea below the middle",
-                    Purpose::Directions => "For directions, ending as it begins",
-                };
-                ui.label(RichText::new(text).weak().small());
-            }
-            ui.horizontal(|ui| {
-                show_ramp(ui, ramp, false, vec2(90.0, 12.0));
-                ui.selectable_value(chosen, ramp, ramp.name());
-            });
-        }
+        list_ramps(ui, |ui, ramp| {
+            ui.selectable_value(chosen, ramp, ramp.name());
+        });
     });
+}
+
+fn list_ramps(ui: &mut Ui, mut show: impl FnMut(&mut Ui, Ramp)) {
+    let mut purpose = Purpose::Anything;
+    for ramp in Ramp::ALL {
+        if ramp.purpose() != purpose {
+            purpose = ramp.purpose();
+            ui.separator();
+            let text = match purpose {
+                Purpose::Anything => "For any values",
+                Purpose::Differences => "For differences, the middle standing out",
+                Purpose::Heights => "For heights, the sea below the middle",
+                Purpose::Directions => "For directions, ending as it begins",
+            };
+            ui.label(RichText::new(text).weak().small());
+        }
+        ui.horizontal(|ui| {
+            show_ramp(ui, ramp, false, vec2(90.0, 12.0));
+            show(ui, ramp);
+        });
+    }
 }
 
 fn choose_rule(ui: &mut Ui, channels: &mut [Channel], is_byte: bool) {

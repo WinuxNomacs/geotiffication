@@ -1,3 +1,4 @@
+use std::cell::OnceCell;
 use std::ffi::{CStr, c_int};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -12,6 +13,7 @@ use crate::engine;
 use crate::error::{Error, Result, printable};
 use crate::identify::short;
 use crate::overviews::TemporaryOverviews;
+use crate::relief::Ground;
 
 /// The most pixels one read returns. Larger areas are read in parts, or at a lower resolution.
 pub const MAX_PIXELS_PER_READ: usize = 64 * 1024 * 1024;
@@ -24,6 +26,7 @@ pub(crate) const MAX_BLOCK_BYTES: usize = 1024 * 1024 * 1024;
 pub struct Raster {
     dataset: Dataset,
     info: RasterInfo,
+    ground: OnceCell<Ground>,
 }
 
 /// What a raster file says about itself.
@@ -103,6 +106,14 @@ pub struct Window {
 }
 
 impl Raster {
+    fn new(dataset: Dataset, info: RasterInfo) -> Self {
+        Raster {
+            dataset,
+            info,
+            ground: OnceCell::new(),
+        }
+    }
+
     /// Opens a GeoTIFF file. Reads its description, not its pixels.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
@@ -165,6 +176,10 @@ impl Raster {
             }
         }
         Ok(opacity)
+    }
+
+    pub(crate) fn ground(&self) -> &Ground {
+        self.ground.get_or_init(|| Ground::of(self))
     }
 
     /// GDAL's own band, counted from 1.
@@ -233,7 +248,7 @@ fn open(path: &Path) -> Result<Raster> {
         error => Error::from(error).about_opening(&path),
     })?;
     let info = describe(&dataset, path, metadata.len())?;
-    Ok(Raster { dataset, info })
+    Ok(Raster::new(dataset, info))
 }
 
 /// `tie` is a file this program wrote, which points to the raster and has the overviews beside it.
@@ -249,7 +264,7 @@ fn open_tied(path: &Path, tie: &Path) -> Result<Raster> {
     )?;
     let mut info = describe(&dataset, own.path, own.file_size)?;
     info.compression = own.compression;
-    Ok(Raster { dataset, info })
+    Ok(Raster::new(dataset, info))
 }
 
 fn describe(dataset: &Dataset, path: PathBuf, file_size: u64) -> Result<RasterInfo> {

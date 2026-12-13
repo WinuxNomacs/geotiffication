@@ -1,8 +1,10 @@
 //! How the values of a raster become colours.
 
+use crate::classes::{Classes, Split, UniqueValues};
 use crate::error::{Error, Result};
 use crate::ramps::Ramp;
 use crate::raster::RasterInfo;
+use crate::relief::Light;
 
 /// Bands are counted from 1.
 #[derive(Debug, Clone, PartialEq)]
@@ -14,7 +16,15 @@ pub enum Style {
         channel: Channel,
         ramp: Ramp,
         is_reversed: bool,
+        /// Shades the colours by the slopes, for a band that holds heights.
+        light: Option<Light>,
     },
+    /// One band, with one colour for each range of values.
+    Classes(Classes),
+    /// One band, with one colour for each value.
+    Values(UniqueValues),
+    /// The slopes of one band that holds heights, in grey.
+    Relief { band: usize, light: Light },
     /// The colour that the file itself gives to each value.
     Palette {
         band: usize,
@@ -125,6 +135,7 @@ impl Style {
             channel,
             ramp: Ramp::Grey,
             is_reversed: false,
+            light: None,
         }
     }
 
@@ -132,7 +143,8 @@ impl Style {
         match self {
             Style::Colour(channels) => channels,
             Style::Ramp { channel, .. } => std::slice::from_ref(channel),
-            Style::Palette { .. } => &[],
+            Style::Classes(classes) => std::slice::from_ref(&classes.channel),
+            Style::Values(_) | Style::Relief { .. } | Style::Palette { .. } => &[],
         }
     }
 
@@ -140,18 +152,53 @@ impl Style {
         match self {
             Style::Colour(channels) => channels,
             Style::Ramp { channel, .. } => std::slice::from_mut(channel),
-            Style::Palette { .. } => &mut [],
+            Style::Classes(classes) => std::slice::from_mut(&mut classes.channel),
+            Style::Values(_) | Style::Relief { .. } | Style::Palette { .. } => &mut [],
         }
     }
 
-    pub(crate) fn bands(&self) -> Vec<usize> {
+    /// Those that it shows, as often as it shows them.
+    pub fn bands(&self) -> Vec<usize> {
         match self {
-            Style::Palette { band, .. } => vec![*band],
+            Style::Palette { band, .. } | Style::Relief { band, .. } => vec![*band],
+            Style::Values(values) => vec![values.band],
             _ => self.channels().iter().map(|channel| channel.band).collect(),
         }
     }
 
-    /// An error when the raster lacks something that the style needs.
+    /// The light that falls on it, when it shows a relief.
+    pub fn light(&self) -> Option<&Light> {
+        match self {
+            Style::Ramp { light, .. } => light.as_ref(),
+            Style::Relief { light, .. } => Some(light),
+            _ => None,
+        }
+    }
+
+    /// Whether a value stands for itself alone, so that the mean of two has no meaning.
+    pub(crate) fn has_codes(&self) -> bool {
+        matches!(self, Style::Values(_) | Style::Palette { .. })
+    }
+
+    /// Whether both colour every pixel alike. They may differ in the names of classes.
+    pub fn looks_like(&self, other: &Style) -> bool {
+        let unnamed = |style: &Style| {
+            let mut style = style.clone();
+            match &mut style {
+                Style::Classes(classes) => {
+                    (classes.classes_mut().iter_mut()).for_each(|class| class.name.clear());
+                }
+                Style::Values(values) => {
+                    (values.values_mut().iter_mut()).for_each(|value| value.name.clear());
+                }
+                _ => {}
+            }
+            style
+        };
+        unnamed(self) == unnamed(other)
+    }
+
+    /// An error when the raster lacks something that the style needs, or the style makes no sense.
     pub fn check(&self, info: &RasterInfo) -> Result<()> {
         for number in self.bands() {
             let Some(band) = number.checked_sub(1).and_then(|it| info.bands.get(it)) else {
@@ -164,6 +211,9 @@ impl Style {
                     "the style uses the colours of band {number}, which has none"
                 )));
             }
+        }
+        if self.light().is_some_and(|light| !light.is_possible()) {
+            return Err(Error::new("no light can come from where the style has it"));
         }
         Ok(())
     }
@@ -184,7 +234,16 @@ impl Style {
             }
             return band == other;
         }
-        let mut has_all = !matches!(self, Style::Palette { .. });
+        match (&mut *self, from) {
+            (Style::Values(values), Style::Values(new)) => return values.take_values(new),
+            (Style::Values(_) | Style::Palette { .. }, _) => return false,
+            (Style::Classes(classes), _) if classes.split == Split::EqualCounts => {
+                return matches!(from, Style::Classes(new) if classes.take_limits(new));
+            }
+            (Style::Classes(classes), _) if classes.split == Split::Typed => return true,
+            _ => {}
+        }
+        let mut has_all = true;
         for channel in self.channels_mut() {
             let same = from.channels().iter().find(|it| it.asks_the_same(channel));
             match same {
@@ -195,6 +254,9 @@ impl Style {
                 }
                 None => has_all = false,
             }
+        }
+        if let Style::Classes(classes) = self {
+            classes.divide_range();
         }
         has_all
     }

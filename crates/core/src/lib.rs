@@ -2,6 +2,7 @@
 //!
 //! GDAL is an implementation detail: none of its types appear in this crate's public API.
 
+mod classes;
 mod convert;
 mod crs;
 mod damage;
@@ -19,10 +20,12 @@ mod placed;
 mod ramps;
 mod ranges;
 mod raster;
+mod relief;
 mod ruler;
 mod statistics;
 mod style;
 
+pub use classes::{Class, Classes, MOST_CLASSES, MOST_VALUES, Split, UniqueValue, UniqueValues};
 pub use convert::{Compression, ConvertOptions, Layout, convert};
 pub use crs::{Crs, convert_points, transform_point};
 pub use damage::{Check, Damage};
@@ -37,6 +40,7 @@ pub use picture::Picture;
 pub use placed::{Area, Drawing, PlacedRaster};
 pub use ramps::{Purpose, Ramp};
 pub use raster::{BandInfo, MAX_PIXELS_PER_READ, Placement, Raster, RasterInfo, Window};
+pub use relief::Light;
 pub use ruler::{Measure, Ruler, crosses_itself};
 pub use statistics::{Statistics, Values};
 pub use style::{Channel, Range, Rule, Style, Within};

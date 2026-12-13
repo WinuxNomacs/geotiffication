@@ -2,6 +2,7 @@ use std::iter;
 
 use crate::error::Result;
 use crate::raster::{Raster, Window};
+use crate::relief::{Heights, Light, height_unit};
 use crate::style::{MIDDLE, Style};
 
 /// A raster made ready for the screen.
@@ -62,7 +63,7 @@ impl Raster {
             .map(|band| self.read(band, window, width, height))
             .collect::<Result<Vec<_>>>()?;
         let opacity = self.opacity(window, width, height)?;
-        Ok(self.paint(style, &values, opacity.as_deref(), width, height))
+        Ok(self.paint(style, &values, opacity.as_deref(), window, width, height))
     }
 
     /// Draws part of the raster roughly, from samples: one colour for each, in as many as can be read quickly.
@@ -80,8 +81,8 @@ impl Raster {
             for (&band, means) in bands.iter().zip(&mut values) {
                 let info = &self.info().bands[band - 1];
                 let pixels = self.read(band, patch, width, height)?;
-                if matches!(style, Style::Palette { .. }) {
-                    // Between two entries of a palette lies no meaning.
+                if style.has_codes() {
+                    // Between two codes lies no meaning.
                     let middle = height / 2 * width + width / 2;
                     means.push(pixels[middle]);
                     continue;
@@ -98,7 +99,7 @@ impl Raster {
             let pixels = width * height;
             opacities.push((0..pixels).map(seen).sum::<f64>() / pixels as f64);
         }
-        Ok(self.paint(style, &values, Some(&opacities), columns, rows))
+        Ok(self.paint(style, &values, Some(&opacities), window, columns, rows))
     }
 
     fn paint(
@@ -106,6 +107,7 @@ impl Raster {
         style: &Style,
         values: &[Vec<f64>],
         opacity: Option<&[f64]>,
+        window: Window,
         width: usize,
         height: usize,
     ) -> Picture {
@@ -116,8 +118,9 @@ impl Raster {
                 pixel[3] = (opacity * 255.0).round() as u8;
             }
         }
-        for (index, (band, values)) in iter::zip(style.bands(), values).enumerate() {
-            let band = &self.info().bands[band - 1];
+        for (index, (number, values)) in iter::zip(style.bands(), values).enumerate() {
+            let band = &self.info().bands[number - 1];
+            let unit = height_unit(self, number);
             let mut paint = |colour: &dyn Fn(&mut [u8; 4], f64)| {
                 for (pixel, &value) in iter::zip(&mut *pixels, values) {
                     if band.is_missing(value) {
@@ -132,10 +135,26 @@ impl Raster {
                 .get(index)
                 .and_then(|channel| channel.range);
             let level = |value: f64| range.map_or(MIDDLE, |range| range.level(value));
+            let brightness = |light: &Light| {
+                let is_hidden = |index: usize| opacity.is_some_and(|opacity| opacity[index] == 0.0);
+                let is_missing = |index: usize| is_hidden(index) || band.is_missing(values[index]);
+                let heights = Heights {
+                    values,
+                    is_missing: &is_missing,
+                    window,
+                    width,
+                    height,
+                    unit,
+                };
+                heights.brightness(light, self.ground())
+            };
             match style {
                 Style::Colour(_) => paint(&|pixel, value| pixel[index] = level(value)),
                 Style::Ramp {
-                    ramp, is_reversed, ..
+                    ramp,
+                    is_reversed,
+                    light,
+                    ..
                 } => {
                     let colours = ramp.colours();
                     let turned = if *is_reversed { 255 } else { 0 };
@@ -143,14 +162,28 @@ impl Raster {
                         let colour = colours[usize::from(level(value) ^ turned)];
                         pixel[..3].copy_from_slice(&colour);
                     });
+                    if let Some(light) = light {
+                        for (pixel, brightness) in iter::zip(&mut *pixels, brightness(light)) {
+                            light.shade(&mut pixel[..3], brightness);
+                        }
+                    }
+                }
+                Style::Relief { light, .. } => {
+                    paint(&|_, _| {});
+                    for (pixel, brightness) in iter::zip(&mut *pixels, brightness(light)) {
+                        pixel[..3].fill((brightness * 255.0).round() as u8);
+                    }
+                }
+                Style::Classes(classes) => {
+                    paint(&|pixel, value| lay(pixel, classes.colour(value)));
+                }
+                Style::Values(codes) => {
+                    paint(&|pixel, value| lay(pixel, codes.colour(value)));
                 }
                 Style::Palette { .. } => {
                     let palette = band.palette.as_deref().unwrap_or_default();
                     paint(&|pixel, value| match palette.get(value as usize) {
-                        Some([red, green, blue, opacity]) if value >= 0.0 => {
-                            let seen = u16::from(pixel[3]) * u16::from(*opacity);
-                            *pixel = [*red, *green, *blue, (seen / 255) as u8];
-                        }
+                        Some(&colour) if value >= 0.0 => lay(pixel, colour),
                         _ => pixel[3] = 0,
                     });
                 }
@@ -201,6 +234,12 @@ impl Raster {
             next: 0,
         }
     }
+}
+
+/// Gives a pixel a colour with an opacity, and keeps how far the file hides it.
+fn lay(pixel: &mut [u8; 4], [red, green, blue, opacity]: [u8; 4]) {
+    let seen = u16::from(pixel[3]) * u16::from(opacity);
+    *pixel = [red, green, blue, (seen / 255) as u8];
 }
 
 /// Row by row, from the top left.
