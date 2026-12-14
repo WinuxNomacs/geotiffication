@@ -237,6 +237,9 @@ The last four can be given several times.
 **JPEG.** In a GeoTIFF file that holds JPEG, the blocks with changed pixels are compressed again, and lose a little detail. The others
 stay as they are. If it was cloud-optimized it is not any more, since that would take compressing all of it again.
 
+**Size.** What the changed blocks took before stays in the file as unused space, so it never gets smaller. `convert` writes a compact
+one.
+
 ## merge
 
 Makes one file from several. The last name is that of the result. A file lies over those before it, and where it holds no data
