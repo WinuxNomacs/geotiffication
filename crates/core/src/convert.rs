@@ -565,6 +565,7 @@ impl<'a> Plan<'a> {
                 crs,
                 options.pixel_size,
                 options.resampling,
+                false,
             )?;
         } else if is_resampled {
             let sheet = &mut sheets[0];

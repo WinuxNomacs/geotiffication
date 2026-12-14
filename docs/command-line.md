@@ -90,6 +90,50 @@ longer one they lie further apart than the pixels.
 In JSON, `points` holds the `distance` from the start, `x`, `y` and `value` of each place. `distance_in_metres` is `true` when the
 file has a coordinate system. The distance is then that on the ground, along the line. `unit` is that of the values, or `null`.
 
+## zones
+
+Numbers about the values in each of several zones. Either one is needed:
+
+- `--polygons FILE`: each polygon of a GeoJSON file or a Shapefile is a zone. A pixel belongs to it when its middle lies inside.
+  Where polygons lie over each other, a pixel counts for each of them. `--name COLUMN` says which column of the file names
+  them. Without it they are called 1, 2 and so on, in the order of the file.
+- `--zones FILE`: the pixels with the same value in another raster are one zone, such as a class. It may have other pixels or
+  another coordinate system: it is brought onto the pixels of the first file, each of which gets the nearest value. `--zones-band`
+  is its band. 100,000 zones at most.
+
+- `--band`: the band to sum up, counted from 1, which is the default.
+- `--csv`: a table with commas, with the same names as in JSON.
+
+In JSON, `zones` holds for each: `zone` (its name, or the value), `pixels`, `area`, `area_without_data`, `sum`, `mean`, `lowest`,
+`highest`, `standard_deviation`, and for whole numbers `most_common`, the lowest one when there are several. Pixels without data
+only count in `area_without_data`, as does the part of a polygon beside the raster. Values are those that a click on the map
+shows: with the scale and the offset that the file names. `area_in_square_metres` is as in [stats](#stats). `most_common` is `null`
+for all when the zones hold more than 5 million different values together.
+
+## volume
+
+How much lies above a base and how much is missing below it, as for stockpiles, pits and earthworks. The base is one of:
+
+- `--level HEIGHT`: the same height everywhere, in the unit of the surface.
+- `--base plane|lowest|mean`: from the heights along the outline. `plane` is the tilted plane that comes closest to them, for a pile
+  on a slope.
+- `--against FILE`: another surface, such as the ground or an earlier survey, with `--against-band`. It is brought onto the pixels
+  of the first file. The two may have other units.
+
+Where to measure:
+
+- `--outline X,Y,X,Y...`: its corners, as in [profile](#profile), with `--outline-crs`.
+- `--polygons FILE`: each polygon on its own, with a base of its own, and `--name` as in [zones](#zones).
+- Without either, the whole file. `--base` needs one of them.
+
+`--band` and `--csv` are as in [zones](#zones).
+
+In JSON, `volumes` holds for each outline: `outline` (its name), `above`, `below` (not negative), `net` (the first without the
+second), `area`, `area_without_data`, `base_lowest` and `base_highest` in the unit of the surface, and `outline_with_data`: how much of
+the outline, from 0 to 1, has the heights that the base follows from. `in_metres` is `true` when the file has a coordinate system.
+Volumes are then in cubic metres and areas in square metres on the ground, also for a map in degrees. Heights count in the unit that
+the file names, and as metres if it names none. Otherwise a height counts as it is, and areas are in square units of the file.
+
 ## validate
 
 Reads every block (a tile or strip) of the bands, overviews and mask, and lists the damaged ones.

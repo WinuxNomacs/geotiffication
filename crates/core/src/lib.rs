@@ -88,6 +88,8 @@ pub use style_file::STYLE_SUFFIX;
 pub use table::Table;
 pub use task::{Task, compute, preview_computed};
 pub use terrain::Terrain;
+pub use volumes::{Base, Rim, Volume, Volumes};
+pub use zones::{Zone, ZoneName, Zoned, Zones};
 
 #[cfg(test)]
 mod tests {
@@ -119,5 +121,3 @@ mod tests {
         assert_eq!(error::printable("\u{1b}[2Jname\r\n"), "[2Jname");
     }
 }
-pub use volumes::{Base, Rim, Volume, Volumes};
-pub use zones::{Zone, ZoneName, Zoned, Zones};

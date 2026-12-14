@@ -885,3 +885,127 @@ fn terrain_colours_and_contours_make_what_they_say() {
         assert!(!Path::new(&at(name)).exists());
     }
 }
+
+#[test]
+fn zones_and_volumes_are_printed_in_three_ways() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = |name: &str| folder.path().join(name).to_str().unwrap().to_owned();
+    let run = |arguments: &[&str]| {
+        let output = geotiffy().args(arguments).output().unwrap();
+        let errors = String::from_utf8_lossy(&output.stderr).into_owned();
+        (output.status.code(), stdout(&output), errors)
+    };
+    let (hills, codes, areas) = (at("hills.tif"), at("codes.tif"), at("areas.shp"));
+    let (west, north) = (500_000.0, 4_983_000.0);
+    test_files::write_hills(Path::new(&hills), 32631, (west, north), (10.0, -10.0));
+    test_files::write_codes(Path::new(&codes), 300, 200);
+    let square = |from: f64| {
+        let (west, east) = (west + from, west + from + 400.0);
+        [
+            (west, north),
+            (east, north),
+            (east, north - 300.0),
+            (west, north - 300.0),
+        ]
+    };
+    let squares = [square(0.0), square(1000.0)];
+    test_files::write_shapefile(
+        Path::new(&areas),
+        &[&squares[0][..], &squares[1][..]],
+        Some(32631),
+    );
+
+    let by_file = ["zones", &hills, "--polygons", &areas];
+    let (code, text, errors) = run(&by_file);
+    assert_eq!((code, errors.as_str()), (Some(0), ""));
+    let mut lines = text.lines();
+    let titles: Vec<&str> = lines
+        .next()
+        .unwrap()
+        .split("  ")
+        .filter(|it| !it.is_empty())
+        .collect();
+    let titles: Vec<&str> = titles.iter().map(|it| it.trim()).collect();
+    assert_eq!(
+        titles,
+        [
+            "Zone",
+            "Pixels",
+            "Square metres",
+            "Mean",
+            "Lowest",
+            "Highest"
+        ]
+    );
+    assert_eq!(lines.count(), 2);
+    let (_, text, _) = run(&[&by_file[..], &["--json"]].concat());
+    let json: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        (&json["band"], &json["area_in_square_metres"]),
+        (&json!(1), &json!(true))
+    );
+    let zone = &json["zones"][1];
+    assert_eq!(
+        (&zone["zone"], &zone["pixels"]),
+        (&json!("2"), &json!(1200))
+    );
+    let mean = zone["sum"].as_f64().unwrap() / 1200.0;
+    assert!((zone["mean"].as_f64().unwrap() - mean).abs() < 1e-9);
+    let (_, text, _) = run(&["zones", &hills, "--zones", &codes, "--csv"]);
+    let names: Vec<&str> = text
+        .lines()
+        .map(|line| line.split(',').next().unwrap())
+        .collect();
+    assert_eq!(names, ["zone", "10", "30", "77"]);
+    let (code, _, errors) = run(&[&by_file[..], &["--name", "owner"]].concat());
+    assert_eq!(code, Some(1));
+    assert!(errors.contains("no column owner"), "{errors}");
+
+    let corners = squares[0].map(|(x, y)| format!("{x},{y}")).join(",");
+    let within = ["volume", &hills, "--outline", &corners];
+    let volume = |more: &[&str]| -> Value {
+        let (code, text, errors) = run(&[&within[..], more, &["--json"]].concat());
+        assert_eq!((code, errors.as_str()), (Some(0), ""), "{more:?}");
+        serde_json::from_str(&text).unwrap()
+    };
+    let found = volume(&["--level", "-1000"]);
+    assert_eq!(found["in_metres"], true);
+    let one = &found["volumes"][0];
+    assert_eq!(
+        (&one["below"], &one["base_lowest"]),
+        (&json!(0.0), &json!(-1000.0))
+    );
+    assert_eq!(one["outline_with_data"], Value::Null);
+    for base in ["plane", "lowest", "mean"] {
+        assert_eq!(
+            volume(&["--base", base])["volumes"][0]["outline_with_data"],
+            1.0
+        );
+    }
+    let found = volume(&["--against", &hills]);
+    let one = &found["volumes"][0];
+    assert_eq!((&one["above"], &one["net"]), (&json!(0.0), &json!(0.0)));
+    let (code, text, _) = run(&["volume", &hills, "--level", "0", "--polygons", &areas]);
+    assert_eq!(code, Some(0));
+    assert_eq!(
+        text.lines()
+            .filter(|line| line.starts_with("Outline "))
+            .count(),
+        2
+    );
+    assert!(text.contains(" m³"), "{text}");
+    let (code, text, _) = run(&["volume", &hills, "--level", "0", "--csv"]);
+    assert_eq!((code, text.lines().count()), (Some(0), 2));
+
+    for wrong in [
+        &["zones", &hills][..],
+        &["zones", &hills, "--polygons", &areas, "--zones", &codes],
+        &["volume", &hills],
+        &["volume", &hills, "--base", "plane"],
+        &["volume", &hills, "--level", "0", "--base", "plane"],
+        &["volume", &hills, "--level", "0", "--outline", "1,2,3,4"],
+        &["volume", &hills, "--level", "0", "--name", "owner"],
+    ] {
+        assert_eq!(run(wrong).0, Some(2), "{wrong:?}");
+    }
+}

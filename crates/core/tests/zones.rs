@@ -357,7 +357,6 @@ fn what_makes_no_zones_is_refused() {
     let numbers: Vec<f32> = (0..WIDTH * HEIGHT).map(|it| it as f32).collect();
     test_files::write_numbers(&codes, (WIDTH, HEIGHT), &numbers);
     test_files::give_position(&codes);
-    let place = Raster::open(&codes).unwrap().info().placement.unwrap();
     test_files::lie_at(
         &codes,
         32631,
@@ -369,10 +368,10 @@ fn what_makes_no_zones_is_refused() {
     test_files::lie_at(
         &codes,
         32631,
-        &[place.west + 1e5, PIXEL, 0.0, place.north, 0.0, -PIXEL],
+        &[CORNER.0 + 1e5, PIXEL, 0.0, CORNER.1, 0.0, -PIXEL],
     );
     let error = by_values(&file, &codes).unwrap_err();
-    assert!(!error.is_empty(), "{error}");
+    assert!(error.contains("no zone lies where"), "{error}");
 
     let raster = Raster::open(&file).unwrap();
     let zones = Zones::Values {
@@ -386,6 +385,7 @@ fn what_makes_no_zones_is_refused() {
     };
     assert!(raster.zones(0, &zones, &mut go_on).is_err());
 
+    test_files::write(&file, "DEFLATE");
     test_files::damage_pixels(&file);
     let areas = at("areas.geojson");
     let everything: &[(f64, f64)] = &[(0.0, 0.0), (300.0, 0.0), (300.0, 200.0), (0.0, 200.0)];

@@ -204,11 +204,7 @@ pub(crate) struct Earth {
 
 impl Surface {
     /// `None` without a coordinate system, or with one that is incomplete.
-    pub(crate) fn of(raster: &Raster) -> Option<Surface> {
-        Surface::under(&raster.dataset().spatial_ref().ok()?)
-    }
-
-    fn under(crs: &SpatialRef) -> Option<Surface> {
+    pub(crate) fn under(crs: &SpatialRef) -> Option<Surface> {
         let mut reference = crs.clone();
         reference.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
         let (is_geographic, is_projected) = (reference.is_geographic(), reference.is_projected());

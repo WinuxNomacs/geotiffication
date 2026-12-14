@@ -43,6 +43,15 @@ impl Kind {
         }
     }
 
+    /// What it finds.
+    fn numbers(self) -> &'static str {
+        match self {
+            Kind::Values => "values",
+            Kind::Zones => "zones",
+            Kind::Volume => "volume",
+        }
+    }
+
     fn problem(self) -> &'static str {
         match self {
             Kind::Values => "It cannot be counted",
@@ -201,7 +210,7 @@ impl Subject<'_, '_> {
         band.and_then(|band| band.unit.as_deref())
     }
 
-    fn opener(&self) -> impl FnOnce() -> Result<Raster, String> + Send + 'static {
+    fn opener(&self) -> impl FnOnce() -> Result<Raster, String> + Send + use<> {
         let source = self.raster.source.clone();
         move || open_raster(&source.file, source.overviews.as_deref())
     }
@@ -614,36 +623,36 @@ impl Summing {
             Kind::Volume => format!("Volume of {}", about.name),
         };
         ui.add(egui::Label::new(egui::RichText::new(title).strong()).truncate());
-        let what = match found {
+        match found {
             Found::Values(counted) if counted.values.is_empty() => {
                 ui.weak("The band holds no data.");
                 return;
             }
             Found::Values(counted) => {
                 show_counted(ui, counted, &value_names(about.names, rasters));
-                "values"
             }
-            Found::Zones(zoned) => {
-                show_zoned(ui, zoned, &value_names(about.names, rasters));
-                "zones"
-            }
-            Found::Volumes(volumes) => {
-                show_volumes(ui, volumes, about.unit.as_deref());
-                "volume"
-            }
-        };
-        if ui.button(format!("Save the {what} as CSV")).clicked() {
-            let table = match found {
-                Found::Values(counted) => counted.table(),
-                Found::Zones(zoned) => zoned.table(),
-                Found::Volumes(volumes) => volumes.table(),
-            };
-            actions.push(Action::SaveTable {
-                table: Box::new(table),
-                name: format!("{}-{what}.csv", about.name),
-                sources: about.sources.iter().map(|it| it.file.clone()).collect(),
-            });
+            Found::Zones(zoned) => show_zoned(ui, zoned, &value_names(about.names, rasters)),
+            Found::Volumes(volumes) => show_volumes(ui, volumes, about.unit.as_deref()),
         }
+        let text = format!("Save the {} as CSV", about.kind.numbers());
+        if ui.button(text).clicked() {
+            actions.extend(self.table());
+        }
+    }
+
+    /// The numbers, to be saved.
+    pub fn table(&self) -> Option<Action> {
+        let (about, found) = self.found.as_ref()?;
+        let table = match found {
+            Found::Values(counted) => counted.table(),
+            Found::Zones(zoned) => zoned.table(),
+            Found::Volumes(volumes) => volumes.table(),
+        };
+        Some(Action::SaveTable {
+            table: Box::new(table),
+            name: format!("{}-{}.csv", about.name, about.kind.numbers()),
+            sources: about.sources.iter().map(|it| it.file.clone()).collect(),
+        })
     }
 }
 

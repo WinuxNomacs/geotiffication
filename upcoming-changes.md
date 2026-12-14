@@ -18,9 +18,9 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 - [x] Part 3: all 448 tests on Windows, the real window on Windows
 - [ ] Part 3: all tests in the Linux container, the window in WSL
 - [ ] Part 3: merged and pushed
-- [x] Part 4, zones and volumes: first draft of everything, not compiled yet, on the branch `phase-analysis-zones`
-- [ ] Part 4: compiles, tests pass
-- [ ] Part 4: deliberate mistakes, time and memory, `README.md` and `docs/`, the window on Windows and in WSL, the Linux container
+- [x] Part 4, zones and volumes: engine, commands, window and documentation written, all 467 tests pass on Windows, on the branch
+  `phase-analysis-zones`
+- [ ] Part 4: deliberate mistakes, time and memory, the window on Windows and in WSL, the Linux container
 - [ ] Part 4: merged and pushed
 - [ ] Next phase, editing with undo: to be planned with the user
 

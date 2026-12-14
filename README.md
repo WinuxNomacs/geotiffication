@@ -18,6 +18,8 @@ geotiffy convert elevation.tif part.tif --polygons area.geojson --crs 3857
 geotiffy merge west.tif east.tif both.tif   # later files lie over earlier ones
 geotiffy stack red.tif green.tif blue.tif colour.tif
 geotiffy fill elevation.tif whole.tif --distance 20
+geotiffy zones harvest.tif --polygons fields.geojson --name field   # mean, sum and more for each field
+geotiffy volume surface.tif --polygons piles.shp --base plane       # cubic metres above the ground around each pile
 geotiffy calculate "A - B" surface.tif ground.tif height.tif
 geotiffy reclassify height.tif classes.tif --row 0,2,1 --row 2,10,2 --others nodata
 geotiffy sieve classes.tif clean.tif --smallest 10   # removes small patches
@@ -55,6 +57,8 @@ and made see-through. Layers in other coordinate systems are placed where they b
 - "Analyse" in the "..." menu of a layer shows how often its values occur (a histogram), the values along a line drawn on the
   map, for several layers at once, or how many pixels and how much ground each value covers. Charts are in a panel below
   the map. The numbers can be saved as CSV, for spreadsheets.
+- "Zones" sums up the values inside each polygon of a file, or for each class of another layer. "Volume" measures how much lies above
+  and below a base, as for stockpiles and pits: a typed height, the ground as it is along a drawn outline, or another layer.
 - The same panel makes new files: "Calculate" works out a formula over any bands of any layers, such as `"surface@1" - "ground@1"`,
   "Reclassify" gives ranges of values new ones by a table, and "Remove small patches" cleans specks out of classes. Layers do not have
   to match: they are brought onto the same pixels first.
