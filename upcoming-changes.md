@@ -8,19 +8,17 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Up next**
 
-1. Analysis ([plan](#analysis)): parts 1 and 2 are merged, part 3 is in its final checks, part 4 is drafted
+1. Analysis ([plan](#analysis)): parts 1 to 3 are merged, part 4 is in progress
 
 **In progress** (2026-12-14, kept current at every step)
 
-- [x] Part 3, terrain, colours and contours: built, on the branch `phase-analysis-terrain`
-- [x] Part 3: 31 deliberate mistakes put into its code. The tests missed ten
-- [x] Part 3: tests for those ten. One of them changes nothing that can be seen
-- [x] Part 3: all 448 tests on Windows, the real window on Windows
-- [ ] Part 3: all tests in the Linux container, the window in WSL
-- [ ] Part 3: merged and pushed
+- [x] Part 3, terrain, colours and contours: built, checked, merged and pushed
 - [x] Part 4, zones and volumes: engine, commands, window and documentation written, all 467 tests pass on Windows, on the branch
   `phase-analysis-zones`
-- [ ] Part 4: deliberate mistakes, time and memory, the window on Windows and in WSL, the Linux container
+- [ ] Part 4: time and memory on large files
+- [ ] Part 4: the real window on Windows
+- [ ] Part 4: deliberate mistakes in its code, and tests for those that get past
+- [ ] Part 4: the Linux container, the window in WSL
 - [ ] Part 4: merged and pushed
 - [ ] Next phase, editing with undo: to be planned with the user
 
