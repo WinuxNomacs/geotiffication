@@ -128,6 +128,10 @@ impl Polygons {
         &self.file
     }
 
+    pub fn cut(&self) -> Cut {
+        (*self.cut).clone()
+    }
+
     pub fn name(&self) -> String {
         let name = self.file.file_name().unwrap_or_default();
         name.to_string_lossy().into_owned()

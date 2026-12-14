@@ -13,6 +13,8 @@ use geotiffy_core::Colours;
 use super::panels::Place;
 use super::*;
 
+mod editing;
+
 /// The app is made in the first frame, since its threads need the context of the window.
 type Window = Harness<'static, Option<App>>;
 
@@ -64,6 +66,7 @@ fn is_quiet(app: &App) -> bool {
         && app.fetching_styles.is_empty()
         && app.choosing_polygons.is_none()
         && app.loading_table.is_none()
+        && app.editing.is_idle()
         && app.exporting.making.is_idle()
         && app.analysing.is_idle()
         && !app.identified.as_ref().is_some_and(Identified::is_waiting)

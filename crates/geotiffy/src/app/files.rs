@@ -53,10 +53,6 @@ impl LayerFile {
         }
     }
 
-    pub fn has_edits(&self) -> bool {
-        self.edits.is_some()
-    }
-
     pub fn is_same_file(&self, other: &LayerFile) -> bool {
         self.real == other.real
     }

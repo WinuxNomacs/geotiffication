@@ -64,6 +64,17 @@ impl Identified {
         self.job.is_some()
     }
 
+    pub fn place(&self) -> (f64, f64) {
+        self.place
+    }
+
+    /// The column and the row of the pixel of a layer there, if it has one.
+    pub fn pixel(&self, layer: LayerId) -> Option<(usize, usize)> {
+        let (_, answer) = self.answers.iter().find(|(other, _)| *other == layer)?;
+        let pixel = answer.as_ref().ok()?.as_ref()?;
+        Some((pixel.column, pixel.row))
+    }
+
     /// What was said about a layer is no longer true.
     pub fn forget(&mut self, layer: LayerId) {
         self.answers.retain(|(other, _)| *other != layer);

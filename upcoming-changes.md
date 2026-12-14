@@ -16,9 +16,9 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 - [x] Part 1: edits, undo and saving in the engine, the description of a file, and the command `edit`
 - [ ] Part 2: the panel "Edit", with values set inside outlines, undo, saving and unsaved changes (branch `phase-editing-window`)
   - [x] One way for the map and every tool to open the file of a layer, which unsaved edits can be part of
-  - [ ] The panel: pixels, undo and redo
-  - [ ] What the file says about itself
-  - [ ] Saving, and the questions about unsaved edits
+  - [x] The panel: pixels, undo and redo
+  - [x] What the file says about itself
+  - [x] Saving, and the questions about unsaved edits
   - [ ] README, the skill `check-window`, the real window on Windows and Linux, deliberate mistakes, results
 - [ ] Part 3: filling, raising, smoothing and the brush
 

@@ -3,6 +3,7 @@ mod background;
 mod canvas;
 mod chart;
 mod computing;
+mod editing;
 mod exporting;
 mod files;
 mod identify;
@@ -38,6 +39,7 @@ use geotiffy_core::{
 };
 
 use analysing::Analysing;
+use editing::Editor;
 use exporting::Exporting;
 use files::LayerFile;
 use identify::{Asked, Identified};
@@ -121,6 +123,13 @@ struct App {
     styling: Styling,
     exporting: Exporting,
     analysing: Analysing,
+    editing: Editor,
+    /// What the user is asked about, since it would lose edits that are not saved.
+    question: Option<Leaving>,
+    /// What to do once they are saved.
+    after_saving: Option<Leaving>,
+    /// The user has said that the window may close.
+    may_close: bool,
     /// The panel to take polygons for.
     choosing_polygons: Option<(PolygonsFor, Job<ChosenPolygons>)>,
     loading_table: Option<Job<LoadedTable>>,
@@ -154,13 +163,22 @@ struct Saving {
     is_writing: Arc<AtomicBool>,
 }
 
-const PANELS: usize = 6;
+const PANELS: usize = 7;
 
 /// The places of some panels among the others.
 const STYLE: usize = 2;
 const EXPORT: usize = 3;
 const ANALYSE: usize = 4;
 const CHART: usize = 5;
+const EDIT: usize = 6;
+
+/// What gives up the edits of layers.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Leaving {
+    Remove(LayerId),
+    Reload(LayerId),
+    Close,
+}
 
 /// `None` when no file was chosen.
 type ChosenPolygons = Result<Option<Polygons>, String>;
@@ -226,11 +244,16 @@ impl App {
                 Panel::closed("Export"),
                 Panel::closed("Analyse"),
                 Panel::for_chart("Chart"),
+                Panel::closed("Edit"),
             ],
             panels_open: [false; PANELS],
             styling: Styling::default(),
             exporting: Exporting::new(),
             analysing: Analysing::new(),
+            editing: Editor::new(),
+            question: None,
+            after_saving: None,
+            may_close: false,
             choosing_polygons: None,
             loading_table: None,
             finding: None,
@@ -279,6 +302,9 @@ impl App {
         if !self.is_analysing() {
             self.analysing.rest();
         }
+        if !self.panels_open[EDIT] {
+            self.editing.stop_drawing();
+        }
         panels::show_docked(ui, &mut panels, &mut |index, ui| {
             self.show_panel(index, ui, &mut actions);
         });
@@ -298,6 +324,8 @@ impl App {
         {
             self.crs_choice = Some(choice);
         }
+        self.ask_before_leaving(&context);
+        actions.extend(self.editing_key(&context));
         for action in actions {
             self.act(action, &context, frame);
         }
@@ -325,7 +353,7 @@ impl App {
                 let was_drawing = self.exporting.making.is_drawing();
                 self.exporting.show(ui, &rasters, around, actions);
                 if !was_drawing && self.exporting.making.is_drawing() {
-                    self.analysing.stop_drawing();
+                    self.stop_drawing_but(Some(EXPORT));
                 }
                 return;
             }
@@ -338,10 +366,11 @@ impl App {
                 let was_drawing = self.analysing.computing.making.is_drawing();
                 self.analysing.show(ui, &rasters, around, actions);
                 if !was_drawing && self.analysing.computing.making.is_drawing() {
-                    self.exporting.making.stop_drawing();
+                    self.stop_drawing_but(Some(ANALYSE));
                 }
                 return;
             }
+            EDIT => return self.show_editor(ui, actions),
             CHART => {
                 let rasters = candidates(&self.map, &self.shown);
                 return self.analysing.show_chart(ui, &rasters);
@@ -358,6 +387,7 @@ impl App {
             map: &mut self.map,
             shown: &self.shown,
             building: self.building.as_ref(),
+            editing: &self.editing,
             renaming: &mut self.renaming,
             actions,
         }
@@ -440,6 +470,7 @@ impl App {
         self.receive_moved(context);
         self.receive_reloaded(context);
         self.receive_overviews(context);
+        self.receive_edits(context);
         self.receive_styles();
         self.receive_ranges(context);
         self.receive_made(context);
@@ -520,7 +551,12 @@ impl App {
         if let Some(build) = self.building.take() {
             match build.job.result() {
                 None => self.building = Some(build),
-                Some(Some(Built::Done(opened))) => self.refresh(build.layer, *opened, context),
+                Some(Some(Built::Done(opened))) => {
+                    for layer in self.with_same_file(build.layer) {
+                        self.editing.forget_unedited(layer);
+                    }
+                    self.refresh(build.layer, *opened, context);
+                }
                 Some(Some(Built::Stopped)) => {
                     self.go_without(build.layer, "building them was stopped".into());
                 }
@@ -578,6 +614,9 @@ impl App {
                         if let Some(drawing) = &mut self.making(maker).drawing {
                             drawing.move_to(old, &crs);
                         }
+                    }
+                    if let Some(drawing) = &mut self.editing.drawing {
+                        drawing.move_to(old, &crs);
                     }
                     for drawing in self.analysing.drawings().into_iter().flatten() {
                         drawing.move_to(old, &crs);
@@ -655,6 +694,10 @@ impl App {
             _ => Overviews::Missing("the file has none".into()),
         };
         shown.file = opened.file;
+        // As with a first layer. The others have no system either, so they stay where they are.
+        if self.map.crs.is_none() {
+            self.map.crs.clone_from(&opened.info.crs);
+        }
         if let Some(LayerData::Raster(raster)) = self.map.layer_mut(layer).map(|it| &mut it.data) {
             raster.info = opened.info;
             if let Err(error) = raster.style.check(&raster.info) {
@@ -710,8 +753,8 @@ impl App {
             }
             Action::ActualSize(layer) => self.show_actual_size(layer, context),
             Action::Move(layer, place) => self.map.move_to(layer, place),
-            Action::Remove(layer) => self.remove(layer),
-            Action::Reload(layer) => self.reload(layer, context),
+            Action::Remove(layer) => self.leave(Leaving::Remove(layer), context),
+            Action::Reload(layer) => self.leave(Leaving::Reload(layer), context),
             Action::BuildAgain(layer) => {
                 if let Some(shown) = self.shown.get_mut(&layer) {
                     let replace = matches!(shown.overviews, Overviews::Old);
@@ -735,6 +778,11 @@ impl App {
                 self.exporting.choose(layer);
                 self.panels[EXPORT].is_open = true;
             }
+            Action::ShowEditor(layer) => {
+                self.show_editor_of(layer);
+            }
+            Action::Edit(layer, step) => self.edit(layer, step, context),
+            Action::SaveEditsAs(layer) => self.ask_where_to_save_edits(layer, context, frame),
             Action::Write(maker) => self.ask_where_to_write(maker, context, frame),
             Action::ShowAnalysis(layer) => {
                 self.analysing.choose(layer);
@@ -744,7 +792,7 @@ impl App {
             Action::ShowChart(is_open) => self.panels[CHART].is_open = is_open,
             Action::Draw => {
                 self.measuring = None;
-                self.exporting.making.stop_drawing();
+                self.stop_drawing_but(Some(ANALYSE));
                 self.analysing.draw();
             }
             Action::SaveTable {
@@ -786,6 +834,7 @@ impl App {
     }
 
     fn remove(&mut self, layer: LayerId) {
+        self.editing.forget(layer);
         self.map.remove(layer);
         self.shown.remove(&layer);
         self.analysing.forget(layer);
@@ -810,6 +859,7 @@ impl App {
             self.division = None;
             self.history = History::default();
             self.measuring = None;
+            self.editing.drawing = None;
             for drawing in self.analysing.drawings() {
                 *drawing = None;
             }
@@ -1283,6 +1333,7 @@ impl App {
                         match purpose {
                             PolygonsFor::File(maker) => self.making(maker).use_polygons(polygons),
                             PolygonsFor::Summing => self.analysing.summing.use_polygons(polygons),
+                            PolygonsFor::Editing => self.editing.use_polygons(polygons),
                         }
                     }
                 }
@@ -1360,6 +1411,7 @@ impl App {
         }
         self.exporting.making.stop();
         self.analysing.stop();
+        self.editing.close();
         self.reader.stop(Duration::from_secs(3));
         for saving in self
             .saving

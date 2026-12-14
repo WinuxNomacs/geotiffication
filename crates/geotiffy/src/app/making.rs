@@ -191,16 +191,8 @@ impl Order {
     }
 
     pub fn run(mut self, result: &Path, overwrite: bool, progress: &Progress) -> Made {
-        // Windows would refuse at the very end, and elsewhere the map would show a mix of both files.
-        let same = |file: &Path| match (file.canonicalize(), result.canonicalize()) {
-            (Ok(file), Ok(result)) => file == result,
-            _ => false,
-        };
-        if let Some((layer, _)) = self.layers.iter().find(|(_, file)| same(file)) {
-            return Made::Failed(format!(
-                "{} is shown as the layer {layer}. Choose another name, or remove that layer first.",
-                result.display()
-            ));
+        if let Some(problem) = is_shown(result, &self.layers) {
+            return Made::Failed(problem);
         }
         self.options.overwrite = overwrite;
         let options = &self.options;
@@ -232,6 +224,18 @@ impl Order {
             Err(error) => Made::Failed(error.to_string()),
         }
     }
+}
+
+/// Says why a file cannot be written, when one of these layers shows it. Windows would refuse at the very end, and elsewhere
+/// the map would show a mix of both files.
+pub fn is_shown(result: &Path, layers: &[(String, PathBuf)]) -> Option<String> {
+    let result_file = result.canonicalize().ok()?;
+    let same = |file: &Path| file.canonicalize().is_ok_and(|file| file == result_file);
+    let (layer, _) = layers.iter().find(|(_, file)| same(file))?;
+    Some(format!(
+        "{} is shown as the layer {layer}. Choose another name, or remove that layer first.",
+        result.display()
+    ))
 }
 
 /// What says that they are in use comes first, so that it is dropped last.

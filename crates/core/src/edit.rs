@@ -209,6 +209,12 @@ impl Editing {
                 .any(|place| place.level == 0 && now.get(place) != held.get(place))
     }
 
+    /// Whether the file on the disk and its overviews show all this by themselves, so that no [`view`](Self::view) is needed.
+    /// After saving that can still be false: overviews in a temporary file are not saved.
+    pub fn is_in_file(&self) -> bool {
+        self.in_file.about == *self.about() && self.over_file().is_empty()
+    }
+
     /// The raster with its edits, for showing it and for working with it before it is saved.
     pub fn view(&self) -> Result<EditedView> {
         (self.show()).map_err(|error| error.context("cannot show the edits"))
