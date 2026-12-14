@@ -2,6 +2,7 @@ mod app;
 mod compute;
 mod console;
 mod convert;
+mod edit;
 mod info;
 mod interrupt;
 mod open_files;
@@ -60,6 +61,8 @@ enum Command {
     },
     /// Make a new GeoTIFF file from another: stored in another way, or with another area, grid, bands or numbers
     Convert(convert::Arguments),
+    /// Change pixels, or what a file says about itself, in a new GeoTIFF file or in the file itself
+    Edit(edit::Arguments),
     /// Merge files into one GeoTIFF file. Later ones lie over earlier ones
     Merge(convert::Joined),
     /// Make the bands of several files the bands of one GeoTIFF file
@@ -104,6 +107,7 @@ fn main() -> ExitCode {
         Some(Command::Volume(arguments)) => zones::volume(&arguments),
         Some(Command::Validate { file, json }) => validate::run(&file, json),
         Some(Command::Convert(arguments)) => convert::run(&arguments),
+        Some(Command::Edit(arguments)) => edit::run(&arguments),
         Some(Command::Merge(arguments)) => convert::join_files(&arguments, Joining::OnTop),
         Some(Command::Stack(arguments)) => convert::join_files(&arguments, Joining::AsBands),
         Some(Command::Fill(arguments)) => convert::fill(&arguments),

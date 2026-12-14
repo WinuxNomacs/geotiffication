@@ -1,0 +1,358 @@
+use std::error::Error;
+use std::path::PathBuf;
+use std::str::FromStr;
+
+use clap::Args;
+use geotiffy_core::{
+    Area, Change, Crs, Cut, Description, Edit, Edited, Editing, NewMarking, Raster, Shape, Spot,
+};
+
+use crate::convert::{Numeric, epsg, wrong};
+use crate::output::print;
+use crate::progress::Progress;
+
+#[derive(Args)]
+pub struct Arguments {
+    /// The file to edit. It is only read, unless --in-place is given
+    source: PathBuf,
+    /// The file to write, ending in .tif or .tiff
+    #[arg(required_unless_present = "in_place")]
+    result: Option<PathBuf>,
+    #[command(flatten)]
+    pixels: Pixels,
+    #[command(flatten)]
+    description: Changes,
+    /// Replace the result if it exists
+    #[arg(long, conflicts_with = "in_place")]
+    overwrite: bool,
+    /// Replace the file itself. That happens in one step, once the new one is complete and checked
+    #[arg(long, conflicts_with = "result")]
+    in_place: bool,
+    /// Keep the old file beside the new one, as name.old.tif
+    #[arg(long, requires = "in_place", conflicts_with = "result")]
+    keep_old: bool,
+}
+
+#[derive(Args)]
+struct Pixels {
+    /// What the pixels get, with the scale and offset of the band counted in: one value for all bands, or one for each
+    #[arg(
+        long,
+        value_name = "VALUE",
+        value_delimiter = ',',
+        allow_hyphen_values = true,
+        conflicts_with = "no_data"
+    )]
+    value: Vec<f64>,
+    /// The pixels lose their data
+    #[arg(long)]
+    no_data: bool,
+    /// Change the pixels whose middle lies inside the polygons of this GeoJSON file or Shapefile
+    #[arg(long, value_name = "FILE", group = "place")]
+    polygons: Option<PathBuf>,
+    /// Change the pixels that touch this area: west, south, east and north, in the coordinate system of the file
+    #[arg(
+        long,
+        value_name = "W,S,E,N",
+        allow_hyphen_values = true,
+        group = "place"
+    )]
+    area: Option<Numeric<4>>,
+    /// The EPSG code of the coordinate system that the area is given in, if it is another than that of the file
+    #[arg(long, value_name = "EPSG", value_parser = epsg, requires = "area")]
+    area_crs: Option<u32>,
+    /// Change one pixel, counted from 0 from the top left corner
+    #[arg(long, value_name = "COLUMN,ROW", value_parser = pixel, group = "place")]
+    pixel: Option<(usize, usize)>,
+    /// Change all pixels
+    #[arg(long, group = "place")]
+    everywhere: bool,
+    /// The bands to change, counted from 1. By default all but the one that says how opaque pixels are
+    #[arg(long, value_name = "1,2,3", value_delimiter = ',')]
+    bands: Vec<usize>,
+}
+
+/// What the file says about itself.
+#[derive(Args)]
+struct Changes {
+    /// Say that the coordinates are in another system, when the file names a wrong one or none. The pixels stay: `convert
+    /// --crs` converts them
+    #[arg(long, value_name = "EPSG", value_parser = epsg)]
+    assign_crs: Option<u32>,
+    /// The value that marks pixels without data, or none
+    #[arg(long, value_name = "VALUE|none", allow_hyphen_values = true)]
+    nodata: Option<Nodata>,
+    /// Pixels that have the old nodata value get the new one. Otherwise they count as data from now on
+    #[arg(long, requires = "nodata")]
+    replace_nodata: bool,
+    /// What to multiply stored values by to get what they mean. 2=0.1 is for band 2 alone
+    #[arg(long, value_name = "[BAND=]SCALE", allow_hyphen_values = true)]
+    scale: Vec<ForBand<f64>>,
+    /// What to add to stored values after that
+    #[arg(long, value_name = "[BAND=]OFFSET", allow_hyphen_values = true)]
+    offset: Vec<ForBand<f64>>,
+    /// The unit of the values, such as m
+    #[arg(long, value_name = "[BAND=]UNIT")]
+    unit: Vec<ForBand<String>>,
+    /// The name of a band, such as 1=red
+    #[arg(long, value_name = "BAND=NAME")]
+    name: Vec<ForBand<String>>,
+    /// An entry in the metadata. An empty text takes it away
+    #[arg(long, value_name = "NAME=TEXT", value_parser = entry)]
+    metadata: Vec<(String, String)>,
+}
+
+#[derive(Clone, Copy)]
+struct Nodata(Option<f64>);
+
+impl FromStr for Nodata {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        match text.eq_ignore_ascii_case("none") {
+            true => Ok(Nodata(None)),
+            false => (text.parse().map(|value| Nodata(Some(value))))
+                .map_err(|_| "it takes a number, nan or none".to_owned()),
+        }
+    }
+}
+
+/// A value for one band, or for all.
+#[derive(Clone)]
+struct ForBand<T> {
+    band: Option<usize>,
+    value: T,
+}
+
+impl<T: FromStr> FromStr for ForBand<T> {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        let numbered = text
+            .split_once('=')
+            .and_then(|(band, value)| Some((band.trim().parse().ok()?, value)));
+        let (band, value) = match numbered {
+            Some((band, value)) => (Some(band), value),
+            None => (None, text),
+        };
+        let value = value
+            .parse()
+            .map_err(|_| format!("\"{value}\" is not a number"))?;
+        Ok(ForBand { band, value })
+    }
+}
+
+fn pixel(text: &str) -> Result<(usize, usize), String> {
+    (text.split_once(','))
+        .and_then(|(column, row)| Some((column.trim().parse().ok()?, row.trim().parse().ok()?)))
+        .ok_or_else(|| "it takes a column and a row, such as 120,45".to_owned())
+}
+
+fn entry(text: &str) -> Result<(String, String), String> {
+    (text.split_once('='))
+        .map(|(name, text)| (name.to_owned(), text.to_owned()))
+        .ok_or_else(|| "it takes a name and a text, such as pilot=Kim".to_owned())
+}
+
+impl Pixels {
+    fn edit(&self) -> Result<Option<Edit>, Box<dyn Error>> {
+        let change = match (&self.value[..], self.no_data) {
+            ([], false) => None,
+            ([], true) => Some(Change::NoData),
+            (values, _) => Some(Change::Values(values.to_vec())),
+        };
+        let spot = if let Some(file) = &self.polygons {
+            Some(Spot::Inside(Cut::load(file)?))
+        } else if let Some(Numeric([west, south, east, north])) = self.area {
+            Some(Spot::Inside(Cut {
+                shape: Shape::Area(Area {
+                    west,
+                    south,
+                    east,
+                    north,
+                }),
+                crs: self.area_crs.map(Crs::from_epsg).transpose()?,
+            }))
+        } else if let Some((column, row)) = self.pixel {
+            Some(Spot::Pixel { column, row })
+        } else {
+            self.everywhere.then_some(Spot::Everywhere)
+        };
+        match (spot, change) {
+            (Some(spot), Some(change)) => Ok(Some(Edit {
+                spot,
+                bands: self.bands.clone(),
+                change,
+            })),
+            (None, None) if self.bands.is_empty() => Ok(None),
+            (None, _) => wrong("say which pixels: --polygons, --area, --pixel or --everywhere"),
+            (_, None) => wrong("say what the pixels get: --value or --no-data"),
+        }
+    }
+}
+
+impl Changes {
+    fn are_none(&self) -> bool {
+        self.assign_crs.is_none()
+            && self.nodata.is_none()
+            && self.scale.is_empty()
+            && self.offset.is_empty()
+            && self.unit.is_empty()
+            && self.name.is_empty()
+            && self.metadata.is_empty()
+    }
+
+    fn apply(&self, to: &mut Description) -> Result<(), Box<dyn Error>> {
+        if let Some(code) = self.assign_crs {
+            to.crs = Some(Crs::from_epsg(code)?);
+        }
+        if let Some(Nodata(nodata)) = self.nodata {
+            to.nodata = nodata;
+        }
+        let bands = &mut to.bands;
+        for_bands(&self.scale, bands, |band, scale| band.scale = *scale)?;
+        for_bands(&self.offset, bands, |band, offset| band.offset = *offset)?;
+        for_bands(&self.unit, bands, |band, unit| band.unit.clone_from(unit))?;
+        if bands.len() > 1 && self.name.iter().any(|name| name.band.is_none()) {
+            wrong("--name needs the number of the band, such as 1=red");
+        }
+        for_bands(&self.name, bands, |band, name| band.name.clone_from(name))?;
+        for (name, text) in &self.metadata {
+            let old = to.metadata.iter().position(|entry| entry.0 == *name);
+            match (old, text.is_empty()) {
+                (Some(old), true) => {
+                    to.metadata.remove(old);
+                }
+                (Some(old), false) => to.metadata[old].1.clone_from(text),
+                (None, true) => return Err(format!("there is no entry {name} to take away").into()),
+                (None, false) => to.metadata.push((name.clone(), text.clone())),
+            }
+        }
+        Ok(())
+    }
+}
+
+fn for_bands<T, B>(
+    values: &[ForBand<T>],
+    bands: &mut [B],
+    change: impl Fn(&mut B, &T),
+) -> Result<(), Box<dyn Error>> {
+    for ForBand { band, value } in values {
+        match band {
+            None => bands.iter_mut().for_each(|band| change(band, value)),
+            Some(number) => {
+                let band = number.checked_sub(1).and_then(|index| bands.get_mut(index));
+                change(
+                    band.ok_or_else(|| format!("there is no band {number}"))?,
+                    value,
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn run(arguments: &Arguments) -> Result<(), Box<dyn Error>> {
+    let edit = arguments.pixels.edit()?;
+    if edit.is_none() && arguments.description.are_none() {
+        wrong("say what to change, such as --value 0 --polygons area.geojson, or --nodata -9999");
+    }
+    // It is closed here, since an open file cannot be replaced on Windows.
+    let mut editing = Editing::new(&Raster::open(&arguments.source)?)?;
+    let saving = editing.saving()?;
+    if arguments.in_place && !saving.can_replace {
+        return Err(format!(
+            "{} is not a GeoTIFF file, so the edits need a new one: give its name in place of --in-place",
+            arguments.source.display()
+        )
+        .into());
+    }
+
+    let mut progress = Progress::new("Editing");
+    // Before the pixels, so that a value has its new meaning, and no data the new mark.
+    let mut description = editing.description().clone();
+    arguments.description.apply(&mut description)?;
+    let replace = arguments.description.replace_nodata;
+    editing.describe(description, replace, &mut |done| progress.update(done))?;
+    let edited = match &edit {
+        Some(edit) => Some(editing.edit(edit, &mut |done| progress.update(done))?),
+        None => None,
+    };
+    drop(progress);
+
+    if let Some(result) = &arguments.result {
+        let mut progress = Progress::new("Saving");
+        editing.save_as(result, arguments.overwrite, &mut |done| {
+            progress.update(done)
+        })?;
+    } else if editing.has_unsaved() {
+        let mut progress = Progress::new("Saving");
+        let copy = editing.prepare_save(&mut |done| progress.update(done))?;
+        drop(progress);
+        let old = editing.finish_save(copy, arguments.keep_old)?;
+        if saving.is_lossy && edit.is_some() {
+            eprintln!(
+                "note: the file is a JPEG inside, so a little detail is lost where pixels changed"
+            );
+        }
+        if saving.loses_layout {
+            eprintln!(
+                "note: the file is not cloud-optimized any more: `convert --layout cog` makes it so"
+            );
+        }
+        if let Some(old) = old {
+            print(&format!("the old file is {}\n", old.display()))?;
+        }
+    } else {
+        print("the file says and holds all that already, so it stays as it is\n")?;
+    }
+    match edited {
+        Some(edited) => print(&about(&edited)),
+        None => Ok(()),
+    }
+}
+
+fn about(edited: &Edited) -> String {
+    let count = match edited.pixels {
+        1 => "1 pixel".to_owned(),
+        count => format!("{count} pixels"),
+    };
+    let mut text = match &edited.values[..] {
+        [] => format!("{count} without data\n"),
+        values => {
+            let mut values = values.to_vec();
+            values.dedup();
+            let values: Vec<String> = values.iter().map(f64::to_string).collect();
+            format!("{count} set to {}\n", values.join(", "))
+        }
+    };
+    match edited.marking {
+        Some(NewMarking::Nodata(value)) => {
+            text += &format!("the nodata value is {value} from now on, which no pixel had\n");
+        }
+        Some(NewMarking::Mask) => text += "a mask says from now on which pixels have no data\n",
+        None => (),
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_value_is_for_one_band_when_a_number_stands_before_it() {
+        let parse = |text: &str| {
+            let parsed = text.parse::<ForBand<String>>().unwrap();
+            (parsed.band, parsed.value)
+        };
+        assert_eq!(parse("2=red"), (Some(2), "red".into()));
+        assert_eq!(parse("m"), (None, "m".into()));
+        assert_eq!(parse("a=b"), (None, "a=b".into()));
+        assert_eq!(parse("1=a=b"), (Some(1), "a=b".into()));
+        assert!("2=x".parse::<ForBand<f64>>().is_err());
+        assert!("NaN".parse::<Nodata>().unwrap().0.unwrap().is_nan());
+        assert!("None".parse::<Nodata>().unwrap().0.is_none());
+        assert!("no".parse::<Nodata>().is_err());
+    }
+}

@@ -11,6 +11,7 @@ use crate::accuracy::{Accuracy, accuracy};
 use crate::compute::{Computed, Marking};
 use crate::crs::{Conversion, Crs};
 use crate::cut::{Cut, Fill, Polygon, Shape};
+use crate::description::control_points;
 use crate::engine::Setting;
 use crate::error::{Error, Result};
 use crate::gaps::{FARTHEST, Gaps};
@@ -1072,8 +1073,7 @@ pub(crate) fn check_can_be_computed(source: &Raster) -> Result<()> {
             "it holds complex numbers, which can only be copied as they are",
         ));
     }
-    // SAFETY: the handle belongs to the source, which outlives the call.
-    if unsafe { gdal_sys::GDALGetGCPCount(source.dataset().c_dataset()) } > 0 {
+    if control_points(source) > 0 {
         return Err(Error::new(
             "control points say where it lies, and only a copy with the same pixels keeps them",
         ));

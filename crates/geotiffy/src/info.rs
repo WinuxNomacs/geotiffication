@@ -2,22 +2,25 @@ use std::error::Error;
 use std::fmt::Write as _;
 use std::path::Path;
 
-use geotiffy_core::{Raster, RasterInfo};
-use serde_json::{Value, json};
+use geotiffy_core::{Description, Raster, RasterInfo};
+use serde_json::{Map, Value, json};
 
 use crate::output::{self, number};
 
 pub fn run(file: &Path, json: bool) -> Result<(), Box<dyn Error>> {
     let raster = Raster::open(file)?;
     if json {
-        output::print_json(&as_json(raster.info()))
+        output::print_json(&as_json(raster.info(), &raster.description()?))
     } else {
         output::print(&describe(raster.info()))
     }
 }
 
 /// The names are documented in docs/command-line.md: scripts depend on them.
-fn as_json(info: &RasterInfo) -> Value {
+fn as_json(info: &RasterInfo, description: &Description) -> Value {
+    let metadata: Map<String, Value> = (description.metadata.iter())
+        .map(|(name, text)| (name.clone(), text.as_str().into()))
+        .collect();
     let accuracy = info.accuracy_of_centre();
     let bands: Vec<Value> = info
         .bands
@@ -26,6 +29,10 @@ fn as_json(info: &RasterInfo) -> Value {
         .map(|(index, band)| {
             json!({
                 "type": band.data_type,
+                "name": band.name,
+                "unit": band.unit,
+                "scale": number(band.conversion.0),
+                "offset": number(band.conversion.1),
                 "nodata": band.nodata.map(number),
                 "block_width": band.block_size.0,
                 "block_height": band.block_size.1,
@@ -60,6 +67,7 @@ fn as_json(info: &RasterInfo) -> Value {
         })),
         "bands": bands,
         "mask": info.has_mask,
+        "metadata": metadata,
     })
 }
 
@@ -114,6 +122,16 @@ fn describe(info: &RasterInfo) -> String {
         let mut value = format!("{}, blocks of {width} x {height}", band.data_type);
         if let Some(nodata) = band.nodata {
             write!(value, ", nodata {nodata}").expect("a String takes any text");
+        }
+        if band.conversion != (1.0, 0.0) {
+            let (scale, offset) = band.conversion;
+            write!(value, ", scale {scale}, offset {offset}").expect("a String takes any text");
+        }
+        if let Some(unit) = &band.unit {
+            write!(value, ", in {unit}").expect("a String takes any text");
+        }
+        if let Some(name) = &band.name {
+            write!(value, ", named {name}").expect("a String takes any text");
         }
         if info.opacity_band == Some(index + 1) {
             value.push_str(", opacity");

@@ -83,6 +83,10 @@ fn info_gives_scripts_the_same_facts_as_json() {
         },
         "bands": [{
             "type": "Float32",
+            "name": null,
+            "unit": null,
+            "scale": 1.0,
+            "offset": 0.0,
             "nodata": -9999.0,
             "block_width": 128,
             "block_height": 128,
@@ -90,6 +94,7 @@ fn info_gives_scripts_the_same_facts_as_json() {
             "opacity": false,
         }],
         "mask": false,
+        "metadata": {},
     });
     assert_eq!(found, expected);
 }
@@ -1044,5 +1049,282 @@ fn zones_and_volumes_are_printed_in_three_ways() {
         &["volume", &hills, "--level", "0", "--name", "owner"],
     ] {
         assert_eq!(run(wrong).0, Some(2), "{wrong:?}");
+    }
+}
+
+#[test]
+fn edit_changes_pixels_and_what_a_file_says_about_itself() {
+    let (folder, path) = sample("sample.tif");
+    let original = fs::read(&path).unwrap();
+    let new = folder.path().join("new.tif");
+    let edit = |arguments: &[&str]| -> Output {
+        (geotiffy().arg("edit").args(arguments).current_dir(&folder))
+            .output()
+            .unwrap()
+    };
+    let works = |arguments: &[&str]| -> String {
+        let output = edit(arguments);
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert_eq!((output.status.code(), errors.as_ref()), (Some(0), ""));
+        stdout(&output)
+    };
+    let pixel = |file: &Path, x: usize, y: usize| test_files::overview(file, 1, 0)[y * 300 + x];
+
+    // A new file, in which an area of 3 by 2 pixels has a value.
+    let area = "--area=500100,4982900,500130,4982920";
+    let printed = works(&["sample.tif", "new.tif", area, "--value", "-2.5"]);
+    assert_eq!(printed, "6 pixels set to -2.5\n");
+    assert!(fs::read(&path).unwrap() == original);
+    assert_eq!(pixel(&new, 10, 8), -2.5);
+    assert_eq!(pixel(&new, 13, 8), f64::from(test_files::value(13, 8)));
+    let refused = edit(&["sample.tif", "new.tif", area, "--no-data"]);
+    let errors = String::from_utf8_lossy(&refused.stderr).into_owned();
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(errors.contains("exists already"), "{errors}");
+
+    // The polygons of a file, over the new one.
+    let west_half = [
+        (500_000.0, 4_983_000.0),
+        (501_500.0, 4_983_000.0),
+        (501_500.0, 4_981_000.0),
+        (500_000.0, 4_981_000.0),
+    ];
+    test_files::write_shapefile(&folder.path().join("zone.shp"), &[&west_half], Some(32631));
+    let printed = works(&[
+        "sample.tif",
+        "new.tif",
+        "--polygons",
+        "zone.shp",
+        "--no-data",
+        "--overwrite",
+    ]);
+    assert_eq!(printed, "30000 pixels without data\n");
+    let hidden = |file: &Path| {
+        let visible = test_files::visible(file);
+        visible.into_iter().filter(|seen| !seen).count()
+    };
+    assert_eq!(hidden(&new), 30_000);
+
+    // The description comes first, so that the value has its new meaning.
+    let printed = works(&[
+        "new.tif",
+        "--in-place",
+        "--keep-old",
+        "--nodata=-1",
+        "--replace-nodata",
+        "--scale",
+        "0.5",
+        "--offset=1=-10",
+        "--unit",
+        "ft",
+        "--name",
+        "ground",
+        "--metadata",
+        "pilot=Kim = K",
+        "--assign-crs",
+        "32632",
+        "--pixel",
+        "299,0",
+        "--value",
+        "20",
+    ]);
+    let old = folder.path().join("new.old.tif");
+    assert!(printed.contains("new.old.tif") && printed.ends_with("1 pixel set to 20\n"));
+    assert_eq!((hidden(&old), hidden(&new)), (30_000, 30_000));
+    assert_eq!((pixel(&old, 0, 0), pixel(&new, 0, 0)), (-9999.0, -1.0));
+    assert_eq!(pixel(&new, 299, 0), 60.0);
+    assert_eq!(test_files::meaning(&new, 1), (0.5, -10.0));
+    let about: Value = serde_json::from_slice(&run(&["info", "--json"], &new).stdout).unwrap();
+    assert_eq!(about["metadata"]["pilot"], "Kim = K");
+    let text = stdout(&run(&["info"], &new));
+    let band =
+        "Float32, blocks of 512 x 512, nodata -1, scale 0.5, offset -10, in ft, named ground";
+    assert!(text.contains(band), "{text}");
+    assert_eq!(about["crs"]["epsg"], 32632);
+    assert_eq!(about["bands"][0]["unit"], "ft");
+    assert_eq!(about["bands"][0]["name"], "ground");
+    works(&["new.tif", "--in-place", "--metadata", "pilot="]);
+    assert_eq!(test_files::description(&new, "pilot"), None);
+    let before = fs::read(&new).unwrap();
+    let printed = works(&["new.tif", "--in-place", "--nodata=-1"]);
+    assert!(printed.contains("stays as it is"));
+    assert!(fs::read(&new).unwrap() == before);
+
+    // A file that cannot say which pixels have no data learns to, and is told of.
+    test_files::write_bytes(&path, (64, 64, 1), (0.0, 0.0), 1.0, |x, y, _| (x + y) as u8);
+    let printed = works(&["sample.tif", "--in-place", "--pixel", "3,4", "--no-data"]);
+    assert_eq!(
+        printed,
+        "1 pixel without data\nthe nodata value is 255 from now on, which no pixel had\n"
+    );
+}
+
+#[test]
+fn edit_says_what_is_wrong_and_what_is_lost() {
+    let (folder, path) = sample("sample.tif");
+    let original = fs::read(&path).unwrap();
+    let edit = |arguments: &[&str]| -> (Option<i32>, String) {
+        let output = (geotiffy().arg("edit").args(arguments).current_dir(&folder))
+            .output()
+            .unwrap();
+        (
+            output.status.code(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        )
+    };
+    for (arguments, part) in [
+        (&["sample.tif"][..], "required"),
+        (&["sample.tif", "new.tif"], "say what to change"),
+        (
+            &["sample.tif", "new.tif", "--value", "1"],
+            "say which pixels",
+        ),
+        (
+            &["sample.tif", "new.tif", "--bands", "1"],
+            "say which pixels",
+        ),
+        (
+            &["sample.tif", "new.tif", "--everywhere"],
+            "say what the pixels get",
+        ),
+        (
+            &[
+                "sample.tif",
+                "new.tif",
+                "--everywhere",
+                "--value",
+                "1",
+                "--no-data",
+            ],
+            "cannot be used with",
+        ),
+        (
+            &[
+                "sample.tif",
+                "new.tif",
+                "--everywhere",
+                "--pixel",
+                "1,1",
+                "--no-data",
+            ],
+            "cannot be used with",
+        ),
+        (
+            &["sample.tif", "new.tif", "--in-place", "--nodata", "1"],
+            "cannot be used with",
+        ),
+        (
+            &["sample.tif", "new.tif", "--keep-old", "--nodata", "1"],
+            "cannot be used with",
+        ),
+        (
+            &["sample.tif", "new.tif", "--nodata", "some"],
+            "a number, nan or none",
+        ),
+        (
+            &["sample.tif", "new.tif", "--pixel", "1", "--no-data"],
+            "a column and a row",
+        ),
+        (
+            &["sample.tif", "new.tif", "--metadata", "pilot"],
+            "a name and a text",
+        ),
+    ] {
+        let (code, errors) = edit(arguments);
+        assert_eq!(code, Some(2), "{arguments:?}: {errors}");
+        assert!(errors.contains(part), "{errors}");
+    }
+    for (arguments, part) in [
+        (
+            &["sample.tif", "sample.tif", "--nodata", "1"][..],
+            "is the file being read",
+        ),
+        (
+            &["sample.tif", "new.tif", "--name", "2=red"],
+            "there is no band 2",
+        ),
+        (
+            &["sample.tif", "new.tif", "--name", "0=red"],
+            "there is no band 0",
+        ),
+        (
+            &["sample.tif", "new.tif", "--metadata", "pilot="],
+            "no entry pilot",
+        ),
+        (&["sample.tif", "new.tif", "--scale", "0"], "a scale is"),
+        (
+            &[
+                "sample.tif",
+                "--in-place",
+                "--pixel",
+                "300,0",
+                "--value",
+                "1",
+            ],
+            "outside the file",
+        ),
+    ] {
+        let (code, errors) = edit(arguments);
+        assert_eq!(code, Some(1), "{arguments:?}: {errors}");
+        assert!(
+            errors.starts_with("error: ") && errors.lines().count() == 1 && errors.contains(part),
+            "{errors}"
+        );
+    }
+    assert!(fs::read(&path).unwrap() == original);
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+
+    let picture = folder.path().join("picture.png");
+    let plain = folder.path().join("plain.tif");
+    test_files::write_bytes(&plain, (600, 600, 3), (0.0, 0.0), 1.0, |x, _, _| {
+        (x / 3) as u8
+    });
+    test_files::write_as(&plain, "PNG", &[], &picture);
+    let change = ["--in-place", "--pixel", "3,3", "--value", "9"];
+    let (code, errors) = edit(&[&["picture.png"], &change[..]].concat());
+    assert!(
+        code == Some(1) && errors.contains("not a GeoTIFF"),
+        "{errors}"
+    );
+    let cloud = folder.path().join("cloud.tif");
+    test_files::write_as(&plain, "COG", &["COMPRESS=JPEG"], &cloud);
+    let (code, errors) = edit(&[&["cloud.tif"], &change[..]].concat());
+    assert_eq!(code, Some(0), "{errors}");
+    assert!(
+        errors.contains("a little detail is lost")
+            && errors.contains("not cloud-optimized any more"),
+        "{errors}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_disk_that_fills_up_while_editing_leaves_the_file_as_it_was() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("large.tif");
+    test_files::write_large(&path);
+    let original = fs::read(&path).unwrap();
+    // First the copy of the file is too large, then already what is kept of the changed pixels.
+    for (place, value) in [
+        (&["--pixel", "1,1"][..], "--value=1"),
+        (&["--everywhere"], "--value=1"),
+    ] {
+        let output = Command::new("bash")
+            .args(["-c", "trap '' XFSZ; ulimit -f 256; exec \"$0\" edit \"$@\""])
+            .arg(env!("CARGO_BIN_EXE_geotiffy"))
+            .arg(&path)
+            .args(["--in-place", value])
+            .args(place)
+            .output()
+            .unwrap();
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{errors}");
+        assert!(
+            errors.starts_with("error: ") && errors.lines().count() == 1,
+            "{errors}"
+        );
+        assert!(errors.contains("File too large"), "{errors}");
+        assert_eq!(unfinished(folder.path()), None);
+        assert!(fs::read(&path).unwrap() == original);
     }
 }

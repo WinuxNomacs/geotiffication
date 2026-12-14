@@ -854,7 +854,7 @@ fn pixels_without_data_are_no_patch_and_fill_none() {
 
     let masked = at("masked.tif");
     write_specks(&masked);
-    test_files::hide_left_half(&masked);
+    test_files::hide_left_half(&masked, false);
     let before = values(&Raster::open(&masked).unwrap());
     let (_result_folder, result) = computed(&patches(5, false), &[&masked]);
     assert!(result.info().has_mask);

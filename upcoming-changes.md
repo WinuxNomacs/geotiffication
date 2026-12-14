@@ -8,12 +8,12 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Up next**
 
-1. Editing with undo ([plan](#editing-with-undo)): planned, in three parts
+1. Editing with undo ([plan](#editing-with-undo)): part 1 of three is done
 
 **In progress** (2026-12-14, kept current at every step)
 
 - [x] Planned with the user, and the way to save and to show edits tried on a large compressed file
-- [ ] Part 1: edits, undo and saving in the engine, the description of a file, and the command `edit`
+- [x] Part 1: edits, undo and saving in the engine, the description of a file, and the command `edit`
 - [ ] Part 2: the panel "Edit", with values set inside outlines, undo, saving and unsaved changes
 - [ ] Part 3: filling, raising, smoothing and the brush
 
@@ -35,6 +35,10 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Done**
 
+- Editing with undo, part 1 (2026-12-14): the engine for edits, undo and saving, what a file says about itself, and the command `edit`.
+  Code in `crates/core/src` (`edit.rs`, `pieces.rs`, `repaint.rs`, `shrink.rs`, `overlay.rs`, `saving.rs`, `description.rs`,
+  `new_file.rs`) and `crates/geotiffy/src/edit.rs`, tests beside them, in `crates/core/tests/editing` and in
+  `crates/geotiffy/tests/command_line.rs`, results [below](#results-of-editing-part-1).
 - Analysis, part 4 (2026-12-14): numbers for each of several zones, and volumes against a level, a base from an outline or another
   surface, in the panel "Analyse" and as the commands `zones` and `volume`. Code in `crates/core/src` (`zones.rs`, `volumes.rs`,
   `within.rs`, `cut.rs`, `task.rs`), `crates/geotiffy/src/zones.rs` and `crates/geotiffy/src/app` (`summing.rs`, `sources.rs`),
@@ -237,6 +241,37 @@ On 2026-12-14, with rasterio 1.5.2 (GDAL 3.12.2) and a file of 20,000 x 20,000 p
   without edits). Showing all of it took 3 s, and 0.13 s once the changed blocks had smaller copies.
 - To settle in part 1: averages of the whole view with edits were off in that trial. The narrow blocks at the right and lower edge are
   suspected. Check: zoomed out, unsaved edits must look as they do after saving.
+
+### Results of editing, part 1
+
+2026-12-14:
+
+- Overviews with edits are those that GDAL builds from the edited pixels, to 1 for whole numbers and 0.001 for fractions, also with nodata
+  values, masks and opacity. Classes stay classes.
+- The averages that were off in the trial are right: zoomed out to 1:2, 1:4 and 1:8, unsaved edits look exactly as they do after saving. At
+  sizes between, up to 3% of the pixels can be the one beside, since GDAL rounds positions at the borders of what has changed.
+- Time and memory on Windows, 20 threads, with 20,000 x 20,000 heights (797 MB in Deflate tiles, and 263 MB of overviews beside them),
+  opening and saving included. Other programs were running:
+
+  | `edit` | Time | Most memory |
+  |---|---|---|
+  | `--pixel` | 2 s | 49 MB |
+  | `--polygons`, 81 million pixels inside | 12 s | 593 MB |
+  | `--everywhere`, to a new file | 37 s | 597 MB |
+  | `--nodata` with `--replace-nodata` | 9 s | 544 MB |
+  | `--unit` | 1 s | 33 MB |
+
+- Saving writes only blocks that differ, so the others keep every bit, in JPEG files too. What the old blocks took stays in the file as
+  unused space: it grew by 1.6 MB here, and does not shrink when edits make the pixels simpler. `convert` writes it compactly.
+- A cloud-optimized file is written anew and stays one, with blocks of 512 pixels. With JPEG inside it is changed block by block and is
+  not cloud-optimized any more, since writing it anew would cost detail everywhere. The command says so.
+- A JPEG file without a way to mark missing data gets a mask, since JPEG would change a nodata value.
+- A LERC file that allows small errors gets no new ones: changed blocks are stored exactly. GDAL has no public setting for that, so
+  `raster.rs` calls a C++ function inside it by its compiled name. If a later GDAL changes it, the build fails.
+- GDAL loses a new mask when the overviews get theirs in the same step. The file is closed in between.
+- `info` shows names, units, scales and offsets of bands, and with `--json` the metadata.
+- The program is 70.1 MB on Windows (0.8 MB more) and 72.9 MB on Linux, where all tests pass too.
+- Put wrong on purpose in 49 places, the code passed the tests in 10 at first. The tests notice all of them now.
 
 ## Done: analysis
 

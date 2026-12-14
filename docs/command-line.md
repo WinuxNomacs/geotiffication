@@ -8,6 +8,7 @@ geotiffy stats map.tif [--histogram STEPS] [--values] [--json]
 geotiffy profile map.tif --line X,Y,X,Y... [--line-crs EPSG] [--band N] [--json | --csv]
 geotiffy validate map.tif [--json]
 geotiffy convert map.tif new.tif [--area ...] [--crs ...] [--numbers ...] [--compression ...] [--overwrite]
+geotiffy edit map.tif new.tif | --in-place [--keep-old] [--value ... | --no-data] [--polygons ...] [--nodata ...] ...
 geotiffy merge below.tif above.tif ... new.tif [the options of convert]
 geotiffy stack red.tif green.tif ... new.tif [the options of convert]
 geotiffy fill map.tif new.tif [--distance ...] [the options of convert]
@@ -49,8 +50,9 @@ What the file says about itself. Its pixels are not read.
 | `compression` | Such as `DEFLATE`, or `null` for none |
 | `crs` | `name` and `epsg` (`null` when the file gives no code). `null` without a coordinate system |
 | `placement` | `west`, `south`, `east`, `north`, `pixel_width` and `pixel_height`, in the units of the coordinate system, and `centre` (see below). `null` without a position |
-| `bands` | For each band: `type`, `nodata`, `block_width`, `block_height`, the number of `overviews`, and `opacity`: whether the band says how opaque the pixels are |
+| `bands` | For each band: `type`, `name`, `unit`, `scale` and `offset` (a stored value stands for itself times the scale, plus the offset), `nodata`, `block_width`, `block_height`, the number of `overviews`, and `opacity`: whether the band says how opaque the pixels are |
 | `mask` | Whether a mask that is not a band marks pixels without data |
+| `metadata` | What else the file says, by name |
 
 `centre` holds the `longitude` and `latitude` in WGS 84, and the `accuracy` of their conversion: about how many metres they can
 be off, 0 when it is exact and `null` when it is not known. `missing_grid` is a correction grid that is not part of the
@@ -189,6 +191,54 @@ moved into place when it is complete, so a failure or Ctrl+C leaves an existing 
 is killed or the computer loses power does that folder stay behind. It can be deleted.
 
 A file that holds several images is refused, since only the first would be copied.
+
+## edit
+
+Changes pixels, or what the file says about itself. The result is a new GeoTIFF file, which keeps the compression and the
+layout of the old one, its overviews and everything that is not changed.
+
+```
+geotiffy edit ground.tif new.tif --polygons lake.geojson --value 312.5
+geotiffy edit photo.tif new.tif --polygons border.shp --no-data
+geotiffy edit ground.tif --in-place --nodata -9999 --unit m --assign-crs 25832
+```
+
+**Which file.** The new one, or with `--in-place` the file itself: the new version is written beside it, checked, and then takes its
+place in one step. Until then the old one is as it was. `--keep-old` keeps that beside it, as `ground.old.tif`. PNG, JPEG, ERDAS
+Imagine and ASCII grid files can only be edited into a new file.
+
+**Pixels.** `--value` gives them a value, or one for each band (`--value 255,0,0`), with the scale and offset of the band counted
+in. Whole numbers are rounded, and what the file cannot hold is refused. `--no-data` takes their data away. Which pixels:
+
+| Option | Changes |
+|---|---|
+| `--polygons FILE` | Pixels whose middle lies inside the polygons of a GeoJSON file or Shapefile |
+| `--area W,S,E,N` | Pixels that touch this area. `--area-crs EPSG` when it is in another system than the file |
+| `--pixel COLUMN,ROW` | One pixel, counted from 0 from the top left corner |
+| `--everywhere` | All of them |
+
+`--bands 1,3` leaves the other bands as they are. Overviews in the file or beside it follow the pixels.
+
+A file that cannot say which pixels have no data learns to: it gets a nodata value that no pixel has, or a mask when there is none
+or when the file holds JPEG. The command says which.
+
+**Description.** It is changed before the pixels are.
+
+| Option | Changes |
+|---|---|
+| `--assign-crs EPSG` | The system that the coordinates are in, when the file names a wrong one or none. The pixels stay: `convert --crs` converts them |
+| `--nodata VALUE` or `none` | The value that marks pixels without data. With `--replace-nodata`, those that have the old one get the new one, otherwise they count as data |
+| `--scale`, `--offset`, `--unit` | For all bands, or for one: `--scale 2=0.1` |
+| `--name 1=red` | The name of a band |
+| `--metadata NAME=TEXT` | An entry of the metadata. Without a text, it is taken away |
+
+The last four can be given several times.
+
+**JPEG.** In a GeoTIFF file that holds JPEG, the blocks with changed pixels are compressed again, and lose a little detail. The others
+stay as they are. If it was cloud-optimized it is not any more, since that would take compressing all of it again.
+
+**Size.** What the changed blocks took before stays in the file as unused space, so it never gets smaller. `convert` writes a compact
+one.
 
 ## merge
 

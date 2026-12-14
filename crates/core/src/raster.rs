@@ -13,6 +13,7 @@ use crate::crs::{self, Crs};
 use crate::engine;
 use crate::error::{Error, Result, printable};
 use crate::identify::short;
+use crate::overlay::EditedView;
 use crate::overviews::TemporaryOverviews;
 use crate::placed::Affine;
 use crate::relief::Ground;
@@ -39,6 +40,8 @@ pub struct Raster {
     dataset: Dataset,
     info: RasterInfo,
     ground: OnceCell<Ground>,
+    /// The file that stands for the raster, when the program wrote one.
+    tie: Option<PathBuf>,
 }
 
 /// What a raster file says about itself.
@@ -168,6 +171,7 @@ impl Raster {
             dataset,
             info,
             ground: OnceCell::new(),
+            tie: None,
         }
     }
 
@@ -185,9 +189,58 @@ impl Raster {
 
     /// Opens a file together with overviews that could not be kept beside it.
     pub fn open_with(path: impl AsRef<Path>, overviews: &TemporaryOverviews) -> Result<Self> {
-        let path = path.as_ref();
-        open_tied(path, &overviews.tie)
+        Raster::open_at(path.as_ref(), Some(&overviews.tie))
+    }
+
+    /// Opens a file with edits that are not saved yet.
+    pub fn open_edited(view: &EditedView) -> Result<Self> {
+        Raster::open_at(&view.path, Some(&view.tie))
+    }
+
+    pub(crate) fn open_at(path: &Path, tie: Option<&Path>) -> Result<Self> {
+        let Some(tie) = tie else {
+            return Raster::open(path);
+        };
+        open_tied(path, tie)
             .map_err(|error| error.context(format_args!("cannot open {}", path.display())))
+    }
+
+    /// Opens a GeoTIFF file that this program has made, to write to it.
+    pub(crate) fn open_to_change(path: &Path) -> Result<Self> {
+        let dataset = Dataset::open_ex(
+            path,
+            DatasetOptions {
+                open_flags: GdalOpenFlags::GDAL_OF_UPDATE | GdalOpenFlags::GDAL_OF_RASTER,
+                allowed_drivers: Some(&["GTiff"]),
+                // Only those files get here that cannot keep it.
+                open_options: Some(&["IGNORE_COG_LAYOUT_BREAK=YES"]),
+                ..Default::default()
+            },
+        )?;
+        // Before anything else is asked of the file, since GDAL then passes it on to the part that writes.
+        // SAFETY: the dataset is one of the GTiff driver, and outlives the call.
+        unsafe { set_allowed_error(dataset.c_dataset(), 0.0) };
+        let info = describe(&dataset, path.to_owned(), "GeoTIFF", 0)?;
+        Ok(Raster::new(dataset, info))
+    }
+
+    pub(crate) fn dataset_mut(&mut self) -> &mut Dataset {
+        &mut self.dataset
+    }
+
+    /// A full disk may show only here.
+    pub(crate) fn close(self) -> Result<()> {
+        Ok(self.dataset.close()?)
+    }
+
+    pub(crate) fn tie(&self) -> Option<&Path> {
+        self.tie.as_deref()
+    }
+
+    /// How many bits the numbers of a band have in the file, when that is fewer than in memory.
+    pub(crate) fn bits(&self, band: usize) -> Result<Option<u32>> {
+        let bits = self.band(band)?.metadata_item("NBITS", "IMAGE_STRUCTURE");
+        Ok(bits.and_then(|bits| bits.parse().ok()))
     }
 
     pub fn info(&self) -> &RasterInfo {
@@ -363,7 +416,10 @@ fn open_tied(path: &Path, tie: &Path) -> Result<Raster> {
     )?;
     let mut info = describe(&dataset, own.path, own.format, own.file_size)?;
     info.compression = own.compression;
-    Ok(Raster::new(dataset, info))
+    Ok(Raster {
+        tie: Some(tie.to_owned()),
+        ..Raster::new(dataset, info)
+    })
 }
 
 fn describe(
@@ -451,6 +507,14 @@ fn describe(
     })
 }
 
+unsafe extern "C" {
+    /// `GTIFFSetMaxZError`, by the name that C++ compilers give it. A file with LERC compression can allow its values to be a
+    /// little off. Without this, each time a block is written again they would move by that much once more.
+    #[cfg_attr(windows, link_name = "?GTIFFSetMaxZError@@YAXPEAXN@Z")]
+    #[cfg_attr(not(windows), link_name = "_Z17GTIFFSetMaxZErrorPvd")]
+    fn set_allowed_error(dataset: gdal_sys::GDALDatasetH, most: std::ffi::c_double);
+}
+
 /// How many bytes one value of the band takes.
 pub(crate) fn value_bytes(band: &RasterBand) -> usize {
     // SAFETY: the handle belongs to `band`, which outlives the call. The second call only looks up the size of a type.
@@ -495,6 +559,41 @@ pub(crate) fn read_raw(band: &RasterBand, window: Window, pixels: &mut Vec<u8>) 
         Ok(())
     } else {
         Err(engine::last_error())
+    }
+}
+
+/// Writes pixels as the file stores them. What goes wrong with the disk can show only when the file is closed.
+pub(crate) fn write_raw(band: &RasterBand, window: Window, pixels: &[u8]) -> Result<()> {
+    let number = |value: usize| {
+        c_int::try_from(value).map_err(|_| Error::new("the area to write is too large"))
+    };
+    assert_eq!(
+        pixels.len(),
+        window.width * window.height * value_bytes(band)
+    );
+    engine::forget_error();
+    // SAFETY: the handle belongs to `band`, which outlives the calls. The buffer holds exactly the pixels of the window,
+    // packed without gaps, and GDAL only reads it when it writes. GDAL checks the window.
+    let outcome = unsafe {
+        gdal_sys::GDALRasterIO(
+            band.c_rasterband(),
+            gdal_sys::GDALRWFlag::GF_Write,
+            number(window.x)?,
+            number(window.y)?,
+            number(window.width)?,
+            number(window.height)?,
+            pixels.as_ptr().cast_mut().cast(),
+            number(window.width)?,
+            number(window.height)?,
+            gdal_sys::GDALGetRasterDataType(band.c_rasterband()),
+            0,
+            0,
+        )
+    };
+    match engine::system_error() {
+        Some(error) => Err(error),
+        None if outcome == gdal_sys::CPLErr::CE_None => Ok(()),
+        None => Err(engine::last_error()),
     }
 }
 

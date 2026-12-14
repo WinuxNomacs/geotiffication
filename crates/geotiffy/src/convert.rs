@@ -177,7 +177,7 @@ enum Fitting {
 
 /// Numbers with commas between them.
 #[derive(Clone, Copy)]
-struct Numeric<const COUNT: usize>([f64; COUNT]);
+pub struct Numeric<const COUNT: usize>(pub [f64; COUNT]);
 
 impl<const COUNT: usize> FromStr for Numeric<COUNT> {
     type Err = String;
