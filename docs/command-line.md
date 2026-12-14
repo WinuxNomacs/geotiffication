@@ -33,9 +33,14 @@ What the file says about itself. Its pixels are not read.
 | `width`, `height` | In pixels |
 | `compression` | Such as `DEFLATE`, or `null` for none |
 | `crs` | `name` and `epsg` (`null` when the file gives no code). `null` without a coordinate system |
-| `placement` | `west`, `south`, `east`, `north`, `pixel_width` and `pixel_height`, in the units of the coordinate system, and `centre` with its `longitude` and `latitude` in WGS 84. `null` without a position |
+| `placement` | `west`, `south`, `east`, `north`, `pixel_width` and `pixel_height`, in the units of the coordinate system, and `centre` (see below). `null` without a position |
 | `bands` | For each band: `type`, `nodata`, `block_width`, `block_height`, the number of `overviews`, and `opacity`: whether the band says how opaque the pixels are |
 | `mask` | Whether a mask that is not a band marks pixels without data |
+
+`centre` holds the `longitude` and `latitude` in WGS 84, and the `accuracy` of their conversion: about how many metres they can
+be off, 0 when it is exact and `null` when it is not known. `missing_grid` is a correction grid that is not part of the
+program and would make it more than twice as accurate: its `name` (the first one, if it takes several), and the `accuracy`
+with it. It is `null` when there is none.
 
 ## stats
 
@@ -73,7 +78,8 @@ What to keep:
 
 What to change:
 
-- `--crs EPSG`: the coordinate system. `--pixel-size`: the side of a pixel, in units of the result's system.
+- `--crs EPSG`: the coordinate system. When places can be off by the conversion, a note on stderr says by how much in the
+  middle of the result, and whether a correction grid that is not part of the program would do better. `--pixel-size`: the side of a pixel, in units of the result's system.
 - `--resampling`: how new pixels are found: `nearest`, `bilinear`, `cubic`, `average` or `most-common`. By default `nearest`
   for classes and palettes, `average` when pixels become much larger, and `bilinear` otherwise.
 - `--numbers`: the kind of number: `uint8`, `uint16`, `int16`, `uint32`, `int32`, `float32` or `float64`. Fractions are

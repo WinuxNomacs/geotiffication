@@ -6,7 +6,7 @@ use clap::error::ErrorKind;
 use clap::{Args, CommandFactory as _, ValueEnum};
 use geotiffication_core::{
     Area, Compression, ConvertOptions, Crs, Cut, Fit, Layout, Numbers, Range, Raster, Resampling,
-    Shape, convert,
+    Shape, convert, preview,
 };
 
 use crate::progress::Progress;
@@ -250,5 +250,11 @@ pub fn run(arguments: &Arguments) -> Result<(), Box<dyn Error>> {
     convert(&source, &arguments.result, &options, &mut |done| {
         progress.update(done)
     })?;
+    let accuracy = (options.crs.is_some())
+        .then(|| preview(&source, &options).ok()?.accuracy)
+        .flatten();
+    if let Some(accuracy) = accuracy.filter(|accuracy| !accuracy.is_exact()) {
+        eprintln!("note: {accuracy}");
+    }
     Ok(())
 }

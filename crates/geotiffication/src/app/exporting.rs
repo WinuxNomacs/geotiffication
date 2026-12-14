@@ -665,6 +665,12 @@ impl Exporting {
         match &self.foretold {
             Some((_, Ok(outlook))) => {
                 note(ui, &outlook_text(outlook));
+                if let Some(accuracy) = &outlook.accuracy {
+                    match accuracy.metres {
+                        Some(_) => note(ui, &accuracy.to_string()),
+                        None => warning(ui, &accuracy.to_string()),
+                    }
+                }
             }
             Some((_, Err(problem))) => warning(ui, problem),
             None => {}
@@ -881,6 +887,7 @@ mod tests {
             pixel_height: 0.05,
             bytes: 2_880_000,
             resampling: None,
+            accuracy: None,
         };
         assert_eq!(
             outlook_text(&outlook),
