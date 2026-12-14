@@ -37,8 +37,8 @@ pub enum Action {
     /// Writes the file that the panel describes.
     Export,
     StopExport,
-    /// Asks for a file with the polygons to keep of a layer.
-    ChoosePolygons(LayerId),
+    /// Asks for a file with the polygons to keep in an export.
+    ChoosePolygons,
     /// Finds the ranges of a layer again, in what the map shows now.
     LookAgain(LayerId),
 }

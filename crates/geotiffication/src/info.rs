@@ -36,6 +36,7 @@ fn as_json(info: &RasterInfo) -> Value {
         .collect();
     json!({
         "file": info.path.display().to_string(),
+        "format": info.format,
         "file_size": info.file_size,
         "width": info.width,
         "height": info.height,
@@ -69,6 +70,7 @@ fn describe(info: &RasterInfo) -> String {
     };
 
     line("File", info.path.display().to_string());
+    line("Kind", info.format.into());
     line(
         "Size",
         format!(

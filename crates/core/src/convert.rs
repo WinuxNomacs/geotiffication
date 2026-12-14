@@ -1,6 +1,8 @@
-//! Making a new file from another one: stored in another way, or with other pixels, bands or numbers.
+//! Making a new file from others: stored in another way, or with other pixels, bands or numbers.
 
+use std::ffi::CStr;
 use std::path::Path;
+use std::{fmt, ptr};
 
 use gdal::raster::RasterBand;
 use gdal::{Dataset, Metadata};
@@ -11,14 +13,16 @@ use crate::crs::{Conversion, Crs};
 use crate::cut::{Cut, Fill, Polygon, Shape};
 use crate::engine::Setting;
 use crate::error::{Error, Result};
+use crate::gaps::{FARTHEST, Gaps};
 use crate::job::{OnProgress, report};
 use crate::new_file::NewFile;
 use crate::numbers::Numbers;
 use crate::parts::Parts;
 use crate::placed::{Affine, Area};
 use crate::raster::{BandInfo, Raster, Window, check_block_size, read_raw, value_bytes};
+use crate::sheets::{Grid, Joining, Sheet, Target, arrange, cover};
 use crate::style::Range;
-use crate::translate::{pick, translate, warp};
+use crate::translate::translate;
 
 /// How to store the pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -71,7 +75,7 @@ impl Resampling {
         Resampling::MostCommon,
     ];
 
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Resampling::Nearest => "near",
             Resampling::Bilinear => "bilinear",
@@ -113,6 +117,8 @@ pub struct ConvertOptions {
     pub resampling: Option<Resampling>,
     /// Counted from 1, in the order they are to have. Empty for all. What an opacity band hides stays hidden without it.
     pub bands: Vec<usize>,
+    /// Gives pixels without data a value from those around them, up to this many pixels of the result away.
+    pub fill_gaps: Option<usize>,
     pub numbers: Option<Numbers>,
     pub fit: Fit,
     pub compression: Compression,
@@ -137,6 +143,9 @@ pub struct Outlook {
     pub accuracy: Option<Accuracy>,
 }
 
+/// Makes GDAL report every fault that it finds in a JPEG file. Without it, some only show as wrong colours.
+pub(crate) const STRICT_JPEG: &CStr = c"GDAL_ERROR_ON_LIBJPEG_WARNING";
+
 /// The part of the work that is writing. The rest is checking the result.
 const WRITING: f64 = 0.7;
 
@@ -148,14 +157,48 @@ const MOST_COMPRESSED: u64 = 100;
 
 /// What [`convert`] would make with these options. Reads none or few of the pixels.
 pub fn preview(source: &Raster, options: &ConvertOptions) -> Result<Outlook> {
-    let plan = Plan::new(source, options)?;
+    foretell(&[source], None, options)
+}
+
+/// What [`join`] would make with these options.
+pub fn preview_joined(
+    sources: &[Raster],
+    joining: Joining,
+    options: &ConvertOptions,
+) -> Result<Outlook> {
+    foretell(&several(sources)?, Some(joining), options)
+}
+
+fn foretell(
+    sources: &[&Raster],
+    joining: Option<Joining>,
+    options: &ConvertOptions,
+) -> Result<Outlook> {
+    let plan = Plan::new(sources, joining, options)?;
     let mut outlook = plan.outlook();
-    if let (Some(old), Some(new)) = (&source.info().crs, &options.crs) {
+    let new = (options.crs.as_ref()).or(match joining {
+        Some(_) => sources[0].info().crs.as_ref(),
+        None => None,
+    });
+    if let (Some(new), Some(transform)) = (new, plan.transform) {
         let middle = (outlook.width as f64 / 2.0, outlook.height as f64 / 2.0);
-        outlook.accuracy = (plan.transform)
-            .and_then(|transform| accuracy(new, old, Affine(transform).apply(middle)).ok());
+        let place = Affine(transform).apply(middle);
+        outlook.accuracy = (sources.iter())
+            .filter_map(|source| accuracy(new, source.info().crs.as_ref()?, place).ok())
+            // The least accurate of them. Not knowing is worse than any number.
+            .max_by(|one, other| {
+                let metres = |it: &Accuracy| it.metres.unwrap_or(f64::INFINITY);
+                metres(one).total_cmp(&metres(other))
+            });
     }
     Ok(outlook)
+}
+
+fn several(sources: &[Raster]) -> Result<Vec<&Raster>> {
+    match sources.len() {
+        0 | 1 => Err(Error::new("it takes two files or more")),
+        _ => Ok(sources.iter().collect()),
+    }
 }
 
 /// Writes a new file made from `source`, and checks it before it takes its name. Where the pixels are only stored in
@@ -166,35 +209,71 @@ pub fn convert(
     options: &ConvertOptions,
     on_progress: OnProgress,
 ) -> Result<()> {
+    make(&[source], None, result, options, on_progress).map_err(|error| {
+        let source = source.info().path.display();
+        about_making(
+            error,
+            format_args!("cannot convert {source} to {}", result.display()),
+        )
+    })
+}
+
+/// Writes one new file made from several, and checks it before it takes its name. It has the coordinate system of the first
+/// file and the pixels of the one with the finest ones, unless the options say otherwise.
+pub fn join(
+    sources: &[Raster],
+    joining: Joining,
+    result: &Path,
+    options: &ConvertOptions,
+    on_progress: OnProgress,
+) -> Result<()> {
+    (several(sources))
+        .and_then(|sources| make(&sources, Some(joining), result, options, on_progress))
+        .map_err(|error| {
+            let doing = match joining {
+                Joining::OnTop => "merge",
+                Joining::AsBands => "stack",
+            };
+            about_making(
+                error,
+                format_args!("cannot {doing} the files into {}", result.display()),
+            )
+        })
+}
+
+fn about_making(error: Error, doing: fmt::Arguments) -> Error {
+    if error.is_cancelled() {
+        error
+    } else {
+        error.context(doing)
+    }
+}
+
+fn make(
+    sources: &[&Raster],
+    joining: Option<Joining>,
+    result: &Path,
+    options: &ConvertOptions,
+    on_progress: OnProgress,
+) -> Result<()> {
     let is_tiff = result.extension().is_some_and(|extension| {
         ["tif", "tiff"]
             .iter()
             .any(|known| extension.eq_ignore_ascii_case(known))
     });
-    let new = if is_tiff {
-        NewFile::create(result, &[&source.info().path], options.overwrite)
-    } else {
-        Err(Error::new("its name must end in .tif or .tiff"))
+    if !is_tiff {
+        return Err(Error::new("its name must end in .tif or .tiff"));
     }
-    .map_err(|error| error.context(format_args!("cannot write {}", result.display())))?;
-
-    Plan::new(source, options)
-        .and_then(|plan| {
-            plan.check_room(&new, options.compression)?;
-            plan.write(&new, options, on_progress)
-        })
-        .and_then(|()| new.finish())
-        .map_err(|error| {
-            if error.is_cancelled() {
-                error
-            } else {
-                error.context(format_args!(
-                    "cannot convert {} to {}",
-                    source.info().path.display(),
-                    result.display()
-                ))
-            }
-        })
+    let files: Vec<&Path> = (sources.iter())
+        .map(|source| source.info().path.as_path())
+        .collect();
+    let new = NewFile::create(result, &files, options.overwrite)?;
+    // Damage that a picture viewer passes over must not get into the result.
+    let _damage = Setting::set(STRICT_JPEG, "YES");
+    let plan = Plan::new(sources, joining, options)?;
+    plan.check_room(&new, options.compression)?;
+    plan.write(&new, options, on_progress)?;
+    new.finish()
 }
 
 /// Only the first image of a file is read, so the others would be lost without a word.
@@ -234,20 +313,39 @@ struct Plan<'a> {
 }
 
 impl<'a> Plan<'a> {
-    fn new(source: &'a Raster, options: &ConvertOptions) -> Result<Self> {
+    /// Without `joining` there is one source.
+    fn new(
+        sources: &[&'a Raster],
+        joining: Option<Joining>,
+        options: &ConvertOptions,
+    ) -> Result<Self> {
+        let source = sources[0];
         let info = source.info();
-        check_is_one_image(source)?;
-        for band in &info.bands {
-            check_block_size(band.block_size)?;
+        for source in sources {
+            let checked = check_is_one_image(source).and_then(|()| {
+                let mut bands = source.info().bands.iter();
+                bands.try_for_each(|band| check_block_size(band.block_size))
+            });
+            checked.map_err(|error| naming(error, source, joining))?;
         }
-        let mut picked = picked(&info.bands, &options.bands)?;
+        let Choice {
+            bands,
+            names,
+            opacity,
+        } = Choice::of(sources, joining, options.numbers)?;
+        let mut picked = picked(bands.len(), &options.bands)?;
         // A band that says how opaque pixels are belongs to the others, unless it is all that is asked for.
-        let opacity = info.opacity_band.filter(|band| picked != [*band]);
+        let opacity = opacity.filter(|band| picked != [*band]);
         let colours: Vec<usize> = (picked.iter().copied())
             .filter(|band| Some(*band) != opacity)
             .collect();
-        let first = &info.bands[colours[0] - 1];
-        let has_classes = first.palette.is_some() || source.seems_classified();
+        let band_info = |number: usize| {
+            let (source, number) = bands[number - 1];
+            &source.info().bands[number - 1]
+        };
+        let first = band_info(colours[0]);
+        let has_classes =
+            first.palette.is_some() || sources.iter().all(|source| source.seems_classified());
 
         // Where the pixels lie.
         let new_crs = match (&info.crs, &options.crs) {
@@ -259,8 +357,7 @@ impl<'a> Plan<'a> {
             }
             _ => None,
         };
-        let own_transform = (source.dataset().geo_transform().ok())
-            .filter(|transform| Affine(*transform).inverse().is_some());
+        let own_transform = source.transform();
         if new_crs.is_some() && own_transform.is_none() {
             return Err(Error::new(
                 "the file does not say where it lies, so it cannot be converted to another coordinate system",
@@ -278,6 +375,11 @@ impl<'a> Plan<'a> {
         let is_resampled = new_crs.is_some() || new_size.is_some();
         let has_polygons =
             (options.cut.as_ref()).is_some_and(|cut| matches!(cut.shape, Shape::Polygons(_)));
+        if (options.fill_gaps).is_some_and(|reach| !(1..=FARTHEST).contains(&reach)) {
+            return Err(Error::new(format!(
+                "gaps can be filled from data that lies 1 to {FARTHEST} pixels away"
+            )));
+        }
 
         // What they hold.
         let old_numbers = Numbers::named(&first.data_type);
@@ -296,9 +398,15 @@ impl<'a> Plan<'a> {
         if !keeps_opacity {
             picked.clone_from(&colours);
         }
-        let nodata = first.nodata;
-        let is_copy = !is_resampled
+        let nodata = match joining {
+            None => first.nodata,
+            Some(_) => (sources.iter().flat_map(|source| &source.info().bands))
+                .find_map(|band| band.nodata),
+        };
+        let is_copy = joining.is_none()
+            && !is_resampled
             && !has_polygons
+            && options.fill_gaps.is_none()
             && new_numbers.is_none()
             && !is_stretched
             && (opacity.is_none() || keeps_opacity)
@@ -311,7 +419,10 @@ impl<'a> Plan<'a> {
         let pixel_bytes = match new_numbers {
             Some(numbers) => numbers.bytes() * picked.len(),
             None => (picked.iter())
-                .map(|&band| Ok(value_bytes(&source.band(band)?)))
+                .map(|&number| {
+                    let (source, number) = bands[number - 1];
+                    Ok(value_bytes(&source.band(number)?))
+                })
                 .sum::<Result<usize>>()?,
         };
 
@@ -339,16 +450,8 @@ impl<'a> Plan<'a> {
             });
         }
 
-        if info.bands.iter().any(BandInfo::is_complex) {
-            return Err(Error::new(
-                "it holds complex numbers, which can only be copied as they are",
-            ));
-        }
-        // SAFETY: the handle belongs to the source, which outlives the call.
-        if unsafe { gdal_sys::GDALGetGCPCount(source.dataset().c_dataset()) } > 0 {
-            return Err(Error::new(
-                "control points say where it lies, and only a copy with the same pixels keeps them",
-            ));
+        for source in sources {
+            check_can_be_computed(source).map_err(|error| naming(error, source, joining))?;
         }
         let Some(numbers) = numbers else {
             return Err(Error::new(format!(
@@ -356,75 +459,121 @@ impl<'a> Plan<'a> {
                 first.data_type
             )));
         };
-        let has_fractions = !old_numbers.is_some_and(Numbers::is_whole);
-        let can_miss = info.has_mask
-            || opacity.is_some()
-            || nodata.is_some()
-            || has_fractions
-            || has_polygons
-            || is_resampled;
-        let marking = if !can_miss {
+
+        let mut sheets: Vec<Sheet> = (sources.iter().enumerate())
+            .filter_map(|(index, &source)| {
+                let own = match joining {
+                    // The same colours of each, by their order.
+                    None | Some(Joining::OnTop) => {
+                        let all = source.colours();
+                        let first: Vec<usize> = sources[0].colours();
+                        let of_first = |number| first.iter().position(|&band| band == number);
+                        (colours.iter())
+                            .map(|&number| of_first(number).map_or(number, |index| all[index]))
+                            .collect()
+                    }
+                    Some(Joining::AsBands) => (colours.iter())
+                        .filter(|&&number| ptr::eq(bands[number - 1].0, source))
+                        .map(|&number| bands[number - 1].1)
+                        .collect::<Vec<_>>(),
+                };
+                let slots = match joining {
+                    Some(Joining::AsBands) => (0..colours.len())
+                        .filter(|&slot| ptr::eq(bands[colours[slot] - 1].0, source))
+                        .collect(),
+                    _ => (0..colours.len()).collect(),
+                };
+                let opacity = match index {
+                    0 if joining != Some(Joining::AsBands) => opacity,
+                    _ => source.hiding_band(),
+                };
+                (!own.is_empty()).then(|| Sheet::new(source, own, slots, opacity))
+            })
+            .collect();
+        let (mut grid, mut resampling) = (
+            Grid {
+                transform,
+                size: (info.width, info.height),
+            },
+            None,
+        );
+        if joining.is_some() {
+            let crs = new_crs.or(info.crs.as_ref());
+            (grid, resampling) = arrange(
+                &mut sheets,
+                joining,
+                crs,
+                options.pixel_size,
+                (options.resampling, has_classes),
+            )?;
+        } else if is_resampled {
+            let sheet = &mut sheets[0];
+            let warping = sheet.warping(new_crs);
+            let method = choose_resampling(options.resampling, has_classes, first, || {
+                warping.growth(new_size)
+            })?;
+            let target = new_size.map_or(Target::Natural, Target::Sized);
+            let (new, chosen) = warping.run(method, target)?;
+            grid = Grid {
+                transform: new.geo_transform()?,
+                size: new.raster_size(),
+            };
+            sheet.place = grid.whole();
+            sheet.warped = Some((new, chosen));
+            resampling = Some(method);
+        }
+
+        let hides = (sources.iter())
+            .any(|source| source.info().has_mask || source.hiding_band().is_some())
+            || opacity.is_some();
+        let has_fractions = (sheets.iter()).any(Sheet::has_fractions);
+        let places: Vec<Window> = sheets.iter().map(|sheet| sheet.place).collect();
+        let is_covered = match joining {
+            Some(Joining::AsBands) => places.iter().all(|place| *place == grid.whole()),
+            _ => cover(&places, grid.size),
+        };
+        let can_have_gaps =
+            hides || nodata.is_some() || has_fractions || resampling.is_some() || !is_covered;
+        if options.fill_gaps.is_some() && !can_have_gaps {
+            return Err(Error::new(
+                "nothing says which of its pixels hold no data, so it has no gaps to fill",
+            ));
+        }
+        let shows_parts = joining == Some(Joining::AsBands);
+        let marking = if !can_have_gaps && !has_polygons {
             Marking::None
         } else if keeps_opacity {
             Marking::Opacity
-        } else if is_jpeg || info.has_mask || opacity.is_some() {
+        } else if is_jpeg || hides && !shows_parts {
             Marking::Mask
         } else if matches!(options.compression, Compression::Rounded { .. }) {
             Marking::Nodata(f64::NAN)
         } else if let Some(nodata) = nodata.filter(|&nodata| numbers.holds_nodata(nodata)) {
             Marking::Nodata(nodata)
-        } else if numbers.is_whole() {
-            Marking::Mask
-        } else {
+        } else if !numbers.is_whole() {
             Marking::Nodata(f64::NAN)
+        } else if shows_parts {
+            // A mask hides a pixel of all bands, and here some can hold data where others do not.
+            Marking::Nodata(numbers.spare())
+        } else {
+            Marking::Mask
         };
 
-        let (mut grid, mut size) = (transform, (info.width, info.height));
-        let (mut resampling, mut warped) = (None, None);
-        if is_resampled {
-            let warping = Warping {
-                source,
-                colours: &colours,
-                opacity,
-                crs: new_crs,
-                has_fractions,
-            };
-            let method = match options.resampling {
-                Some(method) if method.mixes() && first.palette.is_some() => {
-                    return Err(Error::new(
-                        "the values of a palette cannot be mixed: take the nearest or the most common one",
-                    ));
-                }
-                Some(method) => method,
-                None if has_classes => Resampling::Nearest,
-                None if warping.growth(new_size)? >= MUCH_LARGER => Resampling::Average,
-                None => Resampling::Bilinear,
-            };
-            let (new, chosen) = warping.run(method, new_size)?;
-            grid = new.geo_transform()?;
-            size = new.raster_size();
-            resampling = Some(method);
-            warped = Some((new, chosen));
-        }
-
-        let mut window = Window {
-            x: 0,
-            y: 0,
-            width: size.0,
-            height: size.1,
-        };
+        let mut window = grid.whole();
         let mut fill = None;
         if let Some(cut) = &options.cut {
-            let (width, height) = pixel_size(grid);
+            let (width, height) = pixel_size(grid.transform);
             let crs = new_crs.or(info.crs.as_ref());
             let outlines = cut.outlines(crs, width.min(height) / 10.0)?;
-            window = touched(&outlines, grid, size)?;
+            window = touched(&outlines, grid.transform, grid.size)?;
             if has_polygons {
-                let to_pixels = Affine(grid).inverse().expect("the grid has pixels");
+                let to_pixels = Affine(grid.transform)
+                    .inverse()
+                    .expect("the grid has pixels");
                 fill = Some(Fill::new(&outlines, |corner| to_pixels.apply(corner)));
             }
         }
-        let transform = own_transform.map(|_| moved(grid, window));
+        let transform = own_transform.map(|_| moved(grid.transform, window));
         let crs = match new_crs {
             Some(crs) => Some(crs.reference()?),
             None => source.dataset().spatial_ref().ok(),
@@ -435,14 +584,20 @@ impl<'a> Plan<'a> {
             transform,
             pixel_bytes,
             computed: Some(Computed {
-                source,
+                sheets,
+                bands,
+                names,
                 crs,
                 transform,
+                grid: grid.size,
                 window,
-                warped,
                 picked: picked.clone(),
                 colours,
                 opacity,
+                gaps: options.fill_gaps.map(|reach| Gaps {
+                    reach,
+                    mixes: !has_classes,
+                }),
                 fill,
                 numbers,
                 fit: options.fit,
@@ -535,7 +690,7 @@ impl<'a> Plan<'a> {
             layout: options.layout,
             ..Default::default()
         };
-        let plan = Plan::new(&pixels, &as_they_are)?;
+        let plan = Plan::new(&[&pixels], None, &as_they_are)?;
         plan.copy(new.path(), store, &mut |done| on_progress(0.5 + done * 0.5))
     }
 
@@ -671,15 +826,15 @@ pub(crate) fn check_blocks(new: &Raster, on_progress: OnProgress) -> Result<()> 
 }
 
 /// The bands that are asked for, or all.
-fn picked(bands: &[BandInfo], asked: &[usize]) -> Result<Vec<usize>> {
-    if bands.is_empty() {
+fn picked(bands: usize, asked: &[usize]) -> Result<Vec<usize>> {
+    if bands == 0 {
         return Err(Error::new("it holds no bands"));
     }
     if asked.is_empty() {
-        return Ok((1..=bands.len()).collect());
+        return Ok((1..=bands).collect());
     }
     for (index, &band) in asked.iter().enumerate() {
-        if band == 0 || band > bands.len() {
+        if band == 0 || band > bands {
             return Err(Error::new(format!("there is no band {band}")));
         }
         if asked[..index].contains(&band) {
@@ -723,81 +878,146 @@ fn check_compression(
     Err(Error::new(problem))
 }
 
-/// How the pixels of the source get onto another grid.
-struct Warping<'a> {
-    source: &'a Raster,
-    colours: &'a [usize],
+/// The bands that a result can have.
+struct Choice<'a> {
+    /// Each with the file it is from.
+    bands: Vec<(&'a Raster, usize)>,
+    /// What to call them, when several files become bands.
+    names: Vec<String>,
+    /// The one that says how opaque pixels are, counted from 1.
     opacity: Option<usize>,
-    /// `None` when it stays the same.
-    crs: Option<&'a Crs>,
-    has_fractions: bool,
 }
 
-impl Warping<'_> {
-    /// The source on the new grid, and the raster that reads its bands. The first one is to be closed first.
-    fn run(&self, method: Resampling, pixel_size: Option<f64>) -> Result<(Dataset, Dataset)> {
-        let info = self.source.info();
-        // What hides pixels comes last, where GDAL looks for it. It would pass over a mask beside a nodata value, but not
-        // over a band of opacity.
-        if self.opacity.is_some() && info.has_mask {
+impl<'a> Choice<'a> {
+    /// Fails when the files do not fit together.
+    fn of(
+        sources: &[&'a Raster],
+        joining: Option<Joining>,
+        numbers: Option<Numbers>,
+    ) -> Result<Self> {
+        let source = sources[0];
+        let first = &source.info().bands;
+        if joining != Some(Joining::AsBands) {
+            for other in &sources[1..] {
+                check_is_alike(source, other)
+                    .map_err(|error| error.context(other.info().path.display()))?;
+            }
+        }
+        let mut choice = Choice {
+            bands: (1..=first.len()).map(|number| (source, number)).collect(),
+            names: Vec::new(),
+            opacity: source.info().opacity_band,
+        };
+        if joining == Some(Joining::AsBands) {
+            choice.bands.clear();
+            choice.opacity = None;
+            for &source in sources {
+                let colours = source.colours();
+                let file = source.info().path.file_stem().unwrap_or_default();
+                for &number in &colours {
+                    let file = file.to_string_lossy();
+                    choice.names.push(match colours.len() {
+                        1 => file.into_owned(),
+                        _ => format!("{file} {number}"),
+                    });
+                    choice.bands.push((source, number));
+                }
+            }
+        }
+        if let (Some(_), None, Some(first)) = (joining, numbers, first.first()) {
+            for source in &sources[1..] {
+                let mut bands = source.info().bands.iter();
+                if let Some(band) = bands.find(|band| band.data_type != first.data_type) {
+                    return Err(Error::new(format!(
+                        "{}: its numbers are {}, and those of the first file {}. Choose the kind of number of the result",
+                        source.info().path.display(),
+                        band.data_type,
+                        first.data_type
+                    )));
+                }
+            }
+        }
+        Ok(choice)
+    }
+}
+
+/// Whether the values of one file can lie over those of another.
+fn check_is_alike(first: &Raster, other: &Raster) -> Result<()> {
+    let (own, others) = (first.colours(), other.colours());
+    if own.len() != others.len() {
+        return Err(Error::new(format!(
+            "it has {} bands, and the first file {}",
+            others.len(),
+            own.len()
+        )));
+    }
+    for (&own, &others) in own.iter().zip(&others) {
+        let bands = (
+            &first.info().bands[own - 1],
+            &other.info().bands[others - 1],
+        );
+        if bands.0.palette != bands.1.palette {
             return Err(Error::new(
-                "it has both a mask and an opacity band, which only a copy with the same pixels keeps",
+                "it has other colours for its values than the first file",
             ));
         }
-        let mut arguments = vec!["-mask".to_owned(), "none".to_owned()];
-        for band in self.colours.iter().chain(&self.opacity) {
-            arguments.extend(["-b".to_owned(), band.to_string()]);
+        if meaning(&first.band(own)?) != meaning(&other.band(others)?) {
+            return Err(Error::new(
+                "the meaning of its values differs from the first file: it has another scale, offset or unit",
+            ));
         }
-        if info.has_mask {
-            arguments.extend(["-b", "mask"].map(String::from));
-            let last = self.colours.len() + 1;
-            arguments.extend([format!("-colorinterp_{last}"), "alpha".to_owned()]);
-        }
-        if info.placement.is_none() {
-            arguments.push("-a_gt".into());
-            arguments.extend(Affine::UNPLACED.0.map(|number| number.to_string()));
-        }
-        let chosen = pick(self.source.dataset(), &arguments)?;
-
-        let mut arguments = vec!["-r".to_owned(), method.name().to_owned()];
-        // From the pixels themselves, since overviews can be made in any way.
-        arguments.extend(["-ovr", "NONE", "-wo", "NUM_THREADS=ALL_CPUS"].map(String::from));
-        if let Some(crs) = self.crs {
-            arguments.extend(["-t_srs".to_owned(), crs.definition()?.to_owned()]);
-        }
-        if let Some(size) = pixel_size {
-            arguments.extend(["-tr".to_owned(), size.to_string(), size.to_string()]);
-        }
-        // What says which pixels of the new grid hold data.
-        let has_nodata = info.bands[self.colours[0] - 1].nodata.is_some();
-        let hides = self.opacity.is_some() || info.has_mask;
-        if hides {
-            arguments.push("-srcalpha".into());
-        }
-        if hides || !has_nodata && !self.has_fractions {
-            arguments.push("-dstalpha".into());
-        } else if !has_nodata {
-            arguments.extend(["-srcnodata", "nan", "-dstnodata", "nan"].map(String::from));
-        }
-        let new = warp(&chosen, &arguments)?;
-        Ok((new, chosen))
     }
+    Ok(())
+}
 
-    /// How many times as large as before the sides of pixels become.
-    fn growth(&self, pixel_size: Option<f64>) -> Result<f64> {
-        let Some(size) = pixel_size else {
-            return Ok(1.0);
-        };
-        // In the units of the result, GDAL's own choice is the size that pixels have now.
-        let transform = match self.crs {
-            Some(_) => {
-                let (natural, _chosen) = self.run(Resampling::Nearest, None)?;
-                natural.geo_transform()?
-            }
-            None => (self.source.dataset().geo_transform()).unwrap_or(Affine::UNPLACED.0),
-        };
-        let (width, height) = self::pixel_size(transform);
-        Ok(size / width.min(height))
+/// What a band says about its values: the factor, what to add, and the unit.
+fn meaning(band: &RasterBand) -> (f64, f64, String) {
+    (
+        band.scale().unwrap_or(1.0),
+        band.offset().unwrap_or(0.0),
+        band.unit(),
+    )
+}
+
+/// Only a copy keeps everything that these files hold.
+fn check_can_be_computed(source: &Raster) -> Result<()> {
+    if source.info().bands.iter().any(BandInfo::is_complex) {
+        return Err(Error::new(
+            "it holds complex numbers, which can only be copied as they are",
+        ));
+    }
+    // SAFETY: the handle belongs to the source, which outlives the call.
+    if unsafe { gdal_sys::GDALGetGCPCount(source.dataset().c_dataset()) } > 0 {
+        return Err(Error::new(
+            "control points say where it lies, and only a copy with the same pixels keeps them",
+        ));
+    }
+    Ok(())
+}
+
+/// Says which of several files an error is about.
+fn naming(error: Error, source: &Raster, joining: Option<Joining>) -> Error {
+    match joining {
+        Some(_) => error.context(source.info().path.display()),
+        None => error,
+    }
+}
+
+/// `growth` is how many times as large as before the sides of pixels become.
+pub(crate) fn choose_resampling(
+    wanted: Option<Resampling>,
+    has_classes: bool,
+    band: &BandInfo,
+    growth: impl FnOnce() -> Result<f64>,
+) -> Result<Resampling> {
+    match wanted {
+        Some(method) if method.mixes() && band.palette.is_some() => Err(Error::new(
+            "the values of a palette cannot be mixed: take the nearest or the most common one",
+        )),
+        Some(method) => Ok(method),
+        None if has_classes => Ok(Resampling::Nearest),
+        None if growth()? >= MUCH_LARGER => Ok(Resampling::Average),
+        None => Ok(Resampling::Bilinear),
     }
 }
 
@@ -834,7 +1054,7 @@ fn moved(grid: [f64; 6], window: Window) -> [f64; 6] {
     [corner.0, grid[1], grid[2], corner.1, grid[4], grid[5]]
 }
 
-fn pixel_size(grid: [f64; 6]) -> (f64, f64) {
+pub(crate) fn pixel_size(grid: [f64; 6]) -> (f64, f64) {
     (grid[1].hypot(grid[4]), grid[2].hypot(grid[5]))
 }
 

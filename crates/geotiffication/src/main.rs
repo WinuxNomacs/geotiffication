@@ -3,7 +3,9 @@ mod console;
 mod convert;
 mod info;
 mod interrupt;
+mod open_files;
 mod output;
+mod overviews;
 mod picture;
 mod progress;
 mod stats;
@@ -14,15 +16,15 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use geotiffication_core::Raster;
+use geotiffication_core::{Joining, Raster};
 
-/// View, edit and analyse GeoTIFF files.
+/// View, edit and analyse GeoTIFF files. Also reads PNG, JPEG, ERDAS Imagine and ASCII grid files.
 ///
 /// With only a file, or nothing, opens the window.
 #[derive(Parser)]
 #[command(version = version(), args_conflicts_with_subcommands = true)]
 struct Arguments {
-    /// A GeoTIFF file to open in the window
+    /// A file to open in the window
     file: Option<PathBuf>,
     #[command(subcommand)]
     command: Option<Command>,
@@ -30,7 +32,7 @@ struct Arguments {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Show what a GeoTIFF file contains and where it lies
+    /// Show what a file contains and where it lies
     Info {
         file: PathBuf,
         /// Print JSON, for scripts
@@ -44,7 +46,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Read a whole GeoTIFF file and say which parts are damaged
+    /// Read a whole file and say which parts are damaged
     Validate {
         file: PathBuf,
         /// Print JSON, for scripts
@@ -53,9 +55,22 @@ enum Command {
     },
     /// Make a new GeoTIFF file from another: stored in another way, or with another area, grid, bands or numbers
     Convert(convert::Arguments),
-    /// Draw a GeoTIFF file as a PNG picture
+    /// Merge files into one GeoTIFF file. Later ones lie over earlier ones
+    Merge(convert::Joined),
+    /// Make the bands of several files the bands of one GeoTIFF file
+    Stack(convert::Joined),
+    /// Make a new GeoTIFF file in which pixels without data get a value from those around them
+    Fill(convert::Filled),
+    /// Build smaller copies of a file beside it, so that large files show quickly
+    Overviews {
+        file: PathBuf,
+        /// Replace those that are beside the file already
+        #[arg(long)]
+        overwrite: bool,
+    },
+    /// Draw a file as a PNG picture
     Picture(picture::Arguments),
-    /// Open a GeoTIFF file in the window
+    /// Open a file in the window
     View { file: PathBuf },
 }
 
@@ -63,11 +78,16 @@ enum Command {
 /// Ctrl+C stopped it.
 fn main() -> ExitCode {
     let arguments = Arguments::parse();
+    open_files::allow_many();
     let outcome = match arguments.command {
         Some(Command::Info { file, json }) => info::run(&file, json),
         Some(Command::Stats { file, json }) => stats::run(&file, json),
         Some(Command::Validate { file, json }) => validate::run(&file, json),
         Some(Command::Convert(arguments)) => convert::run(&arguments),
+        Some(Command::Merge(arguments)) => convert::join_files(&arguments, Joining::OnTop),
+        Some(Command::Stack(arguments)) => convert::join_files(&arguments, Joining::AsBands),
+        Some(Command::Fill(arguments)) => convert::fill(&arguments),
+        Some(Command::Overviews { file, overwrite }) => overviews::run(&file, overwrite),
         Some(Command::Picture(arguments)) => picture::run(&arguments),
         Some(Command::View { file }) => view(file),
         None => match arguments.file {

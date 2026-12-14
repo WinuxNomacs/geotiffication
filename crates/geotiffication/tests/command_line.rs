@@ -66,6 +66,7 @@ fn info_gives_scripts_the_same_facts_as_json() {
     );
     let expected = json!({
         "file": path.display().to_string(),
+        "format": "GeoTIFF",
         "file_size": fs::metadata(&path).unwrap().len(),
         "width": 300,
         "height": 200,
@@ -529,4 +530,86 @@ fn picture_draws_a_file_in_the_style_it_is_given_or_that_is_kept_beside_it() {
     assert_eq!(code, Some(1));
     assert!(errors.contains("band 2"), "{errors}");
     assert!(!at("no.png").exists());
+}
+
+#[test]
+fn merge_stack_fill_and_overviews_make_what_they_say() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = |name: &str| folder.path().join(name).to_str().unwrap().to_owned();
+    let run = |arguments: &[&str]| {
+        let output = geotiffication().args(arguments).output().unwrap();
+        let errors = String::from_utf8_lossy(&output.stderr).into_owned();
+        (output.status.code(), errors)
+    };
+    let info = |name: &str| -> Value {
+        let mut command = geotiffication();
+        let output = command
+            .args(["info", &at(name), "--json"])
+            .output()
+            .unwrap();
+        serde_json::from_str(&stdout(&output)).unwrap()
+    };
+    let (left, right) = (at("left.tif"), at("right.tif"));
+    test_files::write_hills(
+        Path::new(&left),
+        32631,
+        (500_000.0, 4_983_000.0),
+        (10.0, -10.0),
+    );
+    test_files::write_hills(
+        Path::new(&right),
+        32631,
+        (503_050.0, 4_983_000.0),
+        (10.0, -10.0),
+    );
+
+    let (merged, stacked, filled) = (at("merged.tif"), at("stacked.tif"), at("filled.tif"));
+    assert_eq!(
+        run(&["merge", &left, &right, &merged]),
+        (Some(0), String::new())
+    );
+    assert_eq!(
+        (&info("merged.tif")["width"], &info("merged.tif")["height"]),
+        (&json!(605), &json!(200))
+    );
+    let stack = ["stack", &left, &right, &stacked, "--compression", "zstd"];
+    assert_eq!(run(&stack), (Some(0), String::new()));
+    assert_eq!(info("stacked.tif")["bands"].as_array().unwrap().len(), 2);
+    assert_eq!(info("stacked.tif")["compression"], "ZSTD");
+
+    // Between the two lies a gap of 5 pixels.
+    let pixels_with_data = |name: &str| {
+        let mut command = geotiffication();
+        let output = command
+            .args(["stats", &at(name), "--json"])
+            .output()
+            .unwrap();
+        let stats: Value = serde_json::from_str(&stdout(&output)).unwrap();
+        stats["bands"][0]["pixels_with_data"].as_u64().unwrap()
+    };
+    assert_eq!(pixels_with_data("merged.tif"), 600 * 200);
+    assert_eq!(
+        run(&["fill", &merged, &filled, "--distance", "1"]),
+        (Some(0), String::new())
+    );
+    assert_eq!(pixels_with_data("filled.tif"), 602 * 200);
+    assert_eq!(run(&["fill", &merged, &filled, "--overwrite"]).0, Some(0));
+    assert_eq!(pixels_with_data("filled.tif"), 605 * 200);
+
+    assert_eq!(run(&["overviews", &merged]), (Some(0), String::new()));
+    assert_eq!(info("merged.tif")["bands"][0]["overviews"], 1);
+    let (code, errors) = run(&["overviews", &merged]);
+    assert_eq!(code, Some(1));
+    assert!(errors.contains("exists already"), "{errors}");
+    assert_eq!(run(&["overviews", &merged, "--overwrite"]).0, Some(0));
+
+    // Without a name for the result, the last source would be taken for it.
+    let (code, errors) = run(&["merge", &left, &right, &merged]);
+    assert_eq!(code, Some(1));
+    assert!(errors.contains("exists already"), "{errors}");
+    assert_eq!(run(&["merge", &left, &at("new.tif")]).0, Some(2));
+    let (code, errors) = run(&["stack", &left, &at("nowhere.tif"), &at("new.tif")]);
+    assert_eq!(code, Some(1));
+    assert!(errors.contains("nowhere.tif"), "{errors}");
+    assert!(!Path::new(&at("new.tif")).exists());
 }

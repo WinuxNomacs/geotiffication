@@ -54,7 +54,7 @@ pub enum Hiding {
 }
 
 /// Writes a one-band 16-bit GeoTIFF whose left half is hidden and holds 60000. The right half holds 100 in its first
-/// column and 200 in the others. With an opacity band, the last column is half see-through.
+/// column and 200 in the others. With an opacity band, the last column is half see-through. No position.
 pub fn write_half_hidden(path: &Path, hiding: Hiding) {
     let opacity = hiding == Hiding::Opacity;
     let driver = DriverManager::get_driver_by_name("GTiff").unwrap();
@@ -598,12 +598,19 @@ pub struct Reference {
 
 /// What `gdalwarp` makes of a file with these options.
 pub fn gdalwarp(path: &Path, options: &[&str]) -> Reference {
-    let source = Dataset::open(path).unwrap();
+    gdalwarp_all(&[path], options)
+}
+
+/// What it makes of several files, of which each lies over those before it.
+pub fn gdalwarp_all(paths: &[&Path], options: &[&str]) -> Reference {
+    let opened: Vec<_> = (paths.iter())
+        .map(|path| Dataset::open(path).unwrap())
+        .collect();
     let folder = tempfile::tempdir().unwrap();
     let file = folder.path().join("warped.tif");
     let name = std::ffi::CString::new(file.to_str().unwrap()).unwrap();
     let options = gdal::cpl::CslStringList::from_iter(options.iter().copied());
-    let mut sources = [source.c_dataset()];
+    let mut sources: Vec<_> = opened.iter().map(Dataset::c_dataset).collect();
     // SAFETY: everything passed outlives the calls, and what they return is freed once.
     unsafe {
         let options = gdal_sys::GDALWarpAppOptionsNew(options.as_ptr(), std::ptr::null_mut());
@@ -611,7 +618,7 @@ pub fn gdalwarp(path: &Path, options: &[&str]) -> Reference {
         let warped = gdal_sys::GDALWarp(
             name.as_ptr(),
             std::ptr::null_mut(),
-            1,
+            sources.len() as _,
             sources.as_mut_ptr(),
             options,
             std::ptr::null_mut(),
@@ -632,6 +639,39 @@ pub fn gdalwarp(path: &Path, options: &[&str]) -> Reference {
         transform: warped.geo_transform().unwrap(),
         bands: (1..=warped.raster_count()).map(read).collect(),
     }
+}
+
+/// The first band of a file after `GDALFillNodata` has filled its gaps, from data up to this many pixels away.
+pub fn gdal_fill(path: &Path, reach: f64) -> Vec<f64> {
+    let folder = tempfile::tempdir().unwrap();
+    let copy = folder.path().join("filled.tif");
+    std::fs::copy(path, &copy).unwrap();
+    let dataset = Dataset::open_ex(
+        &copy,
+        DatasetOptions {
+            open_flags: GdalOpenFlags::GDAL_OF_UPDATE,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let band = dataset.rasterband(1).unwrap();
+    // SAFETY: the handle belongs to `band`, which outlives the call. Without a mask, that of the band is used.
+    let outcome = unsafe {
+        gdal_sys::GDALFillNodata(
+            band.c_rasterband(),
+            std::ptr::null_mut(),
+            reach,
+            0,
+            0,
+            std::ptr::null_mut(),
+            None,
+            std::ptr::null_mut(),
+        )
+    };
+    assert_eq!(outcome, gdal_sys::CPLErr::CE_None);
+    let size = band.size();
+    let pixels = band.read_as::<f64>((0, 0), size, size, None).unwrap();
+    pixels.data().to_vec()
 }
 
 /// Writes a Shapefile with one polygon for each of these outlines.
@@ -731,4 +771,71 @@ pub fn set_nodata(path: &Path, nodata: f64) {
     let mut band = dataset.rasterband(1).unwrap();
     band.set_no_data_value(Some(nodata)).unwrap();
     dataset.close().unwrap();
+}
+
+/// Writes a raster of 8-bit bands in UTM zone 31N, whose top left corner is at `corner` and whose pixels have this side.
+pub fn write_bytes(
+    path: &Path,
+    (width, height, bands): (usize, usize, usize),
+    corner: (f64, f64),
+    side: f64,
+    value: impl Fn(usize, usize, usize) -> u8,
+) {
+    let driver = DriverManager::get_driver_by_name("GTiff").unwrap();
+    let mut dataset = driver
+        .create_with_band_type::<u8, _>(path, width, height, bands)
+        .unwrap();
+    dataset
+        .set_spatial_ref(&SpatialRef::from_epsg(32631).unwrap())
+        .unwrap();
+    dataset
+        .set_geo_transform(&[corner.0, side, 0.0, corner.1, 0.0, -side])
+        .unwrap();
+    for number in 1..=bands {
+        let values = (0..height)
+            .flat_map(|y| (0..width).map(move |x| (x, y)))
+            .map(|(x, y)| value(x, y, number))
+            .collect();
+        let mut band = dataset.rasterband(number).unwrap();
+        let size = (width, height);
+        band.write((0, 0), size, &mut Buffer::new(size, values))
+            .unwrap();
+    }
+    dataset.close().unwrap();
+}
+
+/// Says where a raster without a position lies: in UTM zone 31N, with pixels of 10 metres.
+pub fn give_position(path: &Path) {
+    let mut dataset = Dataset::open_ex(
+        path,
+        DatasetOptions {
+            open_flags: GdalOpenFlags::GDAL_OF_UPDATE,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    place(&mut dataset, 10.0, -10.0);
+    dataset.close().unwrap();
+}
+
+/// Writes a copy of a raster as another kind of file, by GDAL's name for it.
+pub fn write_as(source: &Path, kind: &str, options: &[&str], path: &Path) {
+    let driver = DriverManager::get_driver_by_name(kind).unwrap();
+    let options = RasterCreationOptions::from_iter(options.iter().copied());
+    Dataset::open(source)
+        .unwrap()
+        .create_copy(&driver, path, &options)
+        .unwrap()
+        .close()
+        .unwrap();
+}
+
+/// Whether each pixel of the first band is seen, by its nodata value, a mask or an opacity band.
+pub fn visible(path: &Path) -> Vec<bool> {
+    let dataset = Dataset::open(path).unwrap();
+    let band = dataset.rasterband(1).unwrap();
+    let mask = band.open_mask_band().unwrap();
+    let size = mask.size();
+    let pixels = mask.read_as::<f64>((0, 0), size, size, None).unwrap();
+    pixels.data().iter().map(|&value| value > 0.0).collect()
 }

@@ -136,7 +136,7 @@ fn impossible_reads_are_errors() {
 }
 
 #[test]
-fn what_is_not_a_geotiff_is_named_in_the_error() {
+fn what_is_not_a_raster_is_named_in_the_error() {
     let folder = tempfile::tempdir().unwrap();
     let text = folder.path().join("notes.tif");
     fs::write(&text, "just some text").unwrap();
@@ -145,13 +145,9 @@ fn what_is_not_a_geotiff_is_named_in_the_error() {
         let error = Raster::open(path).err().unwrap().to_string();
         assert!(error.contains(&path.display().to_string()), "{error}");
     }
-    assert!(
-        Raster::open(&text)
-            .err()
-            .unwrap()
-            .to_string()
-            .ends_with("not a GeoTIFF file")
-    );
+    assert!(Raster::open(&text).err().unwrap().to_string().ends_with(
+        "not one of the kinds that can be opened: GeoTIFF, PNG, JPEG, ERDAS Imagine, ASCII grid"
+    ));
 }
 
 /// A file cut short anywhere is refused when opened, or when the missing pixels are read, and never read as if whole.

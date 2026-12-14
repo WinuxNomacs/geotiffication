@@ -91,6 +91,12 @@ impl Numbers {
         }
     }
 
+    /// The value that data needs least, to stand for pixels without data.
+    pub(crate) fn spare(self) -> f64 {
+        let (lowest, highest) = self.limits();
+        if lowest < 0.0 { lowest } else { highest }
+    }
+
     /// The nearest value that can be stored, and whether `value` lies between the limits.
     pub(crate) fn nearest(self, value: f64) -> (f64, bool) {
         let (lowest, highest) = self.limits();

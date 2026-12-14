@@ -1,22 +1,54 @@
 use std::error::Error;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use clap::error::ErrorKind;
 use clap::{Args, CommandFactory as _, ValueEnum};
 use geotiffication_core::{
-    Area, Compression, ConvertOptions, Crs, Cut, Fit, Layout, Numbers, Range, Raster, Resampling,
-    Shape, convert, preview,
+    Area, Compression, ConvertOptions, Crs, Cut, Fit, Joining, Layout, Numbers, Outlook, Range,
+    Raster, Resampling, Shape, convert, join, preview, preview_joined,
 };
 
 use crate::progress::Progress;
 
 #[derive(Args)]
 pub struct Arguments {
-    /// The GeoTIFF file to convert. It is only read
+    /// The file to convert. It is only read
     source: PathBuf,
     /// The file to write, ending in .tif or .tiff
     result: PathBuf,
+    #[command(flatten)]
+    changes: Changes,
+}
+
+/// Several files that become one.
+#[derive(Args)]
+pub struct Joined {
+    /// The files, two or more. They are only read
+    #[arg(required = true, num_args = 2..)]
+    sources: Vec<PathBuf>,
+    /// The file to write, ending in .tif or .tiff
+    result: PathBuf,
+    #[command(flatten)]
+    changes: Changes,
+}
+
+#[derive(Args)]
+pub struct Filled {
+    /// The file with gaps. It is only read
+    source: PathBuf,
+    /// The file to write, ending in .tif or .tiff
+    result: PathBuf,
+    /// How far data may lie from a gap, in pixels of the result
+    #[arg(long, value_name = "PIXELS", default_value_t = 100)]
+    distance: usize,
+    #[command(flatten)]
+    changes: Changes,
+}
+
+/// What the result is to be, for all commands that make one.
+#[derive(Args)]
+struct Changes {
     /// Keep only this area: west, south, east and north, in the coordinate system of the file
     #[arg(
         long,
@@ -157,7 +189,7 @@ fn wrong(message: &str) -> ! {
         .exit()
 }
 
-impl Arguments {
+impl Changes {
     fn compression(&self) -> Compression {
         if self.quality.is_some() && self.compression != Compress::Jpeg {
             wrong("--quality is for --compression jpeg");
@@ -211,50 +243,97 @@ impl Arguments {
             crs: self.area_crs.map(Crs::from_epsg).transpose()?,
         }))
     }
+
+    fn options(&self) -> Result<ConvertOptions, Box<dyn Error>> {
+        let (compression, fit) = (self.compression(), self.fit());
+        Ok(ConvertOptions {
+            cut: self.cut()?,
+            crs: self.crs.map(Crs::from_epsg).transpose()?,
+            pixel_size: self.pixel_size,
+            resampling: self.resampling.map(|resampling| match resampling {
+                Resample::Nearest => Resampling::Nearest,
+                Resample::Bilinear => Resampling::Bilinear,
+                Resample::Cubic => Resampling::Cubic,
+                Resample::Average => Resampling::Average,
+                Resample::MostCommon => Resampling::MostCommon,
+            }),
+            bands: self.bands.clone(),
+            fill_gaps: None,
+            numbers: self.numbers.map(|numbers| match numbers {
+                Kind::Uint8 => Numbers::UInt8,
+                Kind::Uint16 => Numbers::UInt16,
+                Kind::Int16 => Numbers::Int16,
+                Kind::Uint32 => Numbers::UInt32,
+                Kind::Int32 => Numbers::Int32,
+                Kind::Float32 => Numbers::Float32,
+                Kind::Float64 => Numbers::Float64,
+            }),
+            fit,
+            compression,
+            layout: match self.layout {
+                Arrange::Tiles => Layout::Tiles,
+                Arrange::Strips => Layout::Strips,
+                Arrange::Cog => Layout::CloudOptimized,
+            },
+            overwrite: self.overwrite,
+        })
+    }
 }
 
 pub fn run(arguments: &Arguments) -> Result<(), Box<dyn Error>> {
-    let (compression, fit) = (arguments.compression(), arguments.fit());
-    let source = Raster::open(&arguments.source)?;
+    let options = arguments.changes.options()?;
+    make(&arguments.source, &arguments.result, &options, "Converting")
+}
+
+pub fn fill(arguments: &Filled) -> Result<(), Box<dyn Error>> {
     let options = ConvertOptions {
-        cut: arguments.cut()?,
-        crs: arguments.crs.map(Crs::from_epsg).transpose()?,
-        pixel_size: arguments.pixel_size,
-        resampling: arguments.resampling.map(|resampling| match resampling {
-            Resample::Nearest => Resampling::Nearest,
-            Resample::Bilinear => Resampling::Bilinear,
-            Resample::Cubic => Resampling::Cubic,
-            Resample::Average => Resampling::Average,
-            Resample::MostCommon => Resampling::MostCommon,
-        }),
-        bands: arguments.bands.clone(),
-        numbers: arguments.numbers.map(|numbers| match numbers {
-            Kind::Uint8 => Numbers::UInt8,
-            Kind::Uint16 => Numbers::UInt16,
-            Kind::Int16 => Numbers::Int16,
-            Kind::Uint32 => Numbers::UInt32,
-            Kind::Int32 => Numbers::Int32,
-            Kind::Float32 => Numbers::Float32,
-            Kind::Float64 => Numbers::Float64,
-        }),
-        fit,
-        compression,
-        layout: match arguments.layout {
-            Arrange::Tiles => Layout::Tiles,
-            Arrange::Strips => Layout::Strips,
-            Arrange::Cog => Layout::CloudOptimized,
-        },
-        overwrite: arguments.overwrite,
+        fill_gaps: Some(arguments.distance),
+        ..arguments.changes.options()?
     };
-    let mut progress = Progress::new("Converting");
-    convert(&source, &arguments.result, &options, &mut |done| {
-        progress.update(done)
-    })?;
-    let accuracy = (options.crs.is_some())
-        .then(|| preview(&source, &options).ok()?.accuracy)
-        .flatten();
+    make(&arguments.source, &arguments.result, &options, "Filling")
+}
+
+fn make(
+    source: &Path,
+    result: &Path,
+    options: &ConvertOptions,
+    doing: &'static str,
+) -> Result<(), Box<dyn Error>> {
+    let source = Raster::open(source)?;
+    let mut progress = Progress::new(doing);
+    convert(&source, result, options, &mut |done| progress.update(done))?;
+    drop(progress);
+    if options.crs.is_some() {
+        warn_about(preview(&source, options));
+    }
+    Ok(())
+}
+
+pub fn join_files(arguments: &Joined, joining: Joining) -> Result<(), Box<dyn Error>> {
+    let options = arguments.changes.options()?;
+    let sources = (arguments.sources.iter())
+        .map(Raster::open)
+        .collect::<geotiffication_core::Result<Vec<_>>>()?;
+    let mut progress = Progress::new(match joining {
+        Joining::OnTop => "Merging",
+        Joining::AsBands => "Stacking",
+    });
+    join(
+        &sources,
+        joining,
+        &arguments.result,
+        &options,
+        &mut |done| progress.update(done),
+    )?;
+    drop(progress);
+    warn_about(preview_joined(&sources, joining, &options));
+    Ok(())
+}
+
+/// Says how far places can be off in a result that exists by now.
+fn warn_about(outlook: geotiffication_core::Result<Outlook>) {
+    let accuracy = outlook.ok().and_then(|outlook| outlook.accuracy);
     if let Some(accuracy) = accuracy.filter(|accuracy| !accuracy.is_exact()) {
         eprintln!("note: {accuracy}");
     }
-    Ok(())
 }
