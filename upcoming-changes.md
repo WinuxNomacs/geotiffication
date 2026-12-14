@@ -8,8 +8,7 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Up next**
 
-1. Convert and process files, part 3 (more tools and formats). Planned with the user,
-   [below](#next-convert-and-process-files). Parts 1 and 2 are done.
+1. A new name, "geotiffy". Plan [below](#plan-a-new-name), to be agreed with the user.
 
 **Then, up to the first release**
 
@@ -31,6 +30,11 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Done**
 
+- Convert, part 3 (2026-12-13): `merge`, `stack`, `fill` and `overviews`, the same in the window, and opening PNG, JPEG, ERDAS
+  Imagine and ASCII grid files. Code in `crates/core/src` (`sheets.rs`, `gaps.rs`, `compute.rs`, `convert.rs`),
+  `crates/gdal-src/build.rs`, `crates/geotiffication/src` (`convert.rs`, `overviews.rs`, `app/exporting.rs`), tests in
+  `crates/core/tests` (`joining.rs`, `formats.rs`), `crates/geotiffication/tests/command_line.rs` and
+  `crates/geotiffication/src/app/tests.rs`, results [below](#results-of-convert-part-3).
 - Convert, part 2 (2026-12-13): the correction grids of eight countries in the program, and how accurate a conversion is in the
   Export panel, `convert` and `info`. Code in `crates/gdal-src` (`build.rs`, `downloads.rs`, `border.*`) and
   `crates/core/src/accuracy.rs`, tests in `crates/core/tests/datums.rs`, `crates/geotiffication/tests/command_line.rs` and
@@ -137,7 +141,7 @@ UI.
 - Upstream's CI config does not cover 64-bit ARM Linux, so treat it as untested.
 - GEOS is LGPL, and linking it statically affects the program's licence. Leave it out unless a feature needs it.
 
-## Next: convert and process files
+## Done: convert and process files
 
 **Goal:** make a new file from one or several others: another area, coordinate system, pixel size, set of bands, kind of
 number or way of storing. Each tool is in the window and is also a command.
@@ -174,7 +178,7 @@ Part 2, coordinates (done):
 2. The grids, with their licences checked and their notices among the third-party ones.
 3. The form, the command and `info --json` say how accurate a conversion is, and when a grid that is missing would do better.
 
-Part 3, more tools and formats:
+Part 3, more tools and formats (done):
 
 1. Commands `merge` (several files into one, later ones on top), `stack` (files as bands), `fill` (gaps without data, up to a
    distance) and `overviews`, and the same in the window. In the window, merging follows the order of the layers.
@@ -265,6 +269,48 @@ Not checked: the Export panel and its dialogs in a real window on Linux.
   taken away. The window now ends the program without that step. The real window did not crash when it was closed 60 times at
   different moments, before that change, nor 32 times after it.
 
+### Results of convert, part 3
+
+2026-12-13:
+
+- Merge, stack, fill and convert share one path: every source is put on the grid of the result and read in parts. A merge in another
+  coordinate system matches `gdalwarp`, and filled gaps match `GDALFillNodata`.
+- Time and memory on Windows, 20 threads, reading the result back included. The tiles have 15,000 x 15,000 pixels with 3 bands of 8
+  bits. Other programs were running:
+
+  | Task | Time | Most memory |
+  |---|---|---|
+  | Merge 4 tiles to 29,500 x 29,500 pixels | 60 s | 849 MB |
+  | The same in Web Mercator | 116 s | 946 MB |
+  | Merge 2 tiles with pixels 4 times as wide | 15 s | 895 MB |
+  | Stack 2 tiles to 6 bands | 32 s | 806 MB |
+  | Merge 2 tiles that leave half of the area empty | 48 s | 854 MB |
+  | Fill gaps in that result up to 20 pixels | 56 s | 895 MB |
+  | Fill gaps in that result up to 1000 pixels | 144 s | 1,196 MB |
+
+- The program grows by 0.9 MB on Windows, the new tools included. The compiled code of the readers: JPEG 0.60 MB (in part there
+  already, for GeoTIFF files with JPEG inside), Imagine 0.38, PNG 0.33, ASCII grid 0.06.
+- GDAL 3.13.4 brings libpng 1.6.43, which has known security holes. The build puts libpng 1.6.59 (2026-09-29) in its place.
+  GDAL's development branch had 1.6.58.
+- **Faults found in GDAL's readers with damaged files,** repaired in our build (`repair_readers` in `crates/gdal-src/build.rs`). Both
+  are also in GDAL's development branch, seen on 2026-12-13, and are not reported yet:
+  - An ASCII grid that is cut short hangs the program: each line takes twice as long as the one before.
+  - An Imagine file whose list of blocks is damaged is read from memory that was never filled, so each run gives something else. An
+    uncompressed block beyond the end of the file is passed off as zeros.
+- A file that the system refuses to open (no permission, kept by another program, too many open files) was called the wrong kind of
+  file. Now the message says what the system says.
+- On Linux and macOS the program raises its own limit of open files, since a merge keeps all sources open: 60 files merge where
+  the limit was 40.
+
+Open points:
+
+- The pixels of a merge are not compared with the sources, also where nothing is resampled: only the blocks are read back. The
+  checksum in each Deflate block finds what went wrong while writing.
+- The user decides whether to report the two faults to GDAL.
+- A file with gaps that names no nodata value cannot be filled, and no command gives it one. That comes with editing.
+- ASCII grids: whole numbers of 2^31 or more are read as 32 bits, and text that is no number is read as 0.
+- Large PNG and JPEG files show slowly until their overviews are built.
+
 ### Checked before planning
 
 On 2026-12-13:
@@ -281,6 +327,45 @@ On 2026-12-13:
   for GeoJSON and Shapefile are in our build, those for PNG, JPEG, ERDAS Imagine and ASCII grid are switched off.
 - Clipping to a polygon with GDAL uses GEOS only to check that the polygon is valid (read in `gdalwarp_lib.cpp`). The engine
   already knows whether a drawn polygon crosses itself (`ruler.rs`).
+
+## Plan: a new name
+
+**Asked for by the user, 2026-12-13:** change the name "geotiffication" to "geotiffy", the repository included. It can be said
+"geo-tiffy", as in friendly to GeoTIFF, or "geotiff-eye" (-fy), as in making GeoTIFF easy. Both are right.
+
+**When:** right after convert, before Analysis. Nothing is released yet, so nobody has files or scripts to change, and every later
+phase adds more places that hold the name. After a release the Python package and the downloads would carry it too.
+
+**Steps, in this order:**
+
+1. Check that the name is free: crates.io, PyPI, GitHub, package lists of Linux and Windows, web domains, and registered
+   trademarks for software. If it is taken by something similar, ask the user before going on.
+2. On a branch, in one commit that only renames: the program, the packages `geotiffication` and `geotiffication-core`, the folder
+   `crates/geotiffication`, the window's title, the unfinished and temporary files (`geotiffication-unfinished-...`,
+   `geotiffication-overviews-...`), the address of the repository in `Cargo.toml`, the docs, the skill `check-window`, and the
+   names of the build container and its volume. About 170 places in 55 files.
+3. Files that exist already: a style file marks its version with `geotiffication_style`. New ones get `geotiffy_style`, and the
+   old mark is still read.
+4. `border.sql` names the program too. Changing it changes PROJ's database, so the build stops once and prints a new checksum.
+5. All tests on Windows and Linux, the real window, then merge and push.
+6. The repository on GitHub: rename it (`gh repo rename geotiffy`). GitHub redirects the old address, for the website and for git,
+   until a new repository takes the old name. Then change the address of `origin` in each clone.
+7. Last, the folder on this computer, between two sessions: Claude Code keeps its memory of a project by the path of the folder,
+   so that memory moves too. The first build in the new folder compiles GDAL again.
+
+**Decisions for the user:**
+
+- Whether to do it right after convert.
+- Whether the Cargo volume on Linux is renamed, which compiles everything there once more, or keeps its old name.
+- Whether Claude renames the repository on GitHub in step 6, or the user does.
+
+**What can go wrong:**
+
+| What | What happens |
+|---|---|
+| The name is taken | Nothing is changed yet, and the user decides |
+| A place is missed | A search for the old name runs at the end. Only the old mark in style files, its test and this file may hold it |
+| A clone still uses the old address | It works through GitHub's redirect |
 
 ## Done: styling
 
@@ -526,7 +611,7 @@ Still open:
 
 - The program carries egui's fonts and other libraries whose notices must ship with it (packaging).
 - PROJ can no longer read datum grids from disk, so conversions that need one (such as NAD27) can be less
-  accurate. Decided 2026-12-13: the common ones are built in ([plan](#next-convert-and-process-files)).
+  accurate. Decided 2026-12-13: the common ones are built in ([plan](#done-convert-and-process-files)).
 - Error messages inside the program hold source paths from the build machine. Release builds must not run in a folder
   with a personal name (packaging).
 
@@ -743,7 +828,7 @@ On 2026-12-13, with rasterio 1.5.2 on 20 threads, on a generated 40,000 x 40,000
 
 Each is planned in detail with the user before it is built.
 
-1. **Convert and process files.** Planned in detail [above](#next-convert-and-process-files).
+1. **A new name.** Planned [above](#plan-a-new-name).
 2. **Analysis.** Raster calculator with our own formula reader (muparser is the fallback), histogram, profile, terrain
    tools, contours, zonal statistics, reclassify, volumes, and removing small patches.
 3. **Editing with undo.** Pixel values, CRS, nodata, metadata, scale and offset. Saving replaces the file only after the
@@ -754,7 +839,7 @@ Each is planned in detail with the user before it is built.
 6. **Python SDK.** The core library is the Rust SDK already, with an API kept easy to wrap. This phase adds the
    Python package.
 7. **Packaging and first release.** Downloads, checksums, signing, the association with file types, third-party notices
-    and the release workflow. Signing can cost money, and workflows need the user's approval.
+    (also the sentence that the Independent JPEG Group asks for) and the release workflow. Signing can cost money, and workflows need the user's approval.
 8. **macOS.** Needs a Mac to check the app by hand.
 9. **Vector layers: viewing.**
 10. **Vector layers: editing and analysis.** Needs GEOS, which is LGPL and left out today, or a replacement. Decide
@@ -789,4 +874,4 @@ QGIS is GPL-2.0 and this program is MIT or Apache-2.0: follow its behaviour, but
 - 2026-12-13: styling: a Style panel on the right, one band opens in grey from 2% to 98%, and a style is kept beside the file
   only when the user saves it ([details](#done-styling)).
 - 2026-12-13: converting: one Export form on the right, the common datum grids built in, and JPEG and rounded heights offered
-  beside exact compression ([details](#next-convert-and-process-files)).
+  beside exact compression ([details](#done-convert-and-process-files)).
