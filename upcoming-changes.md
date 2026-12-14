@@ -8,7 +8,7 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Up next**
 
-1. Analysis ([plan](#analysis)): parts 1 and 2 are merged, part 3 is in its final checks, part 4 is drafted
+1. Analysis ([plan](#analysis)): parts 1 to 3 are merged, part 4 is in progress
 
 **In progress** (2026-12-14, kept current at every step)
 
@@ -16,8 +16,8 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 - [x] Part 3: 31 deliberate mistakes put into its code. The tests missed ten
 - [x] Part 3: tests for those ten. One of them changes nothing that can be seen
 - [x] Part 3: all 448 tests on Windows, the real window on Windows
-- [ ] Part 3: all tests in the Linux container, the window in WSL
-- [ ] Part 3: merged and pushed
+- [x] Part 3: all tests in the Linux container, the window in WSL
+- [x] Part 3: merged and pushed
 - [x] Part 4, zones and volumes: first draft of everything, not compiled yet, on the branch `phase-analysis-zones`
 - [ ] Part 4: compiles, tests pass
 - [ ] Part 4: deliberate mistakes, time and memory, `README.md` and `docs/`, the window on Windows and in WSL, the Linux container
