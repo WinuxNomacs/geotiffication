@@ -712,6 +712,23 @@ fn show_table(ui: &mut Ui, titles: &[&str], count: usize, row_of: impl Fn(usize)
         });
 }
 
+/// What is known about one thing, below each other.
+fn show_list(ui: &mut Ui, rows: &[(&str, String)]) {
+    let grid = egui::Grid::new("sum").num_columns(2).striped(true);
+    grid.show(ui, |ui| {
+        for (label, value) in rows {
+            ui.label(*label);
+            ui.label(value);
+            ui.end_row();
+        }
+    });
+}
+
+/// More digits than these say nothing about a mean.
+fn mean_text(value: f64) -> String {
+    number_text(format!("{value:.6e}").parse().unwrap_or(value))
+}
+
 fn with_name(value: f64, names: &HashMap<u64, &str>) -> String {
     let text = number_text(value);
     match names.get(&value.to_bits()) {
@@ -739,12 +756,35 @@ fn show_counted(ui: &mut Ui, counted: &Counted, names: &HashMap<u64, &str>) {
 }
 
 fn show_zoned(ui: &mut Ui, zoned: &Zoned, names: &HashMap<u64, &str>) {
+    if let [zone] = &zoned.zones[..] {
+        let mut rows = vec![
+            ("Pixels", zone.pixels.to_string()),
+            ("Area", area(zone.area, zoned.in_metres)),
+        ];
+        if zone.area_without_data > 0.0 {
+            let without = area(zone.area_without_data, zoned.in_metres);
+            rows.push(("Without data", without));
+        }
+        if let Some(values) = &zone.values {
+            rows.extend([
+                ("Mean", mean_text(values.mean)),
+                ("Lowest", number_text(values.lowest)),
+                ("Highest", number_text(values.highest)),
+                ("Standard deviation", mean_text(values.standard_deviation)),
+                ("Sum", number_text(zone.sum)),
+            ]);
+        }
+        if let Some(value) = zone.most_common {
+            rows.push(("Most common", number_text(value)));
+        }
+        return show_list(ui, &rows);
+    }
     let titles = ["Zone", "Pixels", "Area", "Mean", "Lowest", "Highest"];
     show_table(ui, &titles, zoned.zones.len(), |row| {
         let zone = &zoned.zones[row];
-        let value = |pick: fn(&Values) -> f64| {
+        let value = |pick: fn(&Values) -> f64, text: fn(f64) -> String| {
             let value = zone.values.as_ref().map(pick);
-            value.map_or_else(|| "no data".into(), number_text)
+            value.map_or_else(|| "no data".into(), text)
         };
         vec![
             match &zone.name {
@@ -753,17 +793,21 @@ fn show_zoned(ui: &mut Ui, zoned: &Zoned, names: &HashMap<u64, &str>) {
             },
             zone.pixels.to_string(),
             area(zone.area, zoned.in_metres),
-            value(|values| values.mean),
-            value(|values| values.lowest),
-            value(|values| values.highest),
+            value(|values| values.mean, mean_text),
+            value(|values| values.lowest, number_text),
+            value(|values| values.highest, number_text),
         ]
     });
 }
 
 fn show_volumes(ui: &mut Ui, found: &Volumes, unit: Option<&str>) {
-    let cubic = |volume: f64| match found.in_metres {
-        true => format!("{volume:.2} m³"),
-        false => format!("{volume:.2} cubic units"),
+    let cubic = |volume: f64| {
+        // Nobody knows a large one to the litre.
+        let decimals = if volume.abs() < 1e5 { 2 } else { 0 };
+        match found.in_metres {
+            true => format!("{volume:.decimals$} m³"),
+            false => format!("{volume:.decimals$} cubic units"),
+        }
     };
     if let [volume] = &found.volumes[..] {
         let mut rows = vec![
@@ -784,14 +828,7 @@ fn show_volumes(ui: &mut Ui, found: &Volumes, unit: Option<&str>) {
             };
             rows.push(("Base", base));
         }
-        let grid = egui::Grid::new("volume").num_columns(2).striped(true);
-        grid.show(ui, |ui| {
-            for (label, value) in rows {
-                ui.label(label);
-                ui.label(value);
-                ui.end_row();
-            }
-        });
+        show_list(ui, &rows);
     } else {
         let titles = ["Outline", "Above", "Below", "Net", "Area"];
         show_table(ui, &titles, found.volumes.len(), |row| {

@@ -15,8 +15,8 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 - [x] Part 3, terrain, colours and contours: built, checked, merged and pushed
 - [x] Part 4, zones and volumes: engine, commands, window and documentation written, all 467 tests pass on Windows, on the branch
   `phase-analysis-zones`
-- [ ] Part 4: time and memory on large files
-- [ ] Part 4: the real window on Windows
+- [x] Part 4: time and memory on large files, and its numbers against rasterio and numpy
+- [x] Part 4: the real window on Windows
 - [ ] Part 4: deliberate mistakes in its code, and tests for those that get past
 - [ ] Part 4: the Linux container, the window in WSL
 - [ ] Part 4: merged and pushed
@@ -295,6 +295,30 @@ UI.
 - After a Shapefile, GeoJSON or DXF file is written, it is read back and its lines are counted. Nothing in the tests makes GDAL lose a
   line, so only that this check passes is tested, not that it fails.
 - The window cannot show contours yet, so it says how many it wrote. That comes with vector layers.
+
+### Results of analysis, part 4
+
+2026-12-14:
+
+- Pixels, mean, standard deviation, lowest, highest and sum in three wavy outlines are those of rasterio 1.5.2 and numpy. Areas and
+  volumes are larger than theirs by as much as the ground is larger than its map: 0.08% there.
+- Volumes of cones, pits and blocks are those of geometry to 0.1%, on level ground and on a slope, and from heights in feet.
+- Time and memory on Windows, 20 threads, with 20,000 x 20,000 pixels in Deflate tiles. Other programs were running:
+
+  | Task | Time | Most memory |
+  |---|---|---|
+  | `zones`, 10,000 polygons | 9 s | 621 MB |
+  | `zones`, one outline with 50,000 corners | 8 s | 624 MB |
+  | `zones`, the classes of another file | 13 s | 674 MB |
+  | `volume --level` | 8 s | 610 MB |
+  | `volume --against` another surface | 15 s | 668 MB |
+  | `volume --base plane`, one outline that winds along 10 million pixels | 13 s | 1.2 GB |
+  | `volume --base plane`, 10,000 outlines | 16 s | 1.2 GB |
+
+- A base from an outline reads the file twice: first the heights along the outline, then those inside. All outlines together may be
+  10 million pixels long.
+- A pixel belongs to an outline when its middle lies inside, as everywhere in the program. Counting cut pixels by their share would
+  need GEOS, or our own code for it.
 
 ### Checked before planning
 

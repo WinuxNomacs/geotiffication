@@ -2496,6 +2496,16 @@ fn a_volume_is_measured_inside_a_drawn_outline() {
     let plane = geotiffy_core::Base::Rim(geotiffy_core::Rim::Plane);
     assert_eq!(saved(&mut window, "plane.csv"), measure(plane));
 
+    // The same outline can be a zone.
+    choose(&mut window, "Tool:", "Zones");
+    choose(&mut window, "Zones:", "A drawn outline");
+    click(&mut window, "Sum up");
+    wait(&mut window, "the numbers", is_quiet);
+    for label in ["Pixels", "Mean", "Standard deviation", "Sum"] {
+        window.get_by_label(label);
+    }
+    choose(&mut window, "Tool:", "Volume");
+
     choose(&mut window, "Base:", "Typed height");
     window.get_by_label("Type the height of the base");
     assert!(!is_enabled(&window, "Measure"));
