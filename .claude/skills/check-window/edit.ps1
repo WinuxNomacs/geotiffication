@@ -1,0 +1,22 @@
+# Changes pixels in the real window, takes that back, saves it, and closes the window with an edit that is not saved. Works on a copy
+# of the file in $Out. Captures each step. Run from the repository root.
+param([Parameter(Mandatory)][string]$Out, [Parameter(Mandatory)][string]$File)
+$copy=Join-Path (Resolve-Path $Out) 'edited.tif'; Copy-Item $File $copy -Force; $File=$copy
+. (Join-Path $PSScriptRoot 'drive-window.ps1')
+$hash={ (Get-FileHash $copy).Hash }; $before=& $hash
+try {
+  Start-Sleep -Seconds 2
+  Press 'More for edited'; Press 'Edit'; Start-Sleep 1; [Shot]::Save($h,"$Out\edit.png")
+  Click 900 600; Enter-Number 'Value:' '400'; Press 'Change the pixels'; Start-Sleep 1; [Shot]::Save($h,"$Out\edit-pixel.png")
+  Choose 'Change:' 'A drawn outline'; Click 800 450; Click 1200 450; Click 1200 750; [Shot]::Click($h,800,750); [Shot]::Click($h,800,750); Start-Sleep 1
+  Choose 'They get:' 'No data'; Press 'Change the pixels'; Start-Sleep 1; [Shot]::Save($h,"$Out\edit-outline.png")
+  Press 'Undo'; Start-Sleep 1; [Shot]::Save($h,"$Out\edit-undone.png"); Press 'Redo'; Start-Sleep 1
+  "file untouched before saving: $((& $hash) -eq $before)"
+  Press 'Keep the old file'; Press 'Save'; Start-Sleep -Seconds 2; [Shot]::Save($h,"$Out\edit-saved.png")
+  "file changed by saving: $((& $hash) -ne $before), old file kept: $(Test-Path "$Out\edited.old.tif")"
+  Press 'Undo'; Start-Sleep 1; $p.CloseMainWindow()|Out-Null; Start-Sleep 2
+  "window asks before it closes: $(-not $p.HasExited)"; [Shot]::Save($h,"$Out\edit-question.png")
+  $saved=& $hash; Press 'Close without saving'; $null=$p.WaitForExit(6000); "file as it was saved: $((& $hash) -eq $saved)"
+} catch { "FAILED: $_"; [Shot]::Save($h,"$Out\failed.png") } finally {
+  if($p.HasExited){ 'exit code 0x{0:X}' -f $p.ExitCode } else { Stop-It }
+}

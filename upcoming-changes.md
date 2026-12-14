@@ -19,7 +19,10 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
   - [x] The panel: pixels, undo and redo
   - [x] What the file says about itself
   - [x] Saving, and the questions about unsaved edits
-  - [ ] README, the skill `check-window`, the real window on Windows and Linux, deliberate mistakes, results
+  - [x] README, the skill `check-window`, the real window on Windows
+  - [ ] The tests and the real window on Linux
+  - [ ] Deliberate mistakes, each noticed by a test
+  - [ ] Time and memory on a large file, results
 - [ ] Part 3: filling, raising, smoothing and the brush
 
 **Then, up to the first release**

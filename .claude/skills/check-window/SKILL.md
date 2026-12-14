@@ -18,6 +18,7 @@ uv run --no-project --with rasterio==1.5.2 python -I .claude/skills/check-window
 powershell -NoProfile -ExecutionPolicy Bypass -File .claude/skills/check-window/check-windows.ps1 -Out "$out\view.png" -File "$out\hills.tif"
 powershell -NoProfile -ExecutionPolicy Bypass -File .claude/skills/check-window/check-windows.ps1 -Out "$out\empty.png"
 powershell -NoProfile -ExecutionPolicy Bypass -File .claude/skills/check-window/press-buttons.ps1 -Out $out -File "$out\hills.tif"
+powershell -NoProfile -ExecutionPolicy Bypass -File .claude/skills/check-window/edit.ps1 -Out $out -File "$out\hills.tif"
 ```
 
 Expect `console windows: none` and `exit code 0x0`. `0xC0000005` is a crash: the Application event log names the module.
@@ -36,6 +37,11 @@ saves a picture (`saved.png`, see-through around the hills) and opens the file d
 "lines.dxf exists: True", "shade.tif exists: True",
 "style saved elsewhere: True", "exported.tif exists: True", "saved.png exists: True" and
 "dialog: Open files", and "Results" floating at the end (`after.png`).
+
+`edit.ps1` edits a copy of the hills, `edited.tif`, in the panel "Edit" (`edit.png`): it gives one pixel the value 400 (`edit-pixel.png`), takes
+the data out of a drawn triangle, through which the grid shows (`edit-outline.png`), undoes that (`edit-undone.png`) and does it again, saves it with the old file
+kept (`edit-saved.png`), undoes it once more and closes the window, which then asks (`edit-question.png`). Expect "True" in all of its lines.
+After a failure, `failed.png` shows the window as it was. Both scripts share `drive-window.ps1`, which starts the program and presses its buttons.
 
 ## Linux
 
