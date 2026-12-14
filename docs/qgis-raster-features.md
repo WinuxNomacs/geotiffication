@@ -28,7 +28,7 @@ yet, and the Rust `gdal` crate does not offer them: reaching them takes a small 
 | Identify: the value of every band at a click | First | GDAL | |
 | Measure length and area | First | Ours | On the ellipsoid, as QGIS does |
 | Layer information: size, type, CRS, bands, metadata | First | GDAL | `info` does this already |
-| Histogram | First | GDAL | |
+| Histogram | First | Ours | |
 | Elevation profile along a line | First | Ours | |
 | Save the view as an image | First | Ours | |
 | Measure bearings and angles | Later | Ours | |
@@ -99,13 +99,13 @@ yet, and the Rust `gdal` crate does not offer them: reaching them takes a small 
 |---|---|---|---|
 | Raster calculator | First | Ours | With our own formula reader, see below |
 | Statistics, unique values with counts and areas | First | Ours | |
-| Hillshade, slope, aspect | First | GDAL | |
-| Ruggedness, roughness, topographic position | First | GDAL | |
-| Colour relief | First | GDAL | |
-| Contour lines to a file | First | GDAL | Shown on the map once vector layers exist |
-| Zonal statistics, zones from a raster or polygon file | First | GDAL | Counting partly covered cells exactly would need GEOS |
-| Reclassify by table, rescale, round | First | GDAL | Rounding through the calculator |
-| Volume above or below a level | First | Ours | Common in drone work |
+| Hillshade, slope, aspect | First | Ours | From the code of the relief style, which knows the size of a pixel on the ground in each row |
+| Ruggedness, roughness, topographic position | First | Ours | |
+| Colour relief | First | Ours | The style of a layer, written as a file |
+| Contour lines to a file | First | GDAL | GeoJSON, Shapefile and DXF. Shown on the map once vector layers exist |
+| Zonal statistics, zones from a raster or polygon file | First | Ours | Counting partly covered cells exactly would need GEOS |
+| Reclassify by table, rescale, round | First | Ours | Rescaling and rounding through the calculator |
+| Volume above or below a level | First | Ours | Common in drone work. Also against the heights along an outline, or a second raster |
 | Remove small patches (sieve) | First | GDAL | |
 | Distance to cells (proximity) | Later | GDAL | |
 | Raster to polygons | Later | GDAL | |
@@ -151,8 +151,8 @@ Made by the user, 2026-12-12:
 2. **Basemaps:** sooner than the remote files phase. Read as: one map tile layer in the first release, other services later.
 3. **Formula reader for the raster calculator:** our own, in Rust, with muparser as the fallback.
 
-Still open, for when the calculator is planned: whether `min`, `max` and the other functions skip missing values or
-return them (see below).
+Made on 2026-12-14: `min`, `max` and all other functions of the calculator give no data when one of their values is missing, as in
+QGIS. `ifmissing` replaces missing values.
 
 ### Formula readers, checked and measured 2026-12-12
 
@@ -181,7 +181,6 @@ Why our own:
 What it costs: we also read the input in blocks and write the output, which safe editing and volumes need anyway.
 
 Found by comparing 1,200 random formulas with muparser: 4 differed. The two examined came from `min` and `max`, where
-Rust skips a missing value (NaN) and muparser returns it. Decide the rule for nodata on purpose, and test it against
-GDAL.
+Rust skips a missing value (NaN) and muparser returns it. Decided since: ours returns it too.
 
 If muparser is used after all, 2.3.5 will do. Its one wrong result seen here is `0.5&&1` giving 0, fixed in 2.4.0.
