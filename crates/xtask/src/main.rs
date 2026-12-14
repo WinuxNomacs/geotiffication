@@ -2,20 +2,18 @@ use std::path::Path;
 use std::process::{Command, ExitCode};
 use std::{env, fs};
 
-mod archive {
-    include!("../../gdal-src/archive.rs");
-}
+#[path = "../../gdal-src/downloads.rs"]
+mod downloads;
+
+use downloads::Download;
 
 fn main() -> ExitCode {
     let result = match env::args().nth(1).as_deref() {
-        Some("fetch") => fetch(),
-        _ => Err("usage: cargo xtask fetch    download the GDAL source archive".into()),
+        Some("fetch") => fetch_all(),
+        _ => Err("usage: cargo xtask fetch    download what is built into the program".into()),
     };
     match result {
-        Ok(message) => {
-            println!("{message}");
-            ExitCode::SUCCESS
-        }
+        Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             eprintln!("{message}");
             ExitCode::FAILURE
@@ -23,21 +21,29 @@ fn main() -> ExitCode {
     }
 }
 
-/// Downloads the GDAL archive unless a good copy is already there. A failed or wrong download leaves nothing behind.
-fn fetch() -> Result<String, String> {
+fn fetch_all() -> Result<(), String> {
+    for download in [downloads::gdal(), downloads::proj()]
+        .into_iter()
+        .chain(downloads::grids())
+    {
+        println!("{}", fetch(&download)?);
+    }
+    Ok(())
+}
+
+/// Downloads a file unless a good copy is already there. A failed or wrong download leaves nothing behind.
+fn fetch(download: &Download) -> Result<String, String> {
+    let Download { path, url, .. } = download;
     let target = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
-        .join(archive::path());
-    if fs::read(&target).is_ok_and(|bytes| archive::is_genuine(&bytes)) {
-        return Ok(format!("{} is already here", archive::path()));
+        .join(path);
+    if fs::read(&target).is_ok_and(|bytes| download.is_genuine(&bytes)) {
+        return Ok(format!("{path} is already here"));
     }
     let folder = target.parent().expect("a file has a folder");
     fs::create_dir_all(folder)
         .map_err(|error| format!("cannot create {}: {error}", folder.display()))?;
 
-    let version = archive::VERSION;
-    let url =
-        format!("https://github.com/OSGeo/gdal/releases/download/v{version}/gdal-{version}.tar.gz");
     let partial = target.with_extension("part");
     let status = Command::new("curl")
         .args([
@@ -58,12 +64,12 @@ fn fetch() -> Result<String, String> {
             "--output",
         ])
         .arg(&partial)
-        .arg(&url)
+        .arg(url)
         .status()
         .map_err(|error| format!("cannot run curl: {error}"))?;
     let outcome = if !status.success() {
         Err(format!("cannot download {url}"))
-    } else if !fs::read(&partial).is_ok_and(|bytes| archive::is_genuine(&bytes)) {
+    } else if !fs::read(&partial).is_ok_and(|bytes| download.is_genuine(&bytes)) {
         Err(format!("{url} does not have the expected checksum"))
     } else {
         fs::rename(&partial, &target)
@@ -72,5 +78,5 @@ fn fetch() -> Result<String, String> {
     if outcome.is_err() {
         let _ = fs::remove_file(&partial);
     }
-    outcome.map(|()| format!("downloaded {}", archive::path()))
+    outcome.map(|()| format!("downloaded {path}"))
 }

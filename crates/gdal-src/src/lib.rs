@@ -4,5 +4,4 @@
 extern crate libdeflate_sys;
 extern crate libsqlite3_sys;
 extern crate link_cplusplus;
-extern crate proj_sys;
 extern crate zstd_sys;

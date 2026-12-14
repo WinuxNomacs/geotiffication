@@ -18,6 +18,7 @@ pub fn run(file: &Path, json: bool) -> Result<(), Box<dyn Error>> {
 
 /// The names are documented in docs/command-line.md: scripts depend on them.
 fn as_json(info: &RasterInfo) -> Value {
+    let accuracy = info.accuracy_of_centre();
     let bands: Vec<Value> = info
         .bands
         .iter()
@@ -50,6 +51,10 @@ fn as_json(info: &RasterInfo) -> Value {
             "centre": place.centre.map(|(longitude, latitude)| json!({
                 "longitude": number(longitude),
                 "latitude": number(latitude),
+                "accuracy": accuracy.as_ref().and_then(|accuracy| accuracy.metres),
+                "missing_grid": (accuracy.as_ref())
+                    .and_then(|accuracy| accuracy.missing.as_ref())
+                    .map(|grid| json!({ "name": grid.name, "accuracy": grid.metres })),
             })),
         })),
         "bands": bands,
@@ -97,6 +102,9 @@ fn describe(info: &RasterInfo) -> String {
                 "Centre",
                 format!("longitude {longitude:.6}, latitude {latitude:.6}"),
             );
+            if let Some(accuracy) = info.accuracy_of_centre().filter(|it| !it.is_exact()) {
+                line("", accuracy.to_string());
+            }
         }
     }
     for (index, band) in info.bands.iter().enumerate() {

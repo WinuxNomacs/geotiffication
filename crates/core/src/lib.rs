@@ -2,6 +2,7 @@
 //!
 //! GDAL is an implementation detail: none of its types appear in this crate's public API.
 
+mod accuracy;
 mod classes;
 mod compute;
 mod convert;
@@ -31,6 +32,7 @@ mod style;
 mod style_file;
 mod translate;
 
+pub use accuracy::{Accuracy, MissingGrid, accuracy};
 pub use classes::{Class, Classes, MOST_CLASSES, MOST_VALUES, Split, UniqueValue, UniqueValues};
 pub use convert::{
     Compression, ConvertOptions, Fit, Layout, Outlook, Resampling, convert, preview,

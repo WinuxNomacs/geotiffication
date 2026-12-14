@@ -60,6 +60,10 @@ fn info_gives_scripts_the_same_facts_as_json() {
     let centre = found["placement"]["centre"].take();
     assert!((centre["longitude"].as_f64().unwrap() - 3.019_029).abs() < 1e-6);
     assert!((centre["latitude"].as_f64().unwrap() - 44.991_443).abs() < 1e-6);
+    assert_eq!(
+        (&centre["accuracy"], &centre["missing_grid"]),
+        (&json!(0.0), &json!(null))
+    );
     let expected = json!({
         "file": path.display().to_string(),
         "file_size": fs::metadata(&path).unwrap().len(),
@@ -317,6 +321,41 @@ fn convert_changes_the_area_grid_bands_and_numbers() {
         assert_eq!(output.status.code(), Some(code), "{options}: {errors}");
         assert!(errors.contains(reason), "{options}: {errors}");
     }
+}
+
+#[test]
+fn info_and_convert_say_how_accurate_a_change_of_datum_is() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("brazil.tif");
+    // SAD69, whose grid is not built in. The figures are those of the EPSG register.
+    test_files::write_hills(&path, 4618, (-50.0, -20.0), (0.0001, -0.0001));
+    let about: Value = serde_json::from_str(&stdout(&run(&["info", "--json"], &path))).unwrap();
+    let centre = &about["placement"]["centre"];
+    let grid = json!({ "name": "br_ibge_SAD69_003.tif", "accuracy": 2.0 });
+    assert_eq!(
+        (&centre["accuracy"], &centre["missing_grid"]),
+        (&json!(5.0), &grid)
+    );
+    let said = "Places can be off by about 5 m. With the correction grid br_ibge_SAD69_003.tif, which this program does not have, it would be about 2 m.";
+    assert!(stdout(&run(&["info"], &path)).contains(said));
+
+    let result = folder.path().join("result.tif");
+    let convert = |crs: &str| {
+        let mut command = geotiffication();
+        command.arg("convert").args([&path, &result]);
+        let output = command
+            .args(["--overwrite", "--crs", crs])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0));
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .trim_end()
+            .to_owned()
+    };
+    assert_eq!(convert("4326"), format!("note: {said}"));
+    // Within the same datum.
+    assert_eq!(convert("29192"), "");
 }
 
 fn unfinished(folder: &Path) -> Option<PathBuf> {

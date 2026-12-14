@@ -5,6 +5,7 @@ use std::path::Path;
 use gdal::raster::RasterBand;
 use gdal::{Dataset, Metadata};
 
+use crate::accuracy::{Accuracy, accuracy};
 use crate::compute::{Computed, Marking};
 use crate::crs::{Conversion, Crs};
 use crate::cut::{Cut, Fill, Polygon, Shape};
@@ -121,7 +122,7 @@ pub struct ConvertOptions {
 }
 
 /// What a conversion will make, known before it starts.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Outlook {
     pub width: usize,
     pub height: usize,
@@ -132,6 +133,8 @@ pub struct Outlook {
     pub bytes: u64,
     /// How new pixels are found. `None` when they are those of the source.
     pub resampling: Option<Resampling>,
+    /// How accurate the change of coordinate system is in the middle of the result. `None` without such a change.
+    pub accuracy: Option<Accuracy>,
 }
 
 /// The part of the work that is writing. The rest is checking the result.
@@ -145,7 +148,14 @@ const MOST_COMPRESSED: u64 = 100;
 
 /// What [`convert`] would make with these options. Reads none or few of the pixels.
 pub fn preview(source: &Raster, options: &ConvertOptions) -> Result<Outlook> {
-    Ok(Plan::new(source, options)?.outlook())
+    let plan = Plan::new(source, options)?;
+    let mut outlook = plan.outlook();
+    if let (Some(old), Some(new)) = (&source.info().crs, &options.crs) {
+        let middle = (outlook.width as f64 / 2.0, outlook.height as f64 / 2.0);
+        outlook.accuracy = (plan.transform)
+            .and_then(|transform| accuracy(new, old, Affine(transform).apply(middle)).ok());
+    }
+    Ok(outlook)
 }
 
 /// Writes a new file made from `source`, and checks it before it takes its name. Where the pixels are only stored in
@@ -457,6 +467,7 @@ impl<'a> Plan<'a> {
                 .saturating_mul(height as u64)
                 .saturating_mul(self.pixel_bytes as u64),
             resampling: self.resampling,
+            accuracy: None,
         }
     }
 

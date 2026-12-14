@@ -8,6 +8,7 @@ use gdal::errors::GdalError;
 use gdal::raster::{RasterBand, ResampleAlg};
 use gdal::{Dataset, DatasetOptions, GdalOpenFlags, Metadata};
 
+use crate::accuracy::{Accuracy, accuracy};
 use crate::crs::{self, Crs};
 use crate::engine;
 use crate::error::{Error, Result, printable};
@@ -80,6 +81,19 @@ impl BandInfo {
     /// Each pixel is a number with an imaginary part, as in some radar images.
     pub fn is_complex(&self) -> bool {
         self.data_type.starts_with('C')
+    }
+}
+
+impl RasterInfo {
+    /// How accurate the longitude and latitude of its centre are. `None` when it has none.
+    pub fn accuracy_of_centre(&self) -> Option<Accuracy> {
+        let place = self.placement?;
+        place.centre?;
+        let centre = (
+            f64::midpoint(place.west, place.east),
+            f64::midpoint(place.south, place.north),
+        );
+        accuracy(self.crs.as_ref()?, &Crs::from_epsg(4326).ok()?, centre).ok()
     }
 }
 

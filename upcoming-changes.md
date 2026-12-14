@@ -8,8 +8,8 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Up next**
 
-1. Convert and process files, parts 2 (coordinates) and 3 (more tools and formats). Planned with the user,
-   [below](#next-convert-and-process-files). Part 1 is done.
+1. Convert and process files, part 3 (more tools and formats). Planned with the user,
+   [below](#next-convert-and-process-files). Parts 1 and 2 are done.
 
 **Then, up to the first release**
 
@@ -31,6 +31,10 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Done**
 
+- Convert, part 2 (2026-12-13): the correction grids of eight countries in the program, and how accurate a conversion is in the
+  Export panel, `convert` and `info`. Code in `crates/gdal-src` (`build.rs`, `downloads.rs`, `border.*`) and
+  `crates/core/src/accuracy.rs`, tests in `crates/core/tests/datums.rs`, `crates/geotiffication/tests/command_line.rs` and
+  `crates/geotiffication/src/app/tests.rs`, results [below](#results-of-convert-part-2).
 - Convert, part 1 (2026-12-13): the Export panel, and `convert` with an area, polygons, coordinate system, pixel size, bands,
   kind of number, JPEG and LERC. Code in `crates/core/src` (`convert.rs`, `compute.rs`, `cut.rs`, `numbers.rs`,
   `translate.rs`), `crates/geotiffication/src/app/exporting.rs` and `crates/geotiffication/src/convert.rs`, tests beside them, in
@@ -163,7 +167,7 @@ Part 1, export (done):
 5. JPEG and LERC. JPEG cannot hold an opacity band, so transparency goes into a mask without loss.
 6. The form shows the size of the result before it starts. Progress, a stop button, and the result added as a layer.
 
-Part 2, coordinates:
+Part 2, coordinates (done):
 
 1. Trial: PROJ can embed grids from a folder (`EMBED_RESOURCE_DIRECTORY`), but reads these files only with libtiff, which our
    build of it leaves out. Try that, and the older grid formats that need no libtiff.
@@ -226,6 +230,40 @@ Each row gets a test that makes it happen.
   fills up, the export fails and leaves nothing behind.
 
 Not checked: the Export panel and its dialogs in a real window on Linux.
+
+### Results of convert, part 2
+
+2026-12-13:
+
+- The grids are in the program, which grows from 52 to 67 MB on Windows. PROJ is built here now, as part of `gdal-src`, since
+  `proj-sys` cannot embed grids. It reads them with the libtiff that is part of GDAL. The older grid formats, which need no
+  libtiff, would take 29 MB instead of 15.
+- In the trial, 23 conversions in all eight countries gave the positions of pyproj 3.8.0 with the same grids, to 0.1 mm.
+- **PROJ uses the wrong country's grid near the borders of the USA.** It chooses by the rectangle around a method's area and its
+  stated accuracy. For NAD27 to WGS 84 the Canadian grid is chosen down to 40 degrees north: New York is 7.9 m off, Boston 6.1 m,
+  Chicago 6.0 m. For NAD83 the American one is chosen in southern Canada: Toronto is 1.5 m off. A Cuban method reaches
+  up to Miami, 5.5 m off. Any program with these grids and PROJ's own choice does the same.
+- Corrected in the build (`border.rs`, `border.sql`): the American grids have no values in Canada, except where a place in the USA
+  needs them, and come first elsewhere. Checked at 28,104 places in both countries against each country's own grid:
+
+  | NAD27 to | Places | More than 1 m off before | Now |
+  |---|---|---|---|
+  | WGS 84 | USA, 12,185 | 1,849 | 0 |
+  | WGS 84 | Canada, 15,919 | 0 | 70 |
+  | NAD83 | USA, 12,185 | 0 | 0 |
+  | NAD83 | Canada, 15,919 | 2,180 | 70 |
+
+  The 70 are at most 56 km from the border, half of them within 12 km. 56 lie beside Alaska, where the two grids differ by up to
+  28 m.
+- Left out: the grid for AGD84 in Australia, 5.9 MB for 0.1 to 0.5 m. The program names it when such a file is converted to GDA94.
+- The accuracy is what the EPSG register says about the method that PROJ uses in the middle of the result, 1.9 m instead of
+  its 5.0 m for NAD27 to WGS 84 in the USA. A grid that is missing is named when it would make the result more than twice as
+  accurate.
+- Converting back from NAD83 or WGS 84 is up to 9 m off at a few places in Alaska: the American method itself jumps between
+  neighbouring nodes there. PROJ without changes does the same.
+- A test crashed at its end in half of its runs, because a thread was still reading while the global data of GDAL and PROJ was
+  taken away. The window now ends the program without that step. The real window did not crash when it was closed 60 times at
+  different moments, before that change, nor 32 times after it.
 
 ### Checked before planning
 
