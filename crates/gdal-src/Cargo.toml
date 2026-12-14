@@ -2,7 +2,7 @@
 # Takes the place of the crates.io package of the same name, through [patch.crates-io] in the workspace: the `gdal-sys`
 # crate asks for `gdal-src` 0.3 when its "bundled" feature is on.
 name = "gdal-src"
-description = "Builds the official GDAL release statically, with only what geotiffication needs"
+description = "Builds the official releases of GDAL and PROJ statically, with only what geotiffication needs"
 version = "0.3.100"
 edition.workspace = true
 rust-version.workspace = true
@@ -14,8 +14,7 @@ links = "gdal_src"
 [dependencies]
 # "nothing": this repository chooses how the C++ runtime is linked (.cargo/config.toml, and build.rs for macOS).
 link-cplusplus = { version = "=1.0.12", features = ["nothing"] }
-proj-sys = { version = "=0.28.0", features = ["bundled_proj"] }
-# Versions before 0.39 contain the SQLite of RUSTSEC-2026-0459. "bundled" also makes PROJ link it statically.
+# Versions before 0.39 contain the SQLite of RUSTSEC-2026-0459. PROJ keeps its database in it.
 libsqlite3-sys = { version = "=0.40.0", features = ["bundled"] }
 # Decodes and writes Deflate, the most common compression, much faster than the zlib inside GDAL.
 libdeflate-sys = "=1.26.1"

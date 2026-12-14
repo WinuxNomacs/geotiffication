@@ -1446,7 +1446,6 @@ dependencies = [
  "libdeflate-sys",
  "libsqlite3-sys",
  "link-cplusplus",
- "proj-sys",
  "sha2",
  "tar",
  "zstd-sys",
@@ -2937,20 +2936,6 @@ name = "profiling"
 version = "1.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
-
-[[package]]
-name = "proj-sys"
-version = "0.28.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bd52812892260c5a5ba7ce726b1b672f62ff3bef3a27c99141359807c8c5ad70"
-dependencies = [
- "cmake",
- "flate2",
- "libsqlite3-sys",
- "link-cplusplus",
- "pkg-config",
- "tar",
-]
 
 [[package]]
 name = "pxfm"

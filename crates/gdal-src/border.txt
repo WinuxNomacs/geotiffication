@@ -1,0 +1,74 @@
+# Nodes of the American NAD27 grids that lie in Canada and that no place in the USA needs, written by border.py.
+# Each line: the grid, the row from the north, and the columns from the west. border.rs takes their values out.
+conus 0: 1-232
+conus 1: 0-0 5-231
+conus 2: 0-1 3-3 5-117 123-231
+conus 3: 0-3 123-227
+conus 4: 0-4 130-225 232-236
+conus 5: 4-5 132-145 147-148 155-223 229-236
+conus 6: 139-143 156-222 227-236
+conus 7: 156-219 221-221 224-236
+conus 8: 157-220 223-232 234-234
+conus 9: 157-157 161-220 226-236
+conus 10: 161-219 230-236
+conus 11: 162-217 219-219 231-236
+conus 12: 162-216 218-218 231-236
+conus 13: 166-217 231-236
+conus 14: 166-217 231-236
+conus 15: 168-208 210-217 231-236
+conus 16: 174-215 232-236
+conus 17: 170-173 178-215 232-236
+conus 18: 173-173 179-202 204-212 233-236
+conus 19: 174-174 180-197 234-236
+conus 20: 175-175 181-195
+conus 21: 175-176 180-194
+conus 22: 175-193
+conus 23: 174-193 236-236
+conus 24: 174-188 190-191 236-236
+conus 25: 174-183 236-236
+conus 26: 174-181
+conus 27: 173-181
+conus 28: 172-181
+conus 29: 172-178
+conus 30: 172-173
+conus 32: 170-170
+alaska 5: 120-120
+alaska 6: 114-116 120-120
+alaska 7: 96-97 108-108 111-111 115-120
+alaska 8: 96-101 105-109 111-120
+alaska 9: 96-120
+alaska 10: 96-120
+alaska 11: 96-120
+alaska 12: 96-120
+alaska 13: 96-120
+alaska 14: 96-120
+alaska 15: 96-120
+alaska 16: 96-120
+alaska 17: 96-120
+alaska 18: 96-120
+alaska 19: 96-120
+alaska 20: 96-120
+alaska 21: 96-120
+alaska 22: 96-120
+alaska 23: 96-120
+alaska 24: 100-120
+alaska 25: 101-103 107-120
+alaska 26: 109-120
+alaska 27: 110-120
+alaska 28: 111-120
+alaska 29: 112-120
+alaska 30: 113-120
+alaska 31: 114-120
+alaska 32: 117-120
+alaska 33: 118-120
+alaska 34: 118-120
+alaska 35: 118-120
+alaska 36: 118-120
+alaska 37: 118-120
+alaska 38: 115-120
+alaska 39: 111-112 118-120
+alaska 40: 112-112 118-120
+alaska 41: 113-113 118-120
+alaska 42: 120-120
+alaska 43: 120-120
+alaska 45: 120-120
