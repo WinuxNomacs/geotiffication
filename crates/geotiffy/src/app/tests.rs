@@ -2429,6 +2429,27 @@ fn zones_are_the_polygons_of_a_file_or_the_values_of_a_layer() {
     wait(&mut window, "the polygons", is_quiet);
     window.get_by_label("areas.geojson");
     choose(&mut window, "Names:", "field");
+    // Another file may not have that column.
+    let other = folder.path().join("other.geojson");
+    fs::write(
+        &other,
+        fs::read_to_string(&areas)
+            .unwrap()
+            .replace("field\"", "owner\""),
+    )
+    .unwrap();
+    for (file, names) in [(&other, "Their numbers"), (&areas, "field")] {
+        let polygons = Polygons::load(file).unwrap();
+        app(&mut window).analysing.summing.use_polygons(polygons);
+        window.run_steps(2);
+        let list = window.get_by_role_and_label(egui::Role::ComboBox, "Names:");
+        assert_eq!(
+            list.accesskit_node().value().as_deref(),
+            Some("Their numbers"),
+            "{names}"
+        );
+        choose(&mut window, "Names:", names);
+    }
     click(&mut window, "Sum up");
     wait(&mut window, "the numbers", is_quiet);
     window.get_by_label("Zones of map");
@@ -2551,4 +2572,39 @@ fn a_volume_that_cannot_be_measured_says_why() {
             .query_by_label("The numbers are in the panel Results.")
             .is_none()
     );
+}
+
+#[test]
+fn a_volume_says_when_its_outline_crosses_a_gap() {
+    let (folder, path) = hills();
+    let ground = folder.path().join("ground.tif");
+    fs::copy(&path, &ground).unwrap();
+    // The upper half has no data.
+    let holes: Vec<_> = (0..100)
+        .flat_map(|y| (0..300).map(move |x| (x, y)))
+        .collect();
+    test_files::make_holes(&path, &holes);
+    let mut window = open(&[&ground, &path]);
+    use_tool(&mut window, "map", "Volume");
+    for (x, y) in [(-60.0, -60.0), (60.0, -60.0), (60.0, 60.0), (-60.0, 60.0)] {
+        click_map(&mut window, x, y);
+    }
+    window.key_press(Key::Enter);
+    window.run_steps(2);
+    click(&mut window, "Measure");
+    wait(&mut window, "the volume", is_quiet);
+    window.get_by_label("Without data");
+    window.get_by_label_contains(" % of the outline has heights, so the base is uncertain.");
+
+    // Against another layer, whose loss makes the numbers worthless.
+    choose(&mut window, "Base:", "Another layer");
+    window.get_by_role_and_label(egui::Role::ComboBox, "Base layer:");
+    click(&mut window, "Measure");
+    wait(&mut window, "the volume", is_quiet);
+    assert!(window.query_by_label_contains("is uncertain").is_none());
+    assert!(window.query_all_by_label("0.00 m³").count() >= 3);
+    click(&mut window, "More for ground");
+    click(&mut window, "Remove from the map");
+    window.run_steps(2);
+    assert!(window.query_by_label("Volume of map").is_none());
 }

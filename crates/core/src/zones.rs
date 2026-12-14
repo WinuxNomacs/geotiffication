@@ -172,7 +172,7 @@ impl Found {
         self.total += value;
         self.area += area;
         if common.is_counted {
-            let count = self.counts.entry((value + 0.0).to_bits()).or_default();
+            let count = self.counts.entry(value.to_bits()).or_default();
             common.kept += usize::from(*count == 0);
             *count += 1;
             common.is_counted = common.kept <= MOST_KEPT;

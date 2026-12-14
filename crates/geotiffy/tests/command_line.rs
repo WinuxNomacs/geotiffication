@@ -985,6 +985,43 @@ fn zones_and_volumes_are_printed_in_three_ways() {
     let found = volume(&["--against", &hills]);
     let one = &found["volumes"][0];
     assert_eq!((&one["above"], &one["net"]), (&json!(0.0), &json!(0.0)));
+    // Each band of this one holds its own number, where the fifth one shows it.
+    let bands = at("bands.tif");
+    test_files::write_multispectral(Path::new(&bands));
+    let (_, text, _) = run(&[
+        "zones",
+        &bands,
+        "--zones",
+        &bands,
+        "--zones-band",
+        "3",
+        "--band",
+        "2",
+        "--csv",
+    ]);
+    assert!(
+        text.lines()
+            .nth(1)
+            .unwrap()
+            .starts_with("3,30000,30000,0,60000,2,"),
+        "{text}"
+    );
+    let (_, text, _) = run(&[
+        "volume",
+        &bands,
+        "--against",
+        &bands,
+        "--against-band",
+        "3",
+        "--csv",
+    ]);
+    assert!(
+        text.lines()
+            .nth(1)
+            .unwrap()
+            .starts_with(",0,60000,-60000,30000,30000,3,3"),
+        "{text}"
+    );
     let (code, text, _) = run(&["volume", &hills, "--level", "0", "--polygons", &areas]);
     assert_eq!(code, Some(0));
     assert_eq!(

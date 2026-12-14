@@ -182,6 +182,19 @@ fn polygons_without_a_chosen_name_have_numbers() {
         polygon(&[&[(from, 0.0), (to, 0.0), (to, 5.0), (from, 5.0)]])
     };
     write_features(&areas, &[("a", &[square(0.0)]), ("b", &[square(20.0)])]);
+    // One without any polygon has no place, but keeps its number.
+    write_features(
+        &areas,
+        &[
+            ("a", &[square(0.0)]),
+            ("nothing", &[]),
+            ("b", &[square(20.0)]),
+        ],
+    );
+    let outlines = Outlines::load(&areas, None).unwrap();
+    let names: Vec<_> = outlines.list.iter().map(|it| it.name.as_str()).collect();
+    assert_eq!(names, ["1", "3"]);
+    write_features(&areas, &[("a", &[square(0.0)]), ("b", &[square(20.0)])]);
     let outlines = Outlines::load(&areas, None).unwrap();
     assert_eq!(outlines.fields, ["name", "size"]);
     let names: Vec<_> = outlines.list.iter().map(|it| it.name.as_str()).collect();
@@ -364,6 +377,11 @@ fn what_makes_no_zones_is_refused() {
     );
     // 60,000 are still possible.
     assert_eq!(by_values(&file, &codes).unwrap().zones.len(), 60_000);
+    let many = at("many.tif");
+    let numbers: Vec<f32> = (0..400 * 300).map(|it| it as f32).collect();
+    test_files::write_numbers(&many, (400, 300), &numbers);
+    let error = by_values(&many, &many).unwrap_err();
+    assert!(error.contains("many.tif holds more than 100000"), "{error}");
 
     test_files::lie_at(
         &codes,
@@ -392,4 +410,107 @@ fn what_makes_no_zones_is_refused() {
     write_features(&areas, &[("all", &[polygon(&[everything])])]);
     let error = by_outlines(&file, &areas, None).unwrap_err();
     assert!(error.contains("hills.tif"), "{error}");
+}
+
+/// So is the ground of a hole that reaches beyond the file.
+#[test]
+fn ground_beside_a_file_in_degrees_is_measured_on_the_earth() {
+    let (_folder, at) = folder();
+    let file = at("degrees.tif");
+    test_files::write_numbers(&file, (100, 100), &[1.0_f32; 100 * 100]);
+    test_files::lie_at(&file, 4326, &[0.0, 0.1, 0.0, 60.0, 0.0, -0.1]);
+    let rectangle = |[west, south, east, north]: [f64; 4]| {
+        vec![(west, north), (east, north), (east, south), (west, south)]
+    };
+    let edge = rectangle([5.0, 52.0, 15.0, 58.0]);
+    let hole = rectangle([8.0, 54.0, 12.0, 56.0]);
+    let crs = Crs::from_epsg(4326).unwrap();
+    let ruler = Ruler::new(Some(&crs)).unwrap();
+    let ground = ruler.area(&edge).unwrap().value - ruler.area(&hole).unwrap().value;
+    let outlines = Outlines::one(vec![edge, hole], Some(crs));
+    let raster = Raster::open(&file).unwrap();
+    let found = raster
+        .zones(1, &Zones::Outlines(&outlines), &mut go_on)
+        .unwrap();
+    let zone = &found.zones[0];
+    assert_eq!(zone.pixels, 50 * 60 - 20 * 20);
+    assert!((zone.area + zone.area_without_data - ground).abs() < ground * 1e-9);
+    // A little less than half, since the hole is not in the middle.
+    let share = zone.area / ground;
+    assert!((share - 2600.0 / 5200.0).abs() < 0.01, "{share}");
+}
+
+/// Far from the middle of its zone, a map in UTM shows the earth much too large.
+#[test]
+fn pixels_count_with_the_ground_at_their_own_place() {
+    let (_folder, at) = folder();
+    let file = at("wide.tif");
+    test_files::write_numbers(&file, (100, 10), &[1_u8; 1000]);
+    let side = 30_000.0;
+    let transform = [CORNER.0, side, 0.0, CORNER.1, 0.0, -side];
+    test_files::lie_at(&file, 32631, &transform);
+    let crs = Crs::from_epsg(32631).unwrap();
+    let ruler = Ruler::new(Some(&crs)).unwrap();
+    let raster = Raster::open(&file).unwrap();
+    let areas = [0.0, 90.0].map(|column| {
+        let (west, north) = (CORNER.0 + column * side, CORNER.1);
+        let (east, south) = (west + 10.0 * side, north - 10.0 * side);
+        let corners = vec![(west, north), (east, north), (east, south), (west, south)];
+        let expected = ruler.area(&corners).unwrap().value;
+        let outlines = Outlines::one(vec![corners], Some(crs.clone()));
+        let found = raster
+            .zones(1, &Zones::Outlines(&outlines), &mut go_on)
+            .unwrap();
+        let area = found.zones[0].area;
+        assert!((area / expected - 1.0).abs() < 0.01, "{area} {expected}");
+        area
+    });
+    assert!(areas[1] < areas[0] * 0.9);
+}
+
+/// Zones are never mixed, however many there are, and 0 has no sign.
+#[test]
+fn zones_of_many_kinds_keep_their_values_on_other_pixels() {
+    let (_folder, at) = folder();
+    let (file, codes) = (at("hills.tif"), at("codes.tif"));
+    write_hills(&file);
+    let numbers: Vec<f32> = (0..50 * 40)
+        .map(|it| (it * 7919 % 2003) as f32 / 8.0)
+        .collect();
+    test_files::write_numbers(&codes, (50, 40), &numbers);
+    test_files::lie_at(&codes, 32631, &[CORNER.0, 70.0, 0.0, CORNER.1, 0.0, -70.0]);
+    let found = by_values(&file, &codes).unwrap();
+    assert!(found.zones.len() > 1000);
+    for zone in &found.zones {
+        let ZoneName::Value(value) = zone.name else {
+            panic!("{}", zone.name);
+        };
+        assert!(numbers.contains(&(value as f32)), "{value}");
+    }
+
+    let numbers: Vec<f32> = (0..WIDTH * HEIGHT).map(|it| [0.0, -0.0][it % 2]).collect();
+    test_files::write_numbers(&codes, (WIDTH, HEIGHT), &numbers);
+    test_files::lie_at(
+        &codes,
+        32631,
+        &[CORNER.0, PIXEL, 0.0, CORNER.1, 0.0, -PIXEL],
+    );
+    let found = by_values(&file, &codes).unwrap();
+    assert_eq!(found.zones.len(), 1);
+    assert_eq!(found.zones[0].name.to_string(), "0");
+}
+
+#[test]
+fn the_most_common_value_is_left_out_when_there_are_too_many() {
+    let (_folder, at) = folder();
+    let (file, zones) = (at("numbers.tif"), at("zones.tif"));
+    let size = (2500, 2100);
+    let numbers: Vec<u32> = (0..2500 * 2100).collect();
+    test_files::write_numbers(&file, size, &numbers);
+    test_files::write_numbers(&zones, size, &vec![1_u8; numbers.len()]);
+    let found = by_values(&file, &zones).unwrap();
+    assert!(!found.in_metres);
+    let zone = &found.zones[0];
+    assert_eq!((zone.pixels, zone.most_common), (5_250_000, None));
+    assert_eq!(zone.area, 5_250_000.0);
 }

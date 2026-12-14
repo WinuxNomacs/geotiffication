@@ -65,6 +65,10 @@ fn all(list: Vec<Outline>) -> Outlines {
     }
 }
 
+fn all_of(name: &str, corners: &[(f64, f64)]) -> Outlines {
+    all(vec![outline(name, corners)])
+}
+
 /// Around the foot of the cone, with nothing of it outside.
 fn around_cone() -> Outlines {
     let corners = [(50.0, 45.0), (155.0, 50.0), (150.0, 160.0), (45.0, 150.0)];
@@ -157,6 +161,14 @@ fn on_a_slope_the_base_is_the_tilted_plane_through_the_outline() {
     }
     let volume = one(&file, Some(&outlines), &Base::Rim(Rim::Mean));
     assert_close(volume.base.unwrap().0, sum / whole, 0.05);
+
+    // A slanted side is longer than it looks from the number of its pixels.
+    write(&file, |x, _| x);
+    let triangle = all_of("it", &[(50.0, 50.0), (150.0, 50.0), (150.0, 150.0)]);
+    let volume = one(&file, Some(&triangle), &Base::Rim(Rim::Mean));
+    let slanted = 2_f64.sqrt() * 100.0;
+    let mean = (100.0 * 100.0 + 150.0 * 100.0 + 100.0 * slanted) / (200.0 + slanted);
+    assert_close(volume.base.unwrap().0, mean, 0.3);
 }
 
 #[test]
@@ -203,6 +215,12 @@ fn another_raster_is_a_base_also_with_other_pixels_and_units() {
     assert_close(volume.net(), CONE * GROUND - 2.0 * covered, CONE * 1e-3);
     // In the unit of the surface.
     assert_close(volume.base.unwrap().1, slope(159.0, 1.0), 0.5);
+    // Between the middles of coarse pixels the base changes evenly, and not in steps.
+    let corners = [(20.0, 20.0), (40.0, 20.0), (40.0, 40.0), (20.0, 40.0)];
+    let beside_cone = all_of("level", &corners);
+    let volume = one(&file, Some(&beside_cone), &base);
+    assert_close(volume.above, 0.0, 1e-3);
+    assert_close(volume.below, 2.0 * 400.0 * GROUND, 1.0);
 }
 
 #[test]
@@ -217,6 +235,18 @@ fn heights_in_feet_give_cubic_metres() {
         assert_close(volume.above, CONE * GROUND, CONE * 1e-3);
         assert_close(volume.base.unwrap().0, 100.0 / 0.3048, 1e-6);
     }
+    write(&file, |x, y| (100.0 - cone(x, y)) / 0.3048);
+    test_files::measure_in_feet(&file);
+    let volume = one(&file, Some(&outlines), &Base::Rim(Rim::Plane));
+    assert_close(volume.below, CONE * GROUND, CONE * 1e-3);
+
+    // Without a coordinate system nothing says how long a side is, so nothing is converted.
+    test_files::write_numbers(&file, (3, 2), &[5.0_f32; 6]);
+    test_files::measure_in_feet(&file);
+    let found = measure(&file, None, &Base::Level(1.0)).unwrap();
+    assert!(!found.in_metres);
+    let volume = &found.volumes[0];
+    assert_eq!((volume.above, volume.area), (24.0, 6.0));
 }
 
 #[test]

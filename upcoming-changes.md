@@ -17,7 +17,8 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
   `phase-analysis-zones`
 - [x] Part 4: time and memory on large files, and its numbers against rasterio and numpy
 - [x] Part 4: the real window on Windows
-- [ ] Part 4: deliberate mistakes in its code, and tests for those that get past
+- [x] Part 4: 41 deliberate mistakes put into its code. The tests missed 20
+- [ ] Part 4: tests for those 20
 - [ ] Part 4: the Linux container, the window in WSL
 - [ ] Part 4: merged and pushed
 - [ ] Next phase, editing with undo: to be planned with the user
