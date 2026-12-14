@@ -151,12 +151,14 @@ fn a_file_cut_short_is_an_error_and_never_read_as_if_whole() {
     }
 }
 
-/// Damage in the middle can make any size or offset in the file wrong. The test is that this ends, without a crash.
+/// Damage in the middle can make any size or offset in the file wrong. The test is that this ends, without a crash, and that
+/// nothing is made of a file in which damage is found.
 #[test]
 fn damaged_files_do_not_crash() {
     let rounds: u32 = std::env::var("DAMAGE_ROUNDS").map_or(60, |rounds| rounds.parse().unwrap());
     let (folder, files) = samples(1);
     let damaged = folder.path().join("damaged");
+    let result = folder.path().join("result.tif");
     let mut state = 1_u32;
     let mut random = move |below: usize| {
         state ^= state << 13;
@@ -180,7 +182,13 @@ fn damaged_files_do_not_crash() {
                 };
             }
             fs::write(&damaged, &bytes).unwrap();
-            noticed += u32::from(read_all(&damaged).is_err());
+            if read_all(&damaged).is_err() {
+                noticed += 1;
+                if let Ok(raster) = Raster::open(&damaged) {
+                    let outcome = convert(&raster, &result, &Default::default(), &mut go_on);
+                    assert!(outcome.is_err() && !result.exists(), "{}", file.display());
+                }
+            }
         }
         assert!(noticed > 0, "{}", file.display());
     }
