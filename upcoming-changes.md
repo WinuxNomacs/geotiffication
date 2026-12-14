@@ -13,12 +13,12 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 **In progress** (2026-12-14, kept current at every step)
 
 - [x] Part 3, terrain, colours and contours: built, checked, merged and pushed
-- [x] Part 4, zones and volumes: engine, commands, window and documentation written, all 467 tests pass on Windows, on the branch
+- [x] Part 4, zones and volumes: engine, commands, window and documentation written, on the branch
   `phase-analysis-zones`
 - [x] Part 4: time and memory on large files, and its numbers against rasterio and numpy
 - [x] Part 4: the real window on Windows
 - [x] Part 4: 41 deliberate mistakes put into its code. The tests missed 20
-- [ ] Part 4: tests for those 20
+- [x] Part 4: tests for those 20 (one of them changes no result). All 473 tests pass on Windows
 - [ ] Part 4: the Linux container, the window in WSL
 - [ ] Part 4: merged and pushed
 - [ ] Next phase, editing with undo: to be planned with the user

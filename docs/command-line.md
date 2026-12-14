@@ -99,7 +99,7 @@ Numbers about the values in each of several zones. Either one is needed:
   them. Without it they are called 1, 2 and so on, in the order of the file.
 - `--zones FILE`: the pixels with the same value in another raster are one zone, such as a class. It may have other pixels or
   another coordinate system: it is brought onto the pixels of the first file, each of which gets the nearest value. `--zones-band`
-  is its band. 100,000 zones at most.
+  is its band. 100,000 zones at most. A rotated first file is brought onto an upright grid, so its values are then interpolated.
 
 - `--band`: the band to sum up, counted from 1, which is the default.
 - `--csv`: a table with commas, with the same names as in JSON.
@@ -118,7 +118,7 @@ How much lies above a base and how much is missing below it, as for stockpiles, 
 - `--base plane|lowest|mean`: from the heights along the outline. `plane` is the tilted plane that comes closest to them, for a pile
   on a slope.
 - `--against FILE`: another surface, such as the ground or an earlier survey, with `--against-band`. It is brought onto the pixels
-  of the first file. The two may have other units.
+  of the first file, or onto an upright grid if that one is rotated. The two may have other units.
 
 Where to measure:
 

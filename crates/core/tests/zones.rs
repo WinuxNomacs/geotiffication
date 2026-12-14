@@ -488,7 +488,16 @@ fn zones_of_many_kinds_keep_their_values_on_other_pixels() {
         assert!(numbers.contains(&(value as f32)), "{value}");
     }
 
-    let numbers: Vec<f32> = (0..WIDTH * HEIGHT).map(|it| [0.0, -0.0][it % 2]).collect();
+    // GDAL writes no block that only holds 0, so something else lies beside them.
+    let numbers: Vec<f32> = (0..WIDTH * HEIGHT)
+        .map(|it| {
+            if it % WIDTH == 0 {
+                5.0
+            } else {
+                [0.0, -0.0][it / WIDTH % 2]
+            }
+        })
+        .collect();
     test_files::write_numbers(&codes, (WIDTH, HEIGHT), &numbers);
     test_files::lie_at(
         &codes,
@@ -496,8 +505,8 @@ fn zones_of_many_kinds_keep_their_values_on_other_pixels() {
         &[CORNER.0, PIXEL, 0.0, CORNER.1, 0.0, -PIXEL],
     );
     let found = by_values(&file, &codes).unwrap();
-    assert_eq!(found.zones.len(), 1);
-    assert_eq!(found.zones[0].name.to_string(), "0");
+    let names: Vec<_> = found.zones.iter().map(|it| it.name.to_string()).collect();
+    assert_eq!(names, ["0", "5"]);
 }
 
 #[test]

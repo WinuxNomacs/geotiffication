@@ -216,11 +216,11 @@ fn another_raster_is_a_base_also_with_other_pixels_and_units() {
     // In the unit of the surface.
     assert_close(volume.base.unwrap().1, slope(159.0, 1.0), 0.5);
     // Between the middles of coarse pixels the base changes evenly, and not in steps.
-    let corners = [(20.0, 20.0), (40.0, 20.0), (40.0, 40.0), (20.0, 40.0)];
-    let beside_cone = all_of("level", &corners);
-    let volume = one(&file, Some(&beside_cone), &base);
+    // In steps, this strip along the left side of coarse pixels would have 1.5 cubic metres more.
+    let corners = [(20.0, 20.0), (20.5, 20.0), (20.5, 40.0), (20.0, 40.0)];
+    let volume = one(&file, Some(&all_of("strip", &corners)), &base);
     assert_close(volume.above, 0.0, 1e-3);
-    assert_close(volume.below, 2.0 * 400.0 * GROUND, 1.0);
+    assert_close(volume.below, 2.0 * 10.0 * GROUND, 0.4);
 }
 
 #[test]
@@ -384,4 +384,41 @@ fn a_base_that_cannot_be_is_refused() {
     let error = raster.volumes(1, Some(&outlines), &base, &mut stop_later);
     assert!(error.unwrap_err().is_cancelled());
     assert!(calls >= 2);
+}
+
+/// Its pixels cannot be kept, since the two are brought onto an upright grid.
+#[test]
+fn a_rotated_surface_can_be_measured_against_another() {
+    let (_folder, at) = folder();
+    let (file, ground) = (at("rotated.tif"), at("ground.tif"));
+    let (sin, cos) = 30_f64.to_radians().sin_cos();
+    let heights: Vec<f64> = (0..200 * 200)
+        .map(|it| {
+            let middle = |index: usize| (index as f64 + 0.5) * PIXEL;
+            let (right, down) = (middle(it % 200), middle(it / 200));
+            let x = 60.0 + right * cos + down * sin;
+            slope(x, 20.0 - right * sin + down * cos) + 2.0
+        })
+        .collect();
+    test_files::write_numbers(&file, (200, 200), &heights);
+    let (x, y) = (CORNER.0 + 60.0, CORNER.1 - 20.0);
+    let turned = [x, PIXEL * cos, PIXEL * sin, y, PIXEL * sin, -PIXEL * cos];
+    test_files::lie_at(&file, 32631, &turned);
+    write(&ground, slope);
+    let raster = Raster::open(&ground).unwrap();
+    let base = Base::Raster {
+        raster: &raster,
+        band: 1,
+    };
+    let corners = [(110.0, 30.0), (150.0, 30.0), (150.0, 50.0), (110.0, 50.0)];
+    let outlines = all_of("inside", &corners);
+    let volume = one(&file, Some(&outlines), &base);
+    assert_close(volume.above, 2.0 * 800.0 * GROUND, 15.0);
+    assert_close(volume.below, 0.0, 1e-6);
+    let alone = one(
+        &file,
+        Some(&outlines),
+        &Base::Level(slope(130.0, 40.0) - 18.0),
+    );
+    assert_close(alone.above, 20.0 * 800.0 * GROUND, 150.0);
 }
