@@ -930,7 +930,7 @@ fn what_makes_no_sense_for_a_computed_band_is_refused() {
         ..plain()
     };
     for (options, problem) in [
-        (bands, "only one band"),
+        (bands, "which bands"),
         (gaps, "a step of its own"),
         (no_size, "more than 0"),
         (jpeg, "whole numbers of 8 bits"),

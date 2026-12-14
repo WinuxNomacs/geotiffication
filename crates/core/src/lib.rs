@@ -5,7 +5,9 @@
 mod accuracy;
 mod areas;
 mod classes;
+mod colouring;
 mod compute;
+mod contours;
 mod convert;
 mod counting;
 mod crs;
@@ -18,6 +20,7 @@ mod formula;
 mod gaps;
 mod identify;
 mod job;
+mod lines;
 mod map;
 mod map_picture;
 mod new_file;
@@ -40,10 +43,12 @@ mod style;
 mod style_file;
 mod table;
 mod task;
+mod terrain;
 mod translate;
 
 pub use accuracy::{Accuracy, MissingGrid, accuracy};
 pub use classes::{Class, Classes, MOST_CLASSES, MOST_VALUES, Split, UniqueValue, UniqueValues};
+pub use contours::{Contours, Levels, MOST_LEVELS, preview_contours, write_contours};
 pub use convert::{
     Compression, ConvertOptions, Fit, Layout, Outlook, Resampling, convert, join, preview,
     preview_joined,
@@ -59,6 +64,7 @@ pub use formula::{Formula, Mistake, Named};
 pub use gaps::FARTHEST;
 pub use identify::{BandValue, Number, Pixel};
 pub use job::OnProgress;
+pub use lines::LineFile;
 pub use map::{Layer, LayerData, LayerId, Map, RasterLayer};
 pub use map_picture::{Drawn, draw_map};
 pub use numbers::Numbers;
@@ -78,6 +84,7 @@ pub use style::{Channel, Colours, Range, Rule, Style, Within};
 pub use style_file::STYLE_SUFFIX;
 pub use table::Table;
 pub use task::{Task, compute, preview_computed};
+pub use terrain::Terrain;
 
 #[cfg(test)]
 mod tests {

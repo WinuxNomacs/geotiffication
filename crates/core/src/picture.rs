@@ -1,8 +1,8 @@
 use std::iter;
 
 use crate::error::Result;
-use crate::raster::{Raster, Window};
-use crate::relief::{Heights, Light, height_unit};
+use crate::raster::{BandInfo, Raster, Window};
+use crate::relief::{Ground, Heights, Light, height_unit};
 use crate::style::{Colours, MIDDLE, Style};
 
 /// A raster made ready for the screen.
@@ -84,16 +84,19 @@ impl Raster {
         let mut opacity = self.opacity(window, width, height)?;
         if !style.finish.hidden.is_empty() {
             let opacity = opacity.get_or_insert_with(|| vec![1.0; width * height]);
-            for (index, opacity) in opacity.iter_mut().enumerate() {
-                let is_hidden = |(band, values): (&usize, &Vec<f64>)| {
-                    (style.finish).hides(&self.info().bands[band - 1], values[index])
-                };
-                if bands.iter().zip(&values).all(is_hidden) {
-                    *opacity = 0.0;
-                }
-            }
+            hide(style, &self.inks(style), &slices(&values), opacity);
         }
         Ok(Shown { values, opacity })
+    }
+
+    /// What a style shows, band by band.
+    pub(crate) fn inks(&self, style: &Style) -> Vec<Ink<'_>> {
+        (style.bands().into_iter())
+            .map(|number| Ink {
+                band: &self.info().bands[number - 1],
+                unit: height_unit(self, number),
+            })
+            .collect()
     }
 
     /// Draws part of the raster roughly, from samples: one colour for each, in as many as can be read quickly.
@@ -143,16 +146,111 @@ impl Raster {
         width: usize,
         height: usize,
     ) -> Picture {
-        let mut rgba = vec![255; width * height * 4];
+        Picture {
+            width,
+            height,
+            rgba: Frame {
+                window,
+                width,
+                height,
+            }
+            .paint(
+                style,
+                &self.inks(style),
+                &slices(values),
+                opacity,
+                self.ground(),
+            ),
+        }
+    }
+
+    /// The number of pixels that GDAL has to decode to read `window` in `width` by `height` pixels.
+    pub(crate) fn decoded_pixels(&self, window: Window, width: usize, height: usize) -> usize {
+        let Some(band) = self.info().bands.first() else {
+            return 0;
+        };
+        if band.overviews > 0 && width < window.width && height < window.height {
+            // The overview that fits best is at most twice as fine as needed.
+            return width.saturating_mul(height).saturating_mul(4);
+        }
+        let blocks = |start: usize, length: usize, block: usize, read: usize| {
+            let block = block.max(1);
+            ((start + length).div_ceil(block) - start / block).min(read)
+        };
+        let columns = blocks(window.x, window.width, band.block_size.0, width);
+        let rows = blocks(window.y, window.height, band.block_size.1, height);
+        columns
+            .saturating_mul(rows)
+            .saturating_mul(band.block_size.0.saturating_mul(band.block_size.1))
+    }
+
+    /// Small squares spread evenly over `window`, each inside one block, so that at most `decoded` pixels have to be
+    /// decoded for all of them.
+    pub(crate) fn patches(&self, window: Window, decoded: usize) -> Patches {
+        let (block_width, block_height) = self
+            .info()
+            .bands
+            .first()
+            .map_or((1, 1), |band| band.block_size);
+        let block_pixels = block_width.saturating_mul(block_height).max(1);
+        let side = (decoded / block_pixels).isqrt().clamp(1, 64);
+        Patches {
+            window,
+            columns: side.min(window.width),
+            rows: side.min(window.height),
+            block: (block_width.max(1), block_height.max(1)),
+            next: 0,
+        }
+    }
+}
+
+/// A band as a style shows it.
+#[derive(Clone, Copy)]
+pub(crate) struct Ink<'a> {
+    pub(crate) band: &'a BandInfo,
+    /// Metres for each step in its values, when they are heights.
+    pub(crate) unit: f64,
+}
+
+fn slices(values: &[Vec<f64>]) -> Vec<&[f64]> {
+    values.iter().map(Vec::as_slice).collect()
+}
+
+/// Makes the pixels see-through that a style hides: those in which every band holds a value to hide.
+pub(crate) fn hide(style: &Style, inks: &[Ink], values: &[&[f64]], opacity: &mut [f64]) {
+    for (index, opacity) in opacity.iter_mut().enumerate() {
+        let mut bands = iter::zip(inks, values);
+        if bands.all(|(ink, values)| style.finish.hides(ink.band, values[index])) {
+            *opacity = 0.0;
+        }
+    }
+}
+
+/// Part of a raster, read in `width` by `height` pixels.
+pub(crate) struct Frame {
+    pub(crate) window: Window,
+    pub(crate) width: usize,
+    pub(crate) height: usize,
+}
+
+impl Frame {
+    /// Red, green, blue and opacity of each pixel. `values` has those of one band after the other.
+    pub(crate) fn paint(
+        &self,
+        style: &Style,
+        inks: &[Ink],
+        values: &[&[f64]],
+        opacity: Option<&[f64]>,
+        ground: &Ground,
+    ) -> Vec<u8> {
+        let mut rgba = vec![255; self.width * self.height * 4];
         let pixels = rgba.as_chunks_mut::<4>().0;
         if let Some(opacity) = opacity {
             for (pixel, opacity) in iter::zip(&mut *pixels, opacity) {
                 pixel[3] = (opacity * 255.0).round() as u8;
             }
         }
-        for (index, (number, values)) in iter::zip(style.bands(), values).enumerate() {
-            let band = &self.info().bands[number - 1];
-            let unit = height_unit(self, number);
+        for (index, (&Ink { band, unit }, &values)) in iter::zip(inks, values).enumerate() {
             let mut paint = |colour: &dyn Fn(&mut [u8; 4], f64)| {
                 for (pixel, &value) in iter::zip(&mut *pixels, values) {
                     if band.is_missing(value) {
@@ -173,12 +271,12 @@ impl Raster {
                 let heights = Heights {
                     values,
                     is_missing: &is_missing,
-                    window,
-                    width,
-                    height,
+                    window: self.window,
+                    width: self.width,
+                    height: self.height,
                     unit,
                 };
-                heights.brightness(light, self.ground())
+                heights.brightness(light, ground)
             };
             match &style.colours {
                 Colours::Bands(_) => paint(&|pixel, value| pixel[index] = level(value)),
@@ -222,50 +320,7 @@ impl Raster {
             }
         }
         style.finish.adjust(pixels);
-        Picture {
-            width,
-            height,
-            rgba,
-        }
-    }
-
-    /// The number of pixels that GDAL has to decode to read `window` in `width` by `height` pixels.
-    pub(crate) fn decoded_pixels(&self, window: Window, width: usize, height: usize) -> usize {
-        let Some(band) = self.info().bands.first() else {
-            return 0;
-        };
-        if band.overviews > 0 && width < window.width && height < window.height {
-            // The overview that fits best is at most twice as fine as needed.
-            return width.saturating_mul(height).saturating_mul(4);
-        }
-        let blocks = |start: usize, length: usize, block: usize, read: usize| {
-            let block = block.max(1);
-            ((start + length).div_ceil(block) - start / block).min(read)
-        };
-        let columns = blocks(window.x, window.width, band.block_size.0, width);
-        let rows = blocks(window.y, window.height, band.block_size.1, height);
-        columns
-            .saturating_mul(rows)
-            .saturating_mul(band.block_size.0.saturating_mul(band.block_size.1))
-    }
-
-    /// Small squares spread evenly over `window`, each inside one block, so that at most `decoded` pixels have to be
-    /// decoded for all of them.
-    pub(crate) fn patches(&self, window: Window, decoded: usize) -> Patches {
-        let (block_width, block_height) = self
-            .info()
-            .bands
-            .first()
-            .map_or((1, 1), |band| band.block_size);
-        let block_pixels = block_width.saturating_mul(block_height).max(1);
-        let side = (decoded / block_pixels).isqrt().clamp(1, 64);
-        Patches {
-            window,
-            columns: side.min(window.width),
-            rows: side.min(window.height),
-            block: (block_width.max(1), block_height.max(1)),
-            next: 0,
-        }
+        rgba
     }
 }
 

@@ -8,7 +8,21 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Up next**
 
-1. Analysis ([plan](#analysis)): parts 1 and 2 are done, next is part 3, terrain and contours
+1. Analysis ([plan](#analysis)): parts 1 to 3 are merged, part 4 is in progress
+
+**In progress** (2026-12-14, kept current at every step)
+
+- [x] Part 3, terrain, colours and contours: built, on the branch `phase-analysis-terrain`
+- [x] Part 3: 31 deliberate mistakes put into its code. The tests missed ten
+- [x] Part 3: tests for those ten. One of them changes nothing that can be seen
+- [x] Part 3: all 448 tests on Windows, the real window on Windows
+- [x] Part 3: all tests in the Linux container, the window in WSL
+- [x] Part 3: merged and pushed
+- [x] Part 4, zones and volumes: first draft of everything, not compiled yet, on the branch `phase-analysis-zones`
+- [ ] Part 4: compiles, tests pass
+- [ ] Part 4: deliberate mistakes, time and memory, `README.md` and `docs/`, the window on Windows and in WSL, the Linux container
+- [ ] Part 4: merged and pushed
+- [ ] Next phase, editing with undo: to be planned with the user
 
 **Then, up to the first release**
 
@@ -29,6 +43,11 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Done**
 
+- Analysis, part 3 (2026-12-14): the shape of the ground, contours as GeoJSON, Shapefile and DXF, and colours as a style shows them, in
+  the panel "Analyse" and as the commands `terrain`, `contours` and `colours`. Code in `crates/core/src` (`terrain.rs`, `contours.rs`,
+  `lines.rs`, `colouring.rs`, `relief.rs`, `compute.rs`, `new_file.rs`), `crates/geotiffy/src/terrain.rs` and
+  `crates/geotiffy/src/app` (`computing.rs`, `making.rs`), tests in `crates/core/tests` (`terrain.rs`, `contours.rs`),
+  `crates/geotiffy/tests/command_line.rs` and `crates/geotiffy/src/app/tests.rs`, results [below](#results-of-analysis-part-3).
 - Analysis, part 2 (2026-12-14): the calculator, tables of new values, and removing small patches, in the panel "Analyse" and as the
   commands `calculate`, `reclassify` and `sieve`. Code in `crates/core/src` (`formula.rs`, `reclassify.rs`, `patches.rs`, `task.rs`,
   `compute.rs`), `crates/geotiffy/src/compute.rs` and `crates/geotiffy/src/app` (`computing.rs`, `making.rs`, which "Export" uses
@@ -246,6 +265,38 @@ UI.
 - In the window a formula calls layers by their names. Two with the same name become "dem" and "dem (2)". A layer that the formula
   does not use is not opened, so a damaged one spoils nothing.
 - The panel "Chart" closes with tools that have none.
+
+### Results of analysis, part 3
+
+2026-12-14:
+
+- Slope, aspect, hillshade, ruggedness, roughness and position match `gdaldem` inside the raster, within the tolerances in the tests. At
+  the edges and beside gaps, where `gdaldem` gives nothing by default, the ground is taken to go on as on the other side.
+- Contours cross the pixels where GDAL's do, and GDAL's where ours do. On pure noise every crossing is used exactly once. The lines are
+  traced by our own code: GDAL's looks through every open line of a height for each piece it adds (read in its source; how much
+  slower that is has not been measured).
+- Time and memory on Windows, 20 threads, with 20,000 x 20,000 pixels in Deflate tiles. Other programs were running:
+
+  | Task | Time | Most memory | Result |
+  |---|---|---|---|
+  | `terrain slope` | 27 s | 829 MB | 1.3 GB |
+  | `terrain hillshade` | 16 s | 796 MB | 395 MB |
+  | `terrain ruggedness` | 23 s | 826 MB | 1.3 GB |
+  | `colours` | 40 s | 1.0 GB | 120 MB |
+  | `contours`, smooth ground, Shapefile | 21 s | 644 MB | 242 MB |
+  | The same as DXF | 19 s | 641 MB | 372 MB |
+  | The same as GeoJSON | 84 s | 644 MB | 325 MB |
+  | `contours`, rough surface, Shapefile | 124 s | 751 MB | 2.9 GB |
+  | `contours`, pure noise, Shapefile: refused at 4 GB, its largest size | 167 s | 295 MB | none |
+
+- GDAL hands each number of a DXF file to Windows on its own, which took 278 s instead of 19 s. So GDAL writes the frame of a drawing (header,
+  layers, units), and our code the lines in it. Rings are closed ones in DXF. GDAL reads every file back and counts the lines.
+- Most of the time for GeoJSON goes into GDAL's writing and reading. It is left to GDAL, which also splits lines at 180 degrees.
+- The lines of a Shapefile get their names together, the `.shp` last. If one cannot be put in place, the old files come back.
+- Writing DXF files makes the program half a megabyte larger: 69.3 MB on Windows.
+- After a Shapefile, GeoJSON or DXF file is written, it is read back and its lines are counted. Nothing in the tests makes GDAL lose a
+  line, so only that this check passes is tested, not that it fails.
+- The window cannot show contours yet, so it says how many it wrote. That comes with vector layers.
 
 ### Checked before planning
 

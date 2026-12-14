@@ -65,6 +65,8 @@ try {
   Start-Sleep -Seconds 2; "style saved elsewhere: $(Test-Path "$mine.json")"; Press 'Close'; Choose 'Show as:' 'Classes'
   Press 'Load'; Start-Sleep -Seconds 2; if(-not [Shot]::SaveAs('Load a style', "$mine.json")){ throw 'no dialog to load a style with' }
   Start-Sleep -Seconds 2; [Shot]::Save($h,"$Out\loaded.png")
+  # Classes have a range, from which the tool for contours takes its distance.
+  Choose 'Show as:' 'Classes'
   Press 'Close the panel Style'
   Press 'More for hills'; Press 'Export'; Start-Sleep 1; [Shot]::Save($h,"$Out\export.png")
   Choose 'Keep:' 'A drawn rectangle'; Click 900 500; Click 1300 800; Start-Sleep 1
@@ -87,10 +89,19 @@ try {
   Choose 'Tool:' 'Calculate'; Press 'Functions'; [Shot]::Save($h,"$Out\functions.png"); Press 'sqrt(a)'; Press 'Use the values of hills'
   ClickOn (Find 'Area, pixels and storage'); Start-Sleep 1; [Shot]::Save($h,"$Out\calculate.png"); ClickOn (Find 'Area, pixels and storage')
   Remove-Item "$Out\roots.tif" -ErrorAction SilentlyContinue; Press 'Write to a file'; Start-Sleep -Seconds 2
-  if(-not [Shot]::SaveAs('Write to a GeoTIFF file', (Join-Path (Resolve-Path $Out) 'roots'))){ throw 'no dialog to write with' }
+  if(-not [Shot]::SaveAs('Write to a file', (Join-Path (Resolve-Path $Out) 'roots'))){ throw 'no dialog to write with' }
   Start-Sleep -Seconds 2; "roots.tif exists: $(Test-Path "$Out\roots.tif")"; [Shot]::Save($h,"$Out\calculated.png")
   Choose 'Tool:' 'Reclassify'; Press 'Add a row'; Press 'Add a row'; [Shot]::Save($h,"$Out\reclassify.png")
   Choose 'Tool:' 'Remove small patches'; Start-Sleep 1; [Shot]::Save($h,"$Out\patches.png")
+  Choose 'Tool:' 'Colours of the style'; Start-Sleep 1; [Shot]::Save($h,"$Out\colours.png")
+  Choose 'Tool:' 'Contours'; Choose 'File:' 'DXF, for CAD'; Start-Sleep 1; [Shot]::Save($h,"$Out\contours.png")
+  Remove-Item "$Out\lines.dxf" -ErrorAction SilentlyContinue; Press 'Write to a file'; Start-Sleep -Seconds 2
+  if(-not [Shot]::SaveAs('Write to a file', (Join-Path (Resolve-Path $Out) 'lines'))){ throw 'no dialog to write lines with' }
+  Start-Sleep -Seconds 3; "lines.dxf exists: $(Test-Path "$Out\lines.dxf")"; [Shot]::Save($h,"$Out\drawn.png"); Press 'Close'
+  Choose 'Tool:' 'Terrain'; Choose 'Find:' 'Hillshade'; Start-Sleep 1; [Shot]::Save($h,"$Out\terrain.png")
+  Remove-Item "$Out\shade.tif" -ErrorAction SilentlyContinue; Press 'Write to a file'; Start-Sleep -Seconds 2
+  if(-not [Shot]::SaveAs('Write to a file', (Join-Path (Resolve-Path $Out) 'shade'))){ throw 'no dialog to write the terrain with' }
+  Start-Sleep -Seconds 3; "shade.tif exists: $(Test-Path "$Out\shade.tif")"; [Shot]::Save($h,"$Out\shade.png")
   Press 'Close the panel Analyse'
   Press 'Measure area'; Click 900 500; Click 1300 500; Click 1300 800; [Shot]::Move($h,900,800); Start-Sleep -Milliseconds 400
   [Shot]::Save($h,"$Out\area.png"); Press 'Measure area'

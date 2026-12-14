@@ -1,17 +1,19 @@
 //! Writing a file whose pixels are computed from those of others.
 
-use std::ffi::{c_int, c_void};
+use std::ffi::{CString, c_int, c_void};
 use std::iter;
 use std::num::NonZero;
+use std::panic::resume_unwind;
 use std::path::Path;
 use std::thread;
 
 use gdal::cpl::CslStringList;
-use gdal::raster::RasterBand;
+use gdal::raster::{ColorInterpretation, RasterBand};
 use gdal::spatial_ref::SpatialRef;
 use gdal::{Dataset, DriverManager, Metadata};
 use gdal_sys::{CPLErr, GDALDataType, GDALRWFlag};
 
+use crate::colouring::Colouring;
 use crate::convert::{Fit, check_blocks, same_place};
 use crate::crs::are_same;
 use crate::cut::Fill;
@@ -26,6 +28,7 @@ use crate::raster::{Raster, Window};
 use crate::reclassify::Lookup;
 use crate::sheets::Sheet;
 use crate::style::Range;
+use crate::terrain::Survey;
 use crate::translate::name_of;
 
 /// The most values held in memory at once, for all bands together, unless one block of each band holds more.
@@ -72,7 +75,7 @@ pub(crate) struct Computed<'a> {
     /// The band that says how opaque pixels are, also when it is not written.
     pub(crate) opacity: Option<usize>,
     pub(crate) gaps: Option<Gaps>,
-    /// Makes the one band of the result from all others.
+    /// Makes the result from the bands that are read.
     pub(crate) work: Option<Work>,
     /// What to keep, in the grid of `window`.
     pub(crate) fill: Option<Fill>,
@@ -81,21 +84,46 @@ pub(crate) struct Computed<'a> {
     pub(crate) marking: Marking,
 }
 
-/// What each pixel of the result is worked out with, from the values of the same pixel in other bands.
+/// What each pixel of the result is worked out with, from the values of other bands there and around it.
 pub(crate) struct Work {
     pub(crate) rule: WorkRule,
     /// For each band: what its values stand for is the value times the first number plus the second one.
     pub(crate) conversions: Vec<(f64, f64)>,
+    /// What the result is measured in, unless nothing says so.
+    pub(crate) unit: String,
 }
 
 pub(crate) enum WorkRule {
     Formula(Program),
     Table(Lookup),
+    Terrain(Survey),
+    /// Gives red, green, blue and then the opacity. The others give one band.
+    Colours(Box<Colouring>),
+    /// The one band that is read, as it is.
+    Same,
 }
 
 impl Work {
-    /// Replaces the values of all bands by those of the result. `count` is the number of pixels.
-    fn run(&self, values: &mut Vec<f64>, worked: &mut Vec<f64>, count: usize) {
+    /// How many bands of the result it gives, without the opacity.
+    fn layers(&self) -> usize {
+        match self.rule {
+            WorkRule::Colours(_) => 3,
+            _ => 1,
+        }
+    }
+
+    /// How many pixels around one have a say in its value.
+    fn reach(&self) -> usize {
+        match &self.rule {
+            WorkRule::Formula(_) | WorkRule::Table(_) | WorkRule::Same => 0,
+            WorkRule::Terrain(_) => 1,
+            WorkRule::Colours(colouring) => colouring.reach(),
+        }
+    }
+
+    /// Replaces the values of all pixels in `around`, a window of the grid, by the result for `inner`, which lies inside it.
+    fn run(&self, values: &mut Vec<f64>, worked: &mut Vec<f64>, around: Window, inner: Window) {
+        let count = around.width * around.height;
         for (values, &(scale, offset)) in
             iter::zip(values.chunks_exact_mut(count), &self.conversions)
         {
@@ -105,28 +133,80 @@ impl Work {
                     .for_each(|value| *value = *value * scale + offset);
             }
         }
-        values.truncate(self.conversions.len() * count);
-        worked.clear();
-        worked.resize(count, 0.0);
         let threads = thread::available_parallelism().map_or(1, NonZero::get);
-        let share = count.div_ceil(threads).max(LEAST_PER_THREAD);
-        let values_of_all = &*values;
-        thread::scope(|scope| {
-            for (index, worked) in worked.chunks_mut(share).enumerate() {
-                let work = move || match &self.rule {
-                    WorkRule::Formula(program) => program.run(values_of_all, index * share, worked),
-                    WorkRule::Table(table) => {
-                        let values = &values_of_all[index * share..];
-                        for (worked, &value) in iter::zip(worked, values) {
-                            *worked = table.find(value);
-                        }
-                    }
-                };
-                scope.spawn(work);
+        let least = LEAST_PER_THREAD.div_ceil(inner.width);
+        let rows = inner.height.div_ceil(threads).max(least);
+        worked.clear();
+        match &self.rule {
+            WorkRule::Same => {
+                values.truncate(count);
+                return;
             }
-        });
+            WorkRule::Colours(colouring) => {
+                worked.resize(inner.width * inner.height * 4, 0.0);
+                colour(colouring, values, worked, around, inner, rows);
+            }
+            rule => {
+                // What hides pixels has done so already.
+                values.truncate(self.conversions.len() * count);
+                worked.resize(inner.width * inner.height, 0.0);
+                let share = rows * inner.width;
+                let values = &*values;
+                thread::scope(|scope| {
+                    for (index, worked) in worked.chunks_mut(share).enumerate() {
+                        scope.spawn(move || match rule {
+                            WorkRule::Formula(program) => {
+                                program.run(values, index * share, worked);
+                            }
+                            WorkRule::Table(table) => {
+                                let values = &values[index * share..];
+                                for (worked, &value) in iter::zip(worked, values) {
+                                    *worked = table.find(value);
+                                }
+                            }
+                            WorkRule::Terrain(survey) => {
+                                survey.run(values, around, inner, index * rows, worked);
+                            }
+                            WorkRule::Colours(_) | WorkRule::Same => unreachable!("done above"),
+                        });
+                    }
+                });
+            }
+        }
         std::mem::swap(values, worked);
     }
+}
+
+/// Paints this many rows at a time in threads of their own. `worked` takes one colour after the other, then the opacity.
+fn colour(
+    colouring: &Colouring,
+    values: &[f64],
+    worked: &mut [f64],
+    around: Window,
+    inner: Window,
+    rows: usize,
+) {
+    let count = inner.width * inner.height;
+    thread::scope(|scope| {
+        let threads: Vec<_> = (0..inner.height)
+            .step_by(rows)
+            .map(|first| {
+                let rows = first..(first + rows).min(inner.height);
+                scope.spawn(move || colouring.run(values, around, inner, rows))
+            })
+            .collect();
+        let mut place = 0;
+        for thread in threads {
+            for colour in thread.join().unwrap_or_else(|panic| resume_unwind(panic)) {
+                for (layer, &part) in colour.iter().enumerate() {
+                    let is_hidden = layer < 3 && colour[3] == 0;
+                    let part = if is_hidden { f64::NAN } else { f64::from(part) };
+                    worked[layer * count + place] = part;
+                }
+                place += 1;
+            }
+        }
+    });
 }
 
 /// Memory that is used again for each part of the result. Each holds one band after the other: the colours, in which a pixel
@@ -304,10 +384,29 @@ impl Computed<'_> {
         if let Some(transform) = &self.transform {
             new.set_geo_transform(transform)?;
         }
-        if self.work.is_some() {
+        if let Some(work) = &self.work {
             let band = new.rasterband(1)?;
             let meaning = stretch.map_or((1.0, 0.0), |stretch| (stretch.step, stretch.low));
             self.finish_band(&band, meaning)?;
+            if !work.unit.is_empty() {
+                let unit = CString::new(work.unit.as_str())
+                    .map_err(|_| Error::new("its unit has no name"))?;
+                // SAFETY: the handle belongs to the band, and GDAL copies the text.
+                succeeded(unsafe {
+                    gdal_sys::GDALSetRasterUnitType(band.c_rasterband(), unit.as_ptr())
+                })?;
+            }
+            if let WorkRule::Colours(_) = work.rule {
+                let roles = [
+                    ColorInterpretation::RedBand,
+                    ColorInterpretation::GreenBand,
+                    ColorInterpretation::BlueBand,
+                    ColorInterpretation::AlphaBand,
+                ];
+                for (&number, role) in iter::zip(&self.picked, roles) {
+                    new.rasterband(number)?.set_color_interpretation(role)?;
+                }
+            }
         }
         let taken_over = match self.work {
             Some(_) => &[],
@@ -402,16 +501,47 @@ impl Computed<'_> {
 
     /// How many bands of the result hold colours or other values.
     fn layers(&self) -> usize {
-        match self.work {
-            Some(_) => 1,
+        match &self.work {
+            Some(work) => work.layers(),
             None => self.colours.len(),
         }
     }
 
     fn parts(&self, block: (usize, usize)) -> Parts {
         let Window { width, height, .. } = self.window;
-        let layers = self.colours.len() + 1;
+        let layers = self.colours.len().max(self.layers()) + 1;
         Parts::smaller(width, height, block, VALUES_AT_ONCE / layers)
+    }
+
+    /// Reads the one band of the result, a number of whole rows at a time. A pixel without data is not a number.
+    pub(crate) fn rows(
+        &self,
+        on_progress: OnProgress,
+        take: &mut dyn FnMut(&[f64]) -> Result<()>,
+    ) -> Result<()> {
+        let Window { width, height, .. } = self.window;
+        let (source, number) = self.bands[self.colours[0] - 1];
+        let block = source.info().bands[number - 1].block_size.1.max(1);
+        let most = (VALUES_AT_ONCE / 2 / width).max(1);
+        // Whole blocks, so that none is decoded more often than needed.
+        let rows = if block <= most {
+            most / block * block
+        } else {
+            most
+        };
+        let mut pixels = Pixels::default();
+        for y in (0..height).step_by(rows) {
+            report(on_progress, y, height)?;
+            let part = Window {
+                x: 0,
+                y,
+                width,
+                height: rows.min(height - y),
+            };
+            self.read(part, &mut pixels)?;
+            take(&pixels.values[..part.width * part.height])?;
+        }
+        report(on_progress, 1, 1)
     }
 
     /// The lowest and the highest value of all colours together. `None` when there is no data.
@@ -473,7 +603,7 @@ impl Computed<'_> {
             let layers = pixels.values.chunks_exact(count).take(self.layers());
             for (layer, values) in layers.enumerate() {
                 let place = match self.work {
-                    Some(_) => 0,
+                    Some(_) => layer,
                     None => place(self.colours[layer]).expect("every colour is one of the bands"),
                 };
                 let place = place * count;
@@ -511,7 +641,7 @@ impl Computed<'_> {
             if self.marking == Marking::Opacity
                 && let Some(place) = self.opacity.and_then(place)
             {
-                let opacity = &pixels.values[self.colours.len() * count..];
+                let opacity = &pixels.values[self.layers() * count..];
                 let stored = &mut stored[place * count..][..count];
                 for ((stored, &opacity), &shown) in iter::zip(stored, opacity).zip(&shown) {
                     *stored = if shown > 0 { opacity } else { 0.0 };
@@ -559,25 +689,30 @@ impl Computed<'_> {
             filled,
             worked,
         } = pixels;
+        let reach = match (&self.gaps, &self.work) {
+            (Some(gaps), _) => gaps.reach,
+            (None, Some(work)) => work.reach(),
+            (None, None) => 0,
+        };
+        let (x, y) = (
+            window.x.saturating_sub(reach),
+            window.y.saturating_sub(reach),
+        );
+        let around = Window {
+            x,
+            y,
+            width: (window.x + window.width + reach).min(self.grid.0) - x,
+            height: (window.y + window.height + reach).min(self.grid.1) - y,
+        };
+        let inner = Window {
+            x: window.x - x,
+            y: window.y - y,
+            ..window
+        };
         match self.gaps {
-            None => self.lay(window, values, sheet)?,
+            None => self.lay(around, values, sheet)?,
             Some(gaps) => {
-                let (x, y) = (
-                    window.x.saturating_sub(gaps.reach),
-                    window.y.saturating_sub(gaps.reach),
-                );
-                let around = Window {
-                    x,
-                    y,
-                    width: (window.x + window.width + gaps.reach).min(self.grid.0) - x,
-                    height: (window.y + window.height + gaps.reach).min(self.grid.1) - y,
-                };
                 self.lay(around, wide, sheet)?;
-                let inner = Window {
-                    x: window.x - x,
-                    y: window.y - y,
-                    ..window
-                };
                 values.clear();
                 let layers = wide.chunks_exact(around.width * around.height);
                 for (layer, wide) in layers.enumerate() {
@@ -595,6 +730,7 @@ impl Computed<'_> {
             }
         }
         if let Some(work) = &self.work {
+            let count = around.width * around.height;
             let bands = self
                 .sheets
                 .iter()
@@ -605,7 +741,7 @@ impl Computed<'_> {
                     values.try_for_each(|&value| check_is_exact(value))?;
                 }
             }
-            work.run(values, worked, count);
+            work.run(values, worked, around, inner);
         }
         if let Some(fill) = &self.fill {
             let inside = fill.inside(window);

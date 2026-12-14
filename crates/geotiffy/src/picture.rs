@@ -1,5 +1,5 @@
 use std::error::Error;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use clap::Args;
 use geotiffy_core::{PlacedRaster, Raster, Style};
@@ -23,19 +23,7 @@ pub struct Arguments {
 
 pub fn run(arguments: &Arguments) -> Result<(), Box<dyn Error>> {
     let raster = Raster::open(&arguments.file)?;
-    let style = match &arguments.style {
-        Some(file) => {
-            let style = Style::load(file)?;
-            raster.find_ranges(&style).map_err(|error| {
-                let (style, file) = (file.display(), arguments.file.display());
-                format!("cannot use the style {style} for {file}: {error}")
-            })?
-        }
-        // A picture in another style than the one that was saved would go unnoticed in a script.
-        None => raster
-            .saved_style()
-            .unwrap_or_else(|| raster.first_style())?,
-    };
+    let style = style_for(&raster, arguments.style.as_deref())?;
     let raster = PlacedRaster::new(raster, None)?;
     let drawing = raster.draw_whole(&style, arguments.size as usize)?;
     let sources: Vec<_> = [Some(&arguments.file), arguments.style.as_ref()]
@@ -50,4 +38,19 @@ pub fn run(arguments: &Arguments) -> Result<(), Box<dyn Error>> {
         );
     }
     Ok(())
+}
+
+/// The style in a file, or else the one that is kept beside the raster, or the first look.
+pub fn style_for(raster: &Raster, file: Option<&Path>) -> Result<Style, Box<dyn Error>> {
+    let Some(file) = file else {
+        // Another style than the one that was saved would go unnoticed in a script.
+        return Ok(raster
+            .saved_style()
+            .unwrap_or_else(|| raster.first_style())?);
+    };
+    let style = raster.find_ranges(&Style::load(file)?).map_err(|error| {
+        let (style, raster) = (file.display(), raster.info().path.display());
+        format!("cannot use the style {style} for {raster}: {error}")
+    })?;
+    Ok(style)
 }

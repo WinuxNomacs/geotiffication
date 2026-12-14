@@ -11,6 +11,8 @@ publish.workspace = true
 [dependencies]
 flate2.workspace = true
 gdal.workspace = true
+# For the template of a drawing. `gdal` links what it builds.
+gdal-src.workspace = true
 # Only for its "bundled" feature, which makes `gdal` link the GDAL built by crates/gdal-src.
 gdal-sys.workspace = true
 png.workspace = true

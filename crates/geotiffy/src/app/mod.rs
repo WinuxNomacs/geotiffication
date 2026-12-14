@@ -1182,13 +1182,14 @@ impl App {
         let Some(order) = self.order_for(maker) else {
             return;
         };
+        let (kind, endings) = order.kind();
         let mut dialog = rfd::FileDialog::new()
             .set_title(match maker {
                 Maker::Export => "Export to a GeoTIFF file",
-                Maker::Analysis => "Write to a GeoTIFF file",
+                Maker::Analysis => "Write to a file",
             })
             .set_file_name(order.suggested_name())
-            .add_filter("GeoTIFF files", &["tif", "tiff"]);
+            .add_filter(kind, endings);
         if let Some(frame) = frame {
             dialog = dialog.set_parent(frame);
         }
@@ -1217,7 +1218,7 @@ impl App {
     ) {
         let work = move |order: making::Order, progress: &Progress| match ask() {
             Ok(Some(chosen)) => {
-                let (file, overwrite) = saving::tif_name(chosen);
+                let (file, overwrite) = order.name(chosen);
                 order.run(&file, overwrite, progress)
             }
             Ok(None) => Made::Nothing,
@@ -1324,6 +1325,9 @@ impl App {
                     }
                     (self.messages).push(format!("{wrote} {}.", file.display()));
                     self.waiting.push_back(file);
+                }
+                Some(Some(Made::Drawn(file, contours))) => {
+                    self.messages.push(making::drawn_text(&file, &contours));
                 }
                 Some(Some(Made::Nothing)) => {}
                 Some(Some(Made::Failed(message))) => self.messages.push(message),

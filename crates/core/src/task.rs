@@ -1,14 +1,15 @@
-//! Computing a new file with one band from the values of others.
+//! Computing a new file from the values of others.
 
 use std::path::Path;
 
+use crate::colouring::Colouring;
 use crate::compute::{Computed, Marking, Work, WorkRule};
 use crate::convert::{
-    ConvertOptions, Outlook, Plan, Resampling, about_making, check_can_be_computed,
-    check_is_one_image, check_pixel_size, check_storing, kept, moved, store_again, write_new,
+    Compression, ConvertOptions, Fit, Outlook, Plan, Resampling, about_making,
+    check_can_be_computed, check_is_one_image, check_pixel_size, check_storing, kept, moved,
+    store_again, write_new,
 };
 use crate::crs::Conversion;
-
 use crate::error::{Error, Result};
 use crate::formula::{Formula, Named};
 use crate::job::OnProgress;
@@ -17,7 +18,10 @@ use crate::patches::Patches;
 use crate::placed::Affine;
 use crate::raster::{BandInfo, Raster, check_block_size};
 use crate::reclassify::Reclassification;
+use crate::relief::{Ground, metres};
 use crate::sheets::{Grid, Joining, Sheet, arrange};
+use crate::style::Style;
+use crate::terrain::{Survey, Terrain};
 
 /// What to compute.
 #[derive(Debug, Clone, PartialEq)]
@@ -31,6 +35,11 @@ pub enum Task {
     },
     /// Small patches in a band of one file take the value around them.
     RemovePatches { band: usize, patches: Patches },
+    /// What the heights in a band of one file say about the shape of the ground.
+    Terrain { band: usize, terrain: Terrain },
+    /// Red, green and blue as a style shows one file, with the opacity where not all is opaque. The ranges of the style must
+    /// have been found.
+    Colour(Style),
 }
 
 impl Task {
@@ -39,6 +48,7 @@ impl Task {
             Task::Calculate(_) => "calculate",
             Task::Reclassify { .. } => "reclassify",
             Task::RemovePatches { .. } => "remove small patches into",
+            Task::Terrain { .. } | Task::Colour(_) => "make",
         }
     }
 }
@@ -51,7 +61,7 @@ pub fn preview_computed(task: &Task, files: &[Named], options: &ConvertOptions) 
     Ok(plan.foretell(&used, options.crs.as_ref().or(first)))
 }
 
-/// Writes a new file with one band, and checks it before it takes its name. Values are those that the bands stand for, with
+/// Writes a new file, and checks it before it takes its name. Values are those that the bands stand for, with
 /// their scale and offset. Where several files are used, it lies where all have data, in the coordinate system of the first
 /// one, with the pixels of the one with the finest ones, unless the options say otherwise.
 pub fn compute(
@@ -87,7 +97,7 @@ fn planned<'a>(task: &Task, files: &[Named<'a>], options: &ConvertOptions) -> Re
         return Err(Error::new("gaps are filled in a step of its own"));
     }
     if !options.bands.is_empty() {
-        return Err(Error::new("the result has only one band"));
+        return Err(Error::new("the task says which bands the result has"));
     }
     let only = || match files {
         [file] => Ok(file.raster),
@@ -114,8 +124,9 @@ fn planned<'a>(task: &Task, files: &[Named<'a>], options: &ConvertOptions) -> Re
                 has_classes: program.is_truth(),
                 can_make_gaps: program.can_make_gaps(),
                 rule: WorkRule::Formula(program),
+                unit: String::new(),
             };
-            working.plan(&inputs, options)
+            working.plan(&inputs, sheets(&inputs), options)
         }
         Task::Reclassify { band, table } => {
             let source = only()?;
@@ -127,12 +138,13 @@ fn planned<'a>(task: &Task, files: &[Named<'a>], options: &ConvertOptions) -> Re
                 has_classes: table.gives_classes(),
                 can_make_gaps: table.can_make_gaps(),
                 rule: WorkRule::Table(table.lookup(old == Some(Numbers::Float32))),
+                unit: String::new(),
             };
-            let input = Input {
+            let inputs = [Input {
                 source,
                 band: *band,
-            };
-            working.plan(&[input], options)
+            }];
+            working.plan(&inputs, sheets(&inputs), options)
         }
         Task::RemovePatches { band, patches } => {
             let source = only()?;
@@ -151,7 +163,86 @@ fn planned<'a>(task: &Task, files: &[Named<'a>], options: &ConvertOptions) -> Re
             }
             Ok(plan)
         }
+        &Task::Terrain { band, terrain } => {
+            let source = only()?;
+            let about = source.number_band(band)?;
+            if !terrain.is_possible() {
+                return Err(Error::new("no light can come from there"));
+            }
+            let unit = about.unit.clone().unwrap_or_default();
+            let working = Working {
+                numbers: terrain.numbers(),
+                has_classes: false,
+                can_make_gaps: terrain == Terrain::Aspect,
+                unit: terrain.unit(&unit),
+                rule: WorkRule::Terrain(Survey {
+                    terrain,
+                    ground: Ground::of(source),
+                    unit: metres(&unit),
+                }),
+            };
+            let inputs = [Input { source, band }];
+            working.plan(&inputs, sheets(&inputs), options)
+        }
+        Task::Colour(style) => {
+            let source = only()?;
+            style.check(source.info())?;
+            for band in style.bands() {
+                source.number_band(band)?;
+            }
+            if options.numbers.is_some_and(|it| it != Numbers::UInt8) || options.fit != Fit::Refuse
+            {
+                return Err(Error::new("colours are whole numbers of 8 bits"));
+            }
+            let colouring = Colouring::new(source, style, Ground::of(source));
+            let inputs: Vec<Input> = (style.bands().into_iter())
+                .map(|band| Input { source, band })
+                .collect();
+            // Unlike in a formula, the opacity band hides its own pixels too, as it does on the map.
+            let sheet = Sheet {
+                has_classes: style.has_codes(),
+                ..Sheet::new(
+                    source,
+                    style.bands(),
+                    (0..inputs.len()).collect(),
+                    source.hiding_band(),
+                )
+            };
+            let working = Working {
+                numbers: Numbers::UInt8,
+                has_classes: style.has_codes(),
+                can_make_gaps: colouring.can_hide(),
+                unit: String::new(),
+                rule: WorkRule::Colours(Box::new(colouring)),
+            };
+            working.plan(&inputs, vec![sheet], options)
+        }
     }
+}
+
+/// How to read what the values of a band stand for. Of the options, those count that say where the pixels lie.
+pub(crate) fn values_of<'a>(
+    source: &'a Raster,
+    band: usize,
+    options: &ConvertOptions,
+) -> Result<Plan<'a>> {
+    source.number_band(band)?;
+    let working = Working {
+        numbers: Numbers::Float64,
+        has_classes: false,
+        can_make_gaps: false,
+        unit: String::new(),
+        rule: WorkRule::Same,
+    };
+    let inputs = [Input { source, band }];
+    let options = ConvertOptions {
+        cut: options.cut.clone(),
+        crs: options.crs.clone(),
+        pixel_size: options.pixel_size,
+        resampling: options.resampling,
+        ..Default::default()
+    };
+    working.plan(&inputs, sheets(&inputs), &options)
 }
 
 /// Whether 32 bits are too few for the fractions that come of its values.
@@ -185,11 +276,18 @@ struct Working {
     has_classes: bool,
     /// Whether a pixel can end up without data that had some.
     can_make_gaps: bool,
+    /// What the result is measured in, unless nothing says so.
+    unit: String,
 }
 
 impl Working {
-    fn plan<'a>(self, inputs: &[Input<'a>], options: &ConvertOptions) -> Result<Plan<'a>> {
-        let sheets = sheets(inputs);
+    /// `sheets` hold the inputs, in the same order.
+    fn plan<'a>(
+        self,
+        inputs: &[Input<'a>],
+        sheets: Vec<Sheet<'a>>,
+        options: &ConvertOptions,
+    ) -> Result<Plan<'a>> {
         let mut sources: Vec<&Raster> = Vec::new();
         for sheet in &sheets {
             if !sources
@@ -211,7 +309,9 @@ impl Working {
         }
         check_pixel_size(options.pixel_size)?;
         let numbers = options.numbers.unwrap_or(self.numbers);
-        check_storing(options, Some(numbers), 1, false)?;
+        let gives_colours = matches!(self.rule, WorkRule::Colours(_));
+        let layers = if gives_colours { 3 } else { 1 };
+        check_storing(options, Some(numbers), layers, false)?;
 
         let first = sources[0];
         let Common {
@@ -227,7 +327,7 @@ impl Working {
         }
         let reach = match &self.rule {
             WorkRule::Formula(program) => program.reach(&places),
-            WorkRule::Table(_) => Some(places[0]),
+            _ => Some(places[0]),
         };
         let reach = reach.ok_or_else(|| {
             Error::new("no pixel can have a value: the files do not overlap where the formula needs them all")
@@ -245,13 +345,31 @@ impl Working {
                 || sheet.bands().any(|band| band.nodata.is_some())
                 || window.overlap(sheet.place) != Some(window)
         });
+        let has_gaps = inputs_have_gaps || fill.is_some() || self.can_make_gaps;
+        let is_jpeg = matches!(options.compression, Compression::Jpeg { .. });
+        let shades = matches!(
+            self.rule,
+            WorkRule::Terrain(Survey {
+                terrain: Terrain::Hillshade(_),
+                ..
+            })
+        );
         let marking = if !numbers.is_whole() {
             Marking::Nodata(f64::NAN)
-        } else if inputs_have_gaps || fill.is_some() || self.can_make_gaps {
+        } else if !has_gaps {
+            Marking::None
+        } else if gives_colours && !is_jpeg {
+            Marking::Opacity
+        } else if shades && !is_jpeg {
+            // The darkest shadow is 1.
+            Marking::Nodata(0.0)
+        } else {
             // No value is safe to stand for no data, since any can be a result.
             Marking::Mask
-        } else {
-            Marking::None
+        };
+        let picked: Vec<usize> = match marking {
+            Marking::Opacity => (1..=layers + 1).collect(),
+            _ => (1..=layers).collect(),
         };
         let is_placed = first.transform().is_some();
         let transform = is_placed.then(|| moved(grid.transform, window));
@@ -259,12 +377,22 @@ impl Working {
             Some(crs) => Some(crs.reference()?),
             None => None,
         };
+        let mut rule = self.rule;
+        if resampling.is_some() {
+            // The pixels are no longer those of the file.
+            let ground = Ground::under(crs.as_ref(), grid.transform, grid.size);
+            match &mut rule {
+                WorkRule::Terrain(survey) => survey.ground = ground,
+                WorkRule::Colours(colouring) => colouring.ground = ground,
+                WorkRule::Formula(_) | WorkRule::Table(_) | WorkRule::Same => {}
+            }
+        }
         Ok(Plan {
             source: first,
-            picked: vec![1],
+            picked: picked.clone(),
             window,
             transform,
-            pixel_bytes: numbers.bytes(),
+            pixel_bytes: numbers.bytes() * picked.len(),
             resampling,
             has_classes: self.has_classes,
             computed: Some(Computed {
@@ -274,12 +402,13 @@ impl Working {
                 transform,
                 grid: grid.size,
                 window,
-                picked: vec![1],
                 colours: (1..=inputs.len()).collect(),
-                opacity: None,
+                opacity: (marking == Marking::Opacity).then_some(layers + 1),
+                picked,
                 gaps: None,
                 work: Some(Work {
-                    rule: self.rule,
+                    rule,
+                    unit: self.unit,
                     conversions: (inputs.iter().map(|input| input.about().conversion)).collect(),
                 }),
                 fill,
@@ -364,7 +493,7 @@ fn common_grid<'a>(
         });
     }
     for sheet in &mut sheets {
-        sheet.has_classes =
+        sheet.has_classes |=
             sheet.bands().any(|band| band.palette.is_some()) || sheet.source.seems_classified();
     }
     let (grid, resampling) = arrange(

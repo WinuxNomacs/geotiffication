@@ -40,12 +40,15 @@ fn assert_like_gdal(path: &Path, light: Light, options: &[&str], tolerance: f64)
     let height = light.height.to_string();
     let mut all = vec!["-az", &direction, "-alt", &height];
     all.extend(options);
-    let (own, reference) = (greys(path, light), test_files::hillshade(path, &all));
+    let (own, reference) = (
+        greys(path, light),
+        test_files::gdaldem(path, "hillshade", &all),
+    );
     let (mut darkest, mut brightest) = (255, 0);
     for row in 1..HEIGHT - 1 {
         for column in 1..WIDTH - 1 {
             let index = row * WIDTH + column;
-            let expected = (f64::from(reference[index]) - 1.0) / 254.0 * 255.0;
+            let expected = (reference[index] - 1.0) / 254.0 * 255.0;
             let away = (f64::from(own[index]) - expected).abs();
             assert!(away <= tolerance, "{column}, {row}: {away}");
             darkest = darkest.min(own[index]);

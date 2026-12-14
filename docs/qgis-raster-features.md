@@ -102,7 +102,7 @@ yet, and the Rust `gdal` crate does not offer them: reaching them takes a small 
 | Hillshade, slope, aspect | First | Ours | From the code of the relief style, which knows the size of a pixel on the ground in each row |
 | Ruggedness, roughness, topographic position | First | Ours | |
 | Colour relief | First | Ours | The style of a layer, written as a file |
-| Contour lines to a file | First | GDAL | GeoJSON, Shapefile and DXF. Shown on the map once vector layers exist |
+| Contour lines to a file | First | Ours | GeoJSON, Shapefile and DXF, each written by GDAL but for the lines of a DXF. Shown on the map once vector layers exist |
 | Zonal statistics, zones from a raster or polygon file | First | Ours | Counting partly covered cells exactly would need GEOS |
 | Reclassify by table, rescale, round | First | Ours | Rescaling and rounding through the calculator |
 | Volume above or below a level | First | Ours | Common in drone work. Also against the heights along an outline, or a second raster |

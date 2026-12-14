@@ -33,6 +33,15 @@ fn main() {
     }
     let gdal = out.join(format!("gdal-{}", downloads::GDAL_VERSION));
 
+    // For `lib.rs`. GDAL would build them in itself only with a compiler for C23.
+    for part in ["header.dxf", "trailer.dxf"] {
+        fs::copy(
+            gdal.join("ogr/ogrsf_frmts/dxf/data").join(part),
+            out.join(part),
+        )
+        .unwrap_or_else(|error| panic!("cannot copy {part}: {error}"));
+    }
+
     renew_png(&out, &gdal);
     repair_readers(&gdal);
 
@@ -64,6 +73,8 @@ fn main() {
         ("GDAL_ENABLE_DRIVER_JPEG", "ON"),
         ("GDAL_ENABLE_DRIVER_HFA", "ON"),
         ("GDAL_ENABLE_DRIVER_AAIGRID", "ON"),
+        // For contour lines. GeoJSON and Shapefile are always there.
+        ("OGR_ENABLE_DRIVER_DXF", "ON"),
         // Never load code from a folder on the user's machine.
         ("GDAL_AUTOLOAD_PLUGINS", "OFF"),
         ("GDAL_USE_ZSTD", "ON"),

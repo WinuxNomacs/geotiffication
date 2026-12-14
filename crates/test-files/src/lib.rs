@@ -6,6 +6,7 @@ use gdal::raster::{
     Buffer, ColorEntry, ColorTable, GdalType, PaletteInterpretation, RasterCreationOptions,
 };
 use gdal::spatial_ref::SpatialRef;
+use gdal::vector::{FieldDefn, LayerAccess, LayerOptions, OGRwkbGeometryType};
 use gdal::{Dataset, DatasetOptions, DriverManager, GdalOpenFlags, Metadata};
 
 pub const WIDTH: usize = 300;
@@ -513,34 +514,35 @@ pub fn measure_in_feet(path: &Path) {
     dataset.close().unwrap();
 }
 
-/// What GDAL's own hillshade makes of the first band: 1 to 255, and 0 in the outermost pixels. `options` are those of
-/// `gdaldem hillshade`.
-pub fn hillshade(path: &Path, options: &[&str]) -> Vec<u8> {
+/// What `gdaldem` makes of the first band, such as a `hillshade` or a `slope`, with its own options. By default it leaves out
+/// the outermost pixels.
+pub fn gdaldem(path: &Path, what: &str, options: &[&str]) -> Vec<f64> {
     let source = Dataset::open(path).unwrap();
     let folder = tempfile::tempdir().unwrap();
-    let file = folder.path().join("shade.tif");
+    let file = folder.path().join("result.tif");
     let name = std::ffi::CString::new(file.to_str().unwrap()).unwrap();
+    let what = std::ffi::CString::new(what).unwrap();
     let options = gdal::cpl::CslStringList::from_iter(options.iter().copied());
     // SAFETY: everything passed outlives the calls, and what they return is freed once.
     unsafe {
         let options = gdal_sys::GDALDEMProcessingOptionsNew(options.as_ptr(), std::ptr::null_mut());
         assert!(!options.is_null());
-        let shade = gdal_sys::GDALDEMProcessing(
+        let result = gdal_sys::GDALDEMProcessing(
             name.as_ptr(),
             source.c_dataset(),
-            c"hillshade".as_ptr(),
+            what.as_ptr(),
             std::ptr::null(),
             options,
             std::ptr::null_mut(),
         );
         gdal_sys::GDALDEMProcessingOptionsFree(options);
-        assert!(!shade.is_null());
-        gdal_sys::GDALClose(shade);
+        assert!(!result.is_null());
+        gdal_sys::GDALClose(result);
     }
-    let shade = Dataset::open(&file).unwrap();
-    let size = shade.raster_size();
-    let band = shade.rasterband(1).unwrap();
-    let pixels = band.read_as::<u8>((0, 0), size, size, None).unwrap();
+    let result = Dataset::open(&file).unwrap();
+    let size = result.raster_size();
+    let band = result.rasterband(1).unwrap();
+    let pixels = band.read_as::<f64>((0, 0), size, size, None).unwrap();
     pixels.data().to_vec()
 }
 
@@ -892,4 +894,80 @@ pub fn visible(path: &Path) -> Vec<bool> {
     let size = mask.size();
     let pixels = mask.read_as::<f64>((0, 0), size, size, None).unwrap();
     pixels.data().iter().map(|&value| value > 0.0).collect()
+}
+
+/// A line in a file, with what the file says about it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Line {
+    /// In the field `ELEV`, if there is one.
+    pub height: Option<f64>,
+    /// In the field `Layer`, which drawings have.
+    pub layer: Option<String>,
+    pub points: Vec<(f64, f64, f64)>,
+}
+
+/// The lines of a file, and the EPSG code of its coordinate system.
+pub fn read_lines(path: &Path) -> (Vec<Line>, Option<i32>) {
+    let dataset = Dataset::open_ex(
+        path,
+        DatasetOptions {
+            open_flags: GdalOpenFlags::GDAL_OF_VECTOR,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut layer = dataset.layer(0).unwrap();
+    let epsg = layer.spatial_ref().and_then(|mut crs| {
+        let _ = crs.auto_identify_epsg();
+        crs.auth_code().ok()
+    });
+    let lines = layer.features().map(|feature| {
+        let text = |name: &str| {
+            let field = feature.field_index(name).ok()?;
+            feature.field_as_string(field).unwrap()
+        };
+        let mut points = Vec::new();
+        feature.geometry().unwrap().get_points(&mut points);
+        Line {
+            height: text("ELEV").map(|height| height.parse().unwrap()),
+            layer: text("Layer"),
+            points,
+        }
+    });
+    (lines.collect(), epsg)
+}
+
+/// The lines that GDAL draws where the first band has one of these heights. They go half a pixel beyond the middle of the
+/// outermost pixels.
+pub fn gdal_contours(path: &Path, options: &[&str]) -> Vec<Line> {
+    let source = Dataset::open(path).unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("lines.shp");
+    let driver = DriverManager::get_driver_by_name("ESRI Shapefile").unwrap();
+    let mut lines = driver.create_vector_only(&file).unwrap();
+    let layer = lines
+        .create_layer(LayerOptions {
+            name: "lines",
+            ty: OGRwkbGeometryType::wkbLineString25D,
+            ..Default::default()
+        })
+        .unwrap();
+    let field = FieldDefn::new("ELEV", gdal::vector::OGRFieldType::OFTReal).unwrap();
+    field.add_to_layer(&layer).unwrap();
+    let mut options = gdal::cpl::CslStringList::from_iter(options.iter().copied());
+    options.add_string("ELEV_FIELD=0").unwrap();
+    let band = source.rasterband(1).unwrap();
+    // SAFETY: all that is passed outlives the call.
+    let outcome = unsafe {
+        gdal_sys::GDALContourGenerateEx(
+            band.c_rasterband(),
+            layer.c_layer().cast(),
+            options.as_ptr(),
+            None,
+            std::ptr::null_mut(),
+        )
+    };
+    assert_eq!(outcome, gdal_sys::CPLErr::CE_None);
+    lines.close().unwrap();
+    read_lines(&file).0
 }

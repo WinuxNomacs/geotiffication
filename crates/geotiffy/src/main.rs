@@ -11,6 +11,7 @@ mod picture;
 mod profile;
 mod progress;
 mod stats;
+mod terrain;
 mod validate;
 
 use std::error::Error;
@@ -66,6 +67,12 @@ enum Command {
     Reclassify(compute::Reclassifying),
     /// Make a new GeoTIFF file in which small patches of one value have taken the value around them
     Sieve(compute::Sieving),
+    /// Make a new GeoTIFF file that shows the shape of the ground, such as its slope
+    Terrain(terrain::Surveying),
+    /// Make a new GeoTIFF file in colour, as a style shows another file
+    Colours(terrain::Colouring),
+    /// Draw lines of equal height into a GeoJSON file, a Shapefile or a DXF drawing
+    Contours(terrain::Contouring),
     /// Build smaller copies of a file beside it, so that large files show quickly
     Overviews {
         file: PathBuf,
@@ -96,6 +103,9 @@ fn main() -> ExitCode {
         Some(Command::Calculate(arguments)) => compute::calculate(&arguments),
         Some(Command::Reclassify(arguments)) => compute::reclassify(&arguments),
         Some(Command::Sieve(arguments)) => compute::sieve(&arguments),
+        Some(Command::Terrain(arguments)) => terrain::survey(&arguments),
+        Some(Command::Colours(arguments)) => terrain::colour(&arguments),
+        Some(Command::Contours(arguments)) => terrain::contour(&arguments),
         Some(Command::Overviews { file, overwrite }) => overviews::run(&file, overwrite),
         Some(Command::Picture(arguments)) => picture::run(&arguments),
         Some(Command::View { file }) => view(file),
