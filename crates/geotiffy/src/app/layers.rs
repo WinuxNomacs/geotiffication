@@ -11,6 +11,14 @@ use super::making::Maker;
 use super::panels::name;
 use super::{Overviews, Shown, legend};
 
+/// What the polygons of a file are for.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PolygonsFor {
+    /// To keep only what is inside.
+    File(Maker),
+    Summing,
+}
+
 /// What the user asked for. Done once the panels are drawn.
 pub enum Action {
     ZoomTo(LayerId),
@@ -42,16 +50,16 @@ pub enum Action {
     ShowAnalysis(LayerId),
     /// Opens the panel for charts, or closes it where a tool has none.
     ShowChart(bool),
-    /// Has the next clicks on the map draw the line of a profile.
-    DrawProfile,
+    /// Has the next clicks on the map draw the line of a profile, or the outline of what is summed up.
+    Draw,
     /// Asks where to write a table. The name is only suggested, and the sources are never replaced.
     SaveTable {
         table: Box<Table>,
         name: String,
         sources: Vec<PathBuf>,
     },
-    /// Asks for a file with the polygons to keep in a new file.
-    ChoosePolygons(Maker),
+    /// Asks for a file with polygons.
+    ChoosePolygons(PolygonsFor),
     /// Asks for a file with new values for old ones.
     LoadTable,
     /// Finds the ranges of a layer again, in what the map shows now.

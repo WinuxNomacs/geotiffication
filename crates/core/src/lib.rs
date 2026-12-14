@@ -45,6 +45,9 @@ mod table;
 mod task;
 mod terrain;
 mod translate;
+mod volumes;
+mod within;
+mod zones;
 
 pub use accuracy::{Accuracy, MissingGrid, accuracy};
 pub use classes::{Class, Classes, MOST_CLASSES, MOST_VALUES, Split, UniqueValue, UniqueValues};
@@ -55,7 +58,7 @@ pub use convert::{
 };
 pub use counting::{Counted, Histogram, MOST_COUNTED, MOST_STEPS, ValueCount};
 pub use crs::{Crs, convert_points, transform_point};
-pub use cut::{Cut, Polygon, Shape};
+pub use cut::{Cut, Outline, Outlines, Polygon, Shape};
 pub use damage::{Check, Damage};
 pub use engine::engine_version;
 pub use error::{Error, Result};
@@ -116,3 +119,5 @@ mod tests {
         assert_eq!(error::printable("\u{1b}[2Jname\r\n"), "[2Jname");
     }
 }
+pub use volumes::{Base, Rim, Volume, Volumes};
+pub use zones::{Zone, ZoneName, Zoned, Zones};

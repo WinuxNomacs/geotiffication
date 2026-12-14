@@ -99,7 +99,7 @@ pub(crate) enum WorkRule {
     Terrain(Survey),
     /// Gives red, green, blue and then the opacity. The others give one band.
     Colours(Box<Colouring>),
-    /// The one band that is read, as it is.
+    /// The bands that are read, as they are, on the pixels of the first one.
     Same,
 }
 
@@ -108,6 +108,7 @@ impl Work {
     fn layers(&self) -> usize {
         match self.rule {
             WorkRule::Colours(_) => 3,
+            WorkRule::Same => self.conversions.len(),
             _ => 1,
         }
     }
@@ -139,7 +140,7 @@ impl Work {
         worked.clear();
         match &self.rule {
             WorkRule::Same => {
-                values.truncate(count);
+                values.truncate(self.conversions.len() * count);
                 return;
             }
             WorkRule::Colours(colouring) => {
@@ -513,16 +514,17 @@ impl Computed<'_> {
         Parts::smaller(width, height, block, VALUES_AT_ONCE / layers)
     }
 
-    /// Reads the one band of the result, a number of whole rows at a time. A pixel without data is not a number.
+    /// Reads a number of whole rows at a time, and hands them over with that number: one band of the result after the other. A
+    /// pixel without data is not a number.
     pub(crate) fn rows(
         &self,
         on_progress: OnProgress,
-        take: &mut dyn FnMut(&[f64]) -> Result<()>,
+        take: &mut dyn FnMut(&[f64], usize) -> Result<()>,
     ) -> Result<()> {
         let Window { width, height, .. } = self.window;
         let (source, number) = self.bands[self.colours[0] - 1];
         let block = source.info().bands[number - 1].block_size.1.max(1);
-        let most = (VALUES_AT_ONCE / 2 / width).max(1);
+        let most = (VALUES_AT_ONCE / 2 / self.layers() / width).max(1);
         // Whole blocks, so that none is decoded more often than needed.
         let rows = if block <= most {
             most / block * block
@@ -539,7 +541,8 @@ impl Computed<'_> {
                 height: rows.min(height - y),
             };
             self.read(part, &mut pixels)?;
-            take(&pixels.values[..part.width * part.height])?;
+            let count = self.layers() * part.width * part.height;
+            take(&pixels.values[..count], part.height)?;
         }
         report(on_progress, 1, 1)
     }

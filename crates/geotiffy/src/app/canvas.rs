@@ -77,7 +77,7 @@ impl App {
         let painter = ui.painter().with_clip_rect(window);
         self.pointer = map.hover_pos().map(|pointer| view.to_map(window, pointer));
         let drawn = match self.analysing.is_drawing() {
-            true => Some(&mut self.analysing.drawing),
+            true => Some(self.analysing.drawing()),
             false => {
                 let makings = [
                     (EXPORT, &mut self.exporting.making),
@@ -127,7 +127,7 @@ impl App {
                 self.panels_open[EXPORT],
             ),
             (self.analysing.area(), self.panels_open[ANALYSE]),
-            (self.analysing.line(), self.is_analysing()),
+            (self.analysing.drawn(), self.is_analysing()),
         ] {
             if let (Some(drawing), Some(ruler), true) = (drawing, ruler, is_open) {
                 let measured = drawing.measured(ruler, self.pointer);

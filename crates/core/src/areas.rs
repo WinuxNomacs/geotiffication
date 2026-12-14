@@ -1,5 +1,7 @@
 //! How much ground the pixels of a raster cover.
 
+use gdal::spatial_ref::SpatialRef;
+
 use crate::placed::Affine;
 use crate::raster::Raster;
 use crate::relief::Surface;
@@ -21,10 +23,20 @@ pub(crate) struct PixelAreas {
 impl PixelAreas {
     pub(crate) fn of(raster: &Raster) -> Self {
         let transform = raster.transform().unwrap_or(Affine::UNPLACED.0);
+        let crs = raster.dataset().spatial_ref().ok();
+        let info = raster.info();
+        PixelAreas::under(crs.as_ref(), transform, (info.width, info.height))
+    }
+
+    /// The same for pixels that are not those of a file.
+    pub(crate) fn under(
+        crs: Option<&SpatialRef>,
+        transform: [f64; 6],
+        (width, height): (usize, usize),
+    ) -> Self {
         let [_, across, x_down, _, y_across, down] = transform;
         let flat = (across * down - x_down * y_across).abs();
-        let (width, height) = (raster.info().width, raster.info().height);
-        let (sizes, in_metres) = match Surface::of(raster) {
+        let (sizes, in_metres) = match crs.and_then(Surface::under) {
             None => (vec![flat], false),
             Some(Surface::Flat { unit }) => (vec![flat * unit * unit], true),
             Some(Surface::Earth(earth)) => {

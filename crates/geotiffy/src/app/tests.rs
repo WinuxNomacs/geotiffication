@@ -1397,7 +1397,7 @@ fn the_polygons_of_a_file_are_exported() {
     fs::write(&areas, text).unwrap();
     let context = window.ctx.clone();
     let job = Job::start(&context, move || Polygons::load(&areas).map(Some));
-    app(&mut window).choosing_polygons = Some((Maker::Export, job));
+    app(&mut window).choosing_polygons = Some((PolygonsFor::File(Maker::Export), job));
     wait(&mut window, "the polygons", is_quiet);
     window.get_by_label("areas.geojson");
     window.get_by_label_contains(" pixels of 10, 1 band");

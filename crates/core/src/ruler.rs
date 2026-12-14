@@ -119,7 +119,7 @@ fn in_map_units(value: f64) -> Option<Measure> {
     })
 }
 
-fn plane_area(corners: &[(f64, f64)]) -> f64 {
+pub(crate) fn plane_area(corners: &[(f64, f64)]) -> f64 {
     let Some(&origin) = corners.first() else {
         return 0.0;
     };

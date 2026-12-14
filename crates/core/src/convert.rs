@@ -191,6 +191,19 @@ impl Plan<'_> {
         computed.sheets.iter().map(|sheet| sheet.source).collect()
     }
 
+    /// Keeps only these pixels of its window.
+    pub(crate) fn narrow(&mut self, part: Window) {
+        self.window = Window {
+            x: self.window.x + part.x,
+            y: self.window.y + part.y,
+            ..part
+        };
+        self.transform = self.transform.map(|grid| moved(grid, part));
+        if let Some(computed) = &mut self.computed {
+            (computed.window, computed.transform) = (self.window, self.transform);
+        }
+    }
+
     /// `crs` is that of the result, if a file could have another.
     pub(crate) fn foretell(&self, sources: &[&Raster], crs: Option<&Crs>) -> Outlook {
         let mut outlook = self.outlook();
@@ -1115,7 +1128,7 @@ pub(crate) fn kept(
 }
 
 /// The pixels of a grid that the outlines touch.
-fn touched(
+pub(crate) fn touched(
     outlines: &[Polygon],
     grid: [f64; 6],
     (width, height): (usize, usize),

@@ -36,12 +36,7 @@ impl Raster {
         Ok(Statistics {
             pixels: info.width as u64 * info.height as u64,
             pixels_with_data: sum.count,
-            values: (sum.count > 0).then(|| Values {
-                lowest: sum.lowest,
-                highest: sum.highest,
-                mean: sum.mean,
-                standard_deviation: (sum.squares / sum.count as f64).sqrt(),
-            }),
+            values: sum.values(),
         })
     }
 
@@ -92,7 +87,7 @@ impl Raster {
 }
 
 /// Welford's method: the mean and the spread stay exact over billions of values, where a plain sum of squares does not.
-struct Sum {
+pub(crate) struct Sum {
     count: u64,
     lowest: f64,
     highest: f64,
@@ -113,7 +108,21 @@ impl Default for Sum {
 }
 
 impl Sum {
-    fn add(&mut self, value: f64) {
+    pub(crate) fn count(&self) -> u64 {
+        self.count
+    }
+
+    /// `None` when there are none.
+    pub(crate) fn values(&self) -> Option<Values> {
+        (self.count > 0).then(|| Values {
+            lowest: self.lowest,
+            highest: self.highest,
+            mean: self.mean,
+            standard_deviation: (self.squares / self.count as f64).sqrt(),
+        })
+    }
+
+    pub(crate) fn add(&mut self, value: f64) {
         self.count += 1;
         self.lowest = self.lowest.min(value);
         self.highest = self.highest.max(value);
