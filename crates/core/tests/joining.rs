@@ -159,6 +159,36 @@ fn a_later_file_lies_over_an_earlier_one_and_shows_it_through_its_gaps() {
 }
 
 #[test]
+fn a_pixel_is_replaced_in_all_bands_or_in_none() {
+    let (_folder, at) = folder();
+    let files = ["below.tif", "above.tif"].map(&at);
+    test_files::write_bytes(&files[0], (2, 1, 2), CORNER, 10.0, |_, _, band| band as u8);
+    // Its first pixel holds data in the first band only, its second in none.
+    test_files::write_bytes(&files[1], (2, 1, 2), CORNER, 10.0, |x, _, band| {
+        if x == 0 && band == 1 { 9 } else { 0 }
+    });
+    test_files::set_nodata(&files[0], 0.0);
+    test_files::set_nodata(&files[1], 0.0);
+    let (_result_folder, result) = joined(&files, Joining::OnTop, &Default::default());
+    assert_eq!(pixels(&result, 1), [9.0, 1.0]);
+    assert_eq!(pixels(&result, 2), [0.0, 2.0]);
+}
+
+#[test]
+fn only_what_all_files_say_is_said_of_the_result() {
+    let (_folder, at) = folder();
+    let files = ["a.tif", "b.tif"].map(&at);
+    for (file, day) in files.iter().zip(["1", "2"]) {
+        write_tile(file, (0, 0), (20, 20), 1);
+        test_files::describe(file, &[("CAMERA", "A"), ("DAY", day)]);
+    }
+    let (_result_folder, result) = joined(&files, Joining::OnTop, &Default::default());
+    let said = |key| test_files::description(&result.info().path, key);
+    assert_eq!(said("CAMERA").as_deref(), Some("A"));
+    assert_eq!(said("DAY"), None);
+}
+
+#[test]
 fn files_on_other_grids_and_in_other_systems_are_converted_as_gdalwarp_does() {
     let (_folder, at) = folder();
     let files = ["utm.tif", "other_zone.tif", "coarse.tif"].map(&at);
@@ -344,7 +374,7 @@ fn a_damaged_source_is_named_and_there_is_no_result() {
     test_files::damage_pixels(&files[1]);
     for joining in [Joining::OnTop, Joining::AsBands] {
         let error = refusal(&files, joining, &Default::default());
-        assert!(error.contains("bad.tif"), "{error}");
+        assert!(error.contains(files[1].to_str().unwrap()), "{error}");
         assert!(!error.contains("good.tif"), "{error}");
     }
 }
@@ -378,6 +408,11 @@ fn stacked_files_become_bands_with_their_names_and_the_finest_pixels() {
     for (index, value) in pixels(&result, 4).into_iter().enumerate() {
         assert_eq!(value, (index % 40 / 2 * 10) as f64, "{index}");
     }
+
+    // Also when the first file has the larger ones.
+    let turned = [files[2].clone(), files[0].clone()];
+    let (_result_folder, result) = joined(&turned, Joining::AsBands, &options);
+    assert_eq!((result.info().width, result.info().height), (40, 30));
 
     let picked = ConvertOptions {
         bands: vec![4, 1],
@@ -477,26 +512,37 @@ fn gaps_are_filled_as_gdal_does_and_other_pixels_stay() {
     }
 }
 
-/// The program works on 2048 columns at a time here.
+/// The program works on 2048 columns and 4096 rows at a time here.
 #[test]
 fn a_gap_across_the_parts_of_a_large_file_has_no_seam() {
     let (_folder, at) = folder();
-    let path = at("wide.tif");
-    let slope = |x: usize| (x / 40) as u8 + 20;
-    test_files::write_bytes(&path, (4500, 40, 1), CORNER, 1.0, |x, y, _| {
-        let is_gap = (1990..2110).contains(&x) && (5..35).contains(&y) || y == 20;
-        if is_gap { 0 } else { slope(x) }
+    let path = at("large.tif");
+    let (width, height) = (2100, 4200);
+    test_files::write_bytes(&path, (width, height, 1), CORNER, 1.0, |x, y, _| {
+        let (near_x, near_y) = ((2030..2070).contains(&x), (4080..4110).contains(&y));
+        let is_gap = near_x && near_y
+            || near_x && (100..200).contains(&y)
+            || near_y && (100..200).contains(&x);
+        match is_gap {
+            true => 0,
+            // Other values on each side of the borders, and enough of them that they are not taken for classes.
+            false => {
+                let (right, below) = (u8::from(x >= 2048), u8::from(y >= 4096));
+                20 + right * 60 + below * 90 + ((x * 7 + y * 3) % 50) as u8
+            }
+        }
     });
     test_files::set_nodata(&path, 0.0);
     let (_result_folder, result) = fill(&path, 100).unwrap();
     let found = pixels(&result, 1);
     let reference = test_files::gdal_fill(&path, 100.0);
     for (index, (found, expected)) in found.iter().zip(&reference).enumerate() {
+        let (x, y) = (index % width, index / width);
+        // GDAL rounds in another way.
         assert!(
-            (found - expected).abs() <= 1.0,
-            "{index}: {found} {expected}"
+            *found != 0.0 && (found - expected).abs() <= 1.0,
+            "{x}, {y}: {found} {expected}"
         );
-        assert!((found - f64::from(slope(index % 4500))).abs() <= 2.0);
     }
 }
 
@@ -523,12 +569,16 @@ fn filled_pixels_of_masks_and_opacity_bands_are_seen() {
 fn classes_are_filled_with_one_of_them() {
     let (_folder, at) = folder();
     let path = at("codes.tif");
-    test_files::write_codes(&path, 100, 20);
+    test_files::write_bytes(&path, (100, 20, 1), CORNER, 10.0, |x, _, _| match x {
+        0..48 => 10,
+        48..53 => 77,
+        _ => 30,
+    });
     test_files::set_nodata(&path, 77.0);
     let (_result_folder, result) = fill(&path, 5).unwrap();
-    let values = pixels(&result, 1);
-    assert_eq!(values[0], 10.0);
-    assert!(values.iter().all(|value| [10.0, 30.0].contains(value)));
+    // The one in the middle is as far from both.
+    assert_eq!(pixels(&result, 1)[48..50], [10.0, 10.0]);
+    assert_eq!(pixels(&result, 1)[51..53], [30.0, 30.0]);
 }
 
 #[test]

@@ -808,6 +808,27 @@ pub fn write_bytes(
     dataset.close().unwrap();
 }
 
+/// Writes these entries into the description of a raster.
+pub fn describe(path: &Path, entries: &[(&str, &str)]) {
+    let mut dataset = Dataset::open_ex(
+        path,
+        DatasetOptions {
+            open_flags: GdalOpenFlags::GDAL_OF_UPDATE,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    for (key, value) in entries {
+        dataset.set_metadata_item(key, value, "").unwrap();
+    }
+    dataset.close().unwrap();
+}
+
+/// An entry in the description of a raster.
+pub fn description(path: &Path, key: &str) -> Option<String> {
+    Dataset::open(path).unwrap().metadata_item(key, "")
+}
+
 /// Says where a raster without a position lies: in UTM zone 31N, with pixels of 10 metres.
 pub fn give_position(path: &Path) {
     let mut dataset = Dataset::open_ex(
