@@ -1258,6 +1258,18 @@ fn an_export_is_foretold_and_becomes_a_layer() {
 }
 
 #[test]
+fn the_export_panel_says_how_accurate_another_coordinate_system_is() {
+    // NAD27, near New York.
+    let (_folder, path) = file(|path| {
+        test_files::write_hills(path, 4267, (-74.0, 40.7), (0.0001, -0.0001));
+    });
+    let mut window = open_export(&path);
+    assert!(window.query_by_label_contains("can be off").is_none());
+    choose(&mut window, "System:", "WGS 84");
+    window.get_by_label("Places can be off by about 1.9 m.");
+}
+
+#[test]
 fn a_rectangle_drawn_on_the_map_is_exported() {
     let (folder, path) = file(|path| test_files::write(path, "ZSTD"));
     let mut window = open_export(&path);
@@ -1291,6 +1303,7 @@ fn a_rectangle_drawn_on_the_map_is_exported() {
     assert!(app(&mut window).exporting.is_drawing());
     click(&mut window, "Measure length");
     assert!(!app(&mut window).exporting.is_drawing());
+    wait(&mut window, "what will be made", is_quiet);
 }
 
 #[test]

@@ -41,7 +41,7 @@ use styling::Styling;
 use tiles::{Division, Tiles};
 use view::{History, View};
 
-/// Opens the window, with a file or empty, and returns when it is closed.
+/// Opens the window, with a file or empty, and ends the program when it is closed.
 pub fn run(file: Option<PathBuf>) -> Result<(), Box<dyn Error>> {
     crate::console::close_if_ours();
     let mut options = eframe::NativeOptions {
@@ -61,7 +61,11 @@ pub fn run(file: Option<PathBuf>) -> Result<(), Box<dyn Error>> {
             Ok(Box::new(app))
         }),
     )
-    .map_err(|error| format!("cannot open a window: {error}").into())
+    .map_err(|error| format!("cannot open a window: {error}"))?;
+    // All that writes has ended, but a thread may still be reading. An ordinary exit takes away the global data of GDAL and
+    // PROJ while it uses them, which can crash.
+    // SAFETY: ends the program at once.
+    unsafe { libc::_exit(0) }
 }
 
 /// By default every graphics system is started, to pick the best. On Windows that can crash inside a graphics driver (seen
