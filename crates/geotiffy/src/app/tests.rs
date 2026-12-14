@@ -2333,6 +2333,30 @@ fn contours_are_written_to_a_file_of_lines_and_counted() {
     assert_eq!(heights, [-10.0, 20.0, 30.5]);
 }
 
+/// What was chosen for one file must not cut another one without a word.
+#[test]
+fn contours_begin_with_the_whole_layer() {
+    let (folder, path) = hills();
+    let other = folder.path().join("other.tif");
+    fs::copy(&path, &other).unwrap();
+    let mut window = open(&[&other, &path]);
+    use_tool(&mut window, "map", "Terrain");
+    click(&mut window, "Area, pixels and storage");
+    window.run_steps(30);
+    choose(&mut window, "Keep:", "Typed limits");
+    write_in(&mut window, "East:", "500100");
+    choose(&mut window, "Tool:", "Contours");
+    wait(&mut window, "what will be made", is_quiet);
+    window.get_by_label("Lines over 300 x 200 pixels of 10.");
+    choose(&mut window, "Keep:", "Typed limits");
+    write_in(&mut window, "East:", "500100");
+    wait(&mut window, "what will be made", is_quiet);
+    window.get_by_label("Lines over 10 x 200 pixels of 10.");
+    choose(&mut window, "Layer:", "other");
+    wait(&mut window, "what will be made", is_quiet);
+    window.get_by_label("Lines over 300 x 200 pixels of 10.");
+}
+
 #[test]
 fn files_beside_a_new_shapefile_are_not_replaced_unasked() {
     let (folder, path) = hills();

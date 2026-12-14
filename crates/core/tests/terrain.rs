@@ -264,6 +264,18 @@ fn level_ground_falls_in_no_direction() {
     }
 }
 
+/// North is 0 and not 360, also where the ground falls ever so little to the west of it.
+#[test]
+fn no_direction_is_a_full_turn() {
+    let (_folder, at) = folder();
+    let file = at("north.tif");
+    let heights: Vec<f64> = (0..64)
+        .map(|it| f64::from(it / 8) + f64::from(it % 8) * 1e-9)
+        .collect();
+    test_files::write_numbers(&file, (8, 8), &heights);
+    assert_eq!(find(Terrain::Aspect, &file), [0.0; 64]);
+}
+
 /// What lies outside the area to keep still says how steep its edge is.
 #[test]
 fn part_of_a_file_is_the_same_as_in_the_whole() {
@@ -443,13 +455,30 @@ fn the_colours_of_a_file_are_those_on_the_map() {
     assert_as_drawn(&finished, &file, true);
 }
 
+/// The rows are shared out among several processors, and the shading looks at neighbours.
+#[test]
+fn the_colours_of_a_large_file_show_no_seams() {
+    let (_folder, at) = folder();
+    let file = at("large.tif");
+    let (width, height) = (2500, 300);
+    let numbers: Vec<f32> = (0..width * height)
+        .map(|it| (it * 7919 % 1009) as f32 / 100.0)
+        .collect();
+    test_files::write_numbers(&file, (width, height), &numbers);
+    let style = shown(ramp(1, Some(Light::USUAL)), &file);
+    assert_as_drawn(&style, &file, true);
+}
+
 #[test]
 fn colours_need_no_opacity_where_nothing_is_hidden() {
     let (_folder, at) = folder();
     let file = at("numbers.tif");
     let numbers: Vec<u8> = (0..200).collect();
     test_files::write_numbers(&file, (20, 10), &numbers);
-    assert_as_drawn(&shown(ramp(1, None), &file), &file, false);
+    let mut style = shown(ramp(1, None), &file);
+    assert_as_drawn(&style, &file, false);
+    style.finish.hidden = vec![Range::new(50.0, 60.0).unwrap()];
+    assert_as_drawn(&style, &file, true);
 }
 
 #[test]

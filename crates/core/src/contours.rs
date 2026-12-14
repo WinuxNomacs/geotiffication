@@ -535,3 +535,34 @@ impl<'a> Tracer<'a> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What is held is counted, and the count is the only limit.
+    #[test]
+    fn drawn_lines_give_their_memory_back() {
+        let ladder = Ladder::new(&Levels::At(vec![20.0, 50.5, 80.0])).unwrap();
+        let mut count = 0;
+        let mut draw = |_: f64, _: &[(f64, f64)]| {
+            count += 1;
+            Ok(())
+        };
+        let mut tracer = Tracer::new(&ladder, 50, &mut draw);
+        for row in 0..50 {
+            let heights: Vec<f64> = (0..50)
+                .map(|column| f64::from((row * 50 + column) * 7919 % 101))
+                .collect();
+            tracer.add(&heights).unwrap();
+            assert!(tracer.held > 0 || row == 0);
+        }
+        tracer.give_up(tracer.top).unwrap();
+        assert_eq!(tracer.held, 0);
+        assert_eq!(tracer.free.len(), tracer.lines.len());
+        tracer.hold(MOST_HELD).unwrap();
+        let error = tracer.hold(1).unwrap_err().to_string();
+        assert!(error.contains("too much memory"), "{error}");
+        assert!(count > 100);
+    }
+}

@@ -278,6 +278,60 @@ fn a_height_that_is_exactly_that_of_pixels_gives_one_line() {
         (15, 25),
     ];
     assert_eq!(corners, HashSet::from(sides));
+
+    // Nor are two of them side by side, from one to the other and back.
+    test_files::write_numbers(&file, (4, 3), &[0_u8, 0, 0, 0, 0, 5, 5, 0, 0, 0, 0, 0]);
+    let error = attempt(&file, &every(5.0, 0.0), "lines.shp", &Default::default()).unwrap_err();
+    assert!(error.contains("no line"), "{error}");
+}
+
+/// Typed heights and equal steps are found in different ways.
+#[test]
+fn equal_steps_give_the_lines_of_the_same_heights_one_by_one() {
+    let (_folder, at) = folder();
+    let file = at("whole.tif");
+    // Every height is exactly that of many pixels, side by side.
+    let heights: Vec<i16> = (0..40 * 30)
+        .map(|it| (it * 7919 % 101 % 7) as i16)
+        .collect();
+    test_files::write_numbers(&file, (40, 30), &heights);
+    test_files::lie_at(&file, 32631, &[CORNER.0, PIXEL, 0.0, CORNER.1, 0.0, -PIXEL]);
+    let all = Levels::At((0..7).map(f64::from).collect());
+    let lines = |levels: &Levels| -> Vec<_> {
+        let lines = draw(&file, levels).into_iter();
+        lines.map(|line| (line.height, line.points)).collect()
+    };
+    let expected = lines(&all);
+    assert!(expected.len() > 100);
+    assert_eq!(lines(&every(1.0, 0.0)), expected);
+    // In any order.
+    let mixed = Levels::At([3, 0, 6, 1, 5, 4, 2].map(f64::from).to_vec());
+    assert_eq!(lines(&mixed), expected);
+}
+
+/// Two high corners face each other, and so do two low ones. The mean of all says which of them are joined.
+#[test]
+fn a_line_through_a_saddle_goes_round_the_corners_that_differ_from_its_middle() {
+    let (_folder, at) = folder();
+    let file = at("saddle.tif");
+    test_files::write_numbers(&file, (2, 2), &[9_u8, 0, 0, 9]);
+    test_files::lie_at(&file, 32631, &[CORNER.0, PIXEL, 0.0, CORNER.1, 0.0, -PIXEL]);
+    // The middle is 4.5 high.
+    for (height, has_low_corners) in [(4.0, true), (5.0, false)] {
+        let lines = draw(&file, &Levels::At(vec![height]));
+        assert_eq!(lines.len(), 2);
+        for line in lines {
+            let count = line.points.len() as f64;
+            let x = line.points.iter().map(|point| point.0).sum::<f64>() / count;
+            let y = line.points.iter().map(|point| point.1).sum::<f64>() / count;
+            // The low corners are those at the top right and the bottom left.
+            assert_eq!(
+                (x > 1.0) != (y > 1.0),
+                has_low_corners,
+                "{height}: {x}, {y}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -331,6 +385,39 @@ fn each_kind_of_file_says_how_high_its_lines_are_and_where_they_lie() {
     }
 }
 
+/// The hills lie where the longitude goes from 180 to -180. A line that jumps between the two would cross the whole map.
+#[test]
+fn lines_in_degrees_are_cut_at_the_edge_of_the_map() {
+    let (_folder, at) = folder();
+    let file = at("hills.tif");
+    let corner = (262_000.0, 4_987_000.0);
+    test_files::write_hills(&file, 32601, corner, (PIXEL, -PIXEL));
+    let options = ConvertOptions::default();
+    let (folder, ..) = attempt(&file, &every(20.0, 0.0), "lines.geojson", &options).unwrap();
+    let text = fs::read_to_string(folder.path().join("lines.geojson")).unwrap();
+    let (mut sides, mut cuts) = ([0, 0], 0);
+    for line in text.split("\"coordinates\":[").skip(1) {
+        // Each part of a line that was cut stands in brackets of its own.
+        for part in line.split("]]") {
+            let points = part.split('[').filter(|point| point.contains(','));
+            let longitudes: Vec<f64> = points
+                .filter_map(|point| point.split(',').next()?.parse().ok())
+                .collect();
+            for pair in longitudes.windows(2) {
+                assert!((pair[0] - pair[1]).abs() < 0.01, "{pair:?}");
+            }
+            for longitude in &longitudes {
+                sides[usize::from(*longitude > 0.0)] += 1;
+                cuts += usize::from(longitude.abs() == 180.0);
+            }
+        }
+    }
+    assert!(
+        sides[0] > 100 && sides[1] > 100 && cuts > 1,
+        "{sides:?} {cuts}"
+    );
+}
+
 /// `$INSUNITS` of a drawing: 6 for metres, 21 for US survey feet, 0 for none.
 #[test]
 fn a_drawing_says_what_its_units_are() {
@@ -350,6 +437,57 @@ fn a_drawing_says_what_its_units_are() {
         let mut lines = text.lines().skip_while(|line| *line != "$INSUNITS");
         assert_eq!(lines.nth(2).unwrap().trim(), unit);
     }
+}
+
+/// The values in a drawing that come after this code, as the lines of text they are.
+fn coded<'a>(drawing: &'a str, code: &str) -> Vec<&'a str> {
+    let lines: Vec<&str> = drawing.lines().map(str::trim).collect();
+    let pairs = lines.as_chunks::<2>().0.iter();
+    let found = pairs.filter(|pair| pair[0] == code);
+    found.map(|pair| pair[1]).collect()
+}
+
+#[test]
+fn a_drawing_numbers_its_parts_once_and_closes_its_rings() {
+    let (_folder, at) = folder();
+    let file = at("hills.tif");
+    write_hills(&file);
+    let options = ConvertOptions::default();
+    let levels = Levels::At(vec![0.1 + 0.2, 50.0]);
+    let (folder, contours, _) = attempt(&file, &levels, "lines.dxf", &options).unwrap();
+    let drawing = folder.path().join("lines.dxf");
+    let text = fs::read_to_string(&drawing).unwrap();
+
+    let handles: Vec<u32> = (coded(&text, "5").iter().chain(&coded(&text, "105")))
+        .filter_map(|handle| u32::from_str_radix(handle, 16).ok())
+        .collect();
+    let unique: HashSet<u32> = handles.iter().copied().collect();
+    let seed = text.lines().skip_while(|line| *line != "$HANDSEED").nth(2);
+    let seed = u32::from_str_radix(seed.unwrap(), 16).unwrap();
+    // The seed itself is the one that is there once more, or not among them.
+    assert!(handles.len() > contours.lines && unique.len() == handles.len());
+    assert_eq!(handles.iter().filter(|handle| **handle >= seed).count(), 1);
+
+    let (lines, _) = test_files::read_lines(&drawing);
+    let rings = lines.iter().filter(|line| is_ring(line)).count();
+    assert!(rings > 0 && rings < lines.len());
+    let shapes = text.split("LWPOLYLINE").skip(1);
+    let closed = shapes.filter(|shape| coded(shape.trim_start(), "70")[0] == "1");
+    assert_eq!(closed.count(), rings);
+    let heights: HashSet<&str> = coded(&text, "38").into_iter().collect();
+    assert_eq!(heights, HashSet::from(["0.3", "50"]));
+
+    // All of it lies within what the drawing says about its extent.
+    let corner = |name: &str| {
+        let mut lines = text.lines().skip_while(|line| *line != name).skip(2);
+        let x: f64 = lines.next().unwrap().parse().unwrap();
+        (x, lines.nth(1).unwrap().parse::<f64>().unwrap())
+    };
+    let (low, high) = (corner("$EXTMIN"), corner("$EXTMAX"));
+    let points = || lines.iter().flat_map(|line| &line.points);
+    let west = points().map(|it| it.0).fold(f64::INFINITY, f64::min);
+    let north = points().map(|it| it.1).fold(f64::NEG_INFINITY, f64::max);
+    assert!((low.0 - west).abs() < 1e-5 && (high.1 - north).abs() < 1e-5);
 }
 
 #[test]

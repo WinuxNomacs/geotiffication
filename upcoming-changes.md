@@ -14,8 +14,9 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 - [x] Part 3, terrain, colours and contours: built, on the branch `phase-analysis-terrain`
 - [x] Part 3: 31 deliberate mistakes put into its code. The tests missed ten
-- [ ] Part 3: tests for those ten
-- [ ] Part 3: all tests on Windows and in the Linux container, the window in WSL, the size of the program
+- [x] Part 3: tests for those ten. One of them changes nothing that can be seen
+- [x] Part 3: all 448 tests on Windows, the real window on Windows
+- [ ] Part 3: all tests in the Linux container, the window in WSL
 - [ ] Part 3: merged and pushed
 - [x] Part 4, zones and volumes: first draft of everything, not compiled yet, on the branch `phase-analysis-zones`
 - [ ] Part 4: compiles, tests pass
@@ -292,6 +293,9 @@ UI.
   layers, units), and our code the lines in it. Rings are closed ones in DXF. GDAL reads every file back and counts the lines.
 - Most of the time for GeoJSON goes into GDAL's writing and reading. It is left to GDAL, which also splits lines at 180 degrees.
 - The lines of a Shapefile get their names together, the `.shp` last. If one cannot be put in place, the old files come back.
+- Writing DXF files makes the program half a megabyte larger: 69.3 MB on Windows.
+- After a Shapefile, GeoJSON or DXF file is written, it is read back and its lines are counted. Nothing in the tests makes GDAL lose a
+  line, so only that this check passes is tested, not that it fails.
 - The window cannot show contours yet, so it says how many it wrote. That comes with vector layers.
 
 ### Checked before planning
