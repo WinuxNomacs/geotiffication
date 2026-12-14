@@ -300,6 +300,8 @@ fn open(path: &Path) -> Result<Raster> {
     if !metadata.is_file() {
         return Err(Error::new("not a file"));
     }
+    // GDAL does not say when the system refuses, such as without permission or with too many files open.
+    fs::File::open(path).map_err(|error| Error::new(error.to_string()))?;
     let path = std::path::absolute(path).map_err(|error| Error::new(error.to_string()))?;
     let dataset = Dataset::open_ex(
         &path,
