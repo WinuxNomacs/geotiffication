@@ -15,10 +15,9 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 - [x] Planned with the user, and the way to save and to show edits tried on a large compressed file
 - [ ] Part 1: edits, undo and saving in the engine, the description of a file, and the command `edit`
   - [x] Engine (`edit.rs`, `pieces.rs`, `repaint.rs`, `shrink.rs`, `overlay.rs`, `saving.rs`, `description.rs` in `crates/core/src`): values and no
-    data inside an outline, undo and redo, overviews that follow, unsaved edits shown, saving and "save as"; 16 tests in
-    `crates/core/tests/editing.rs`
-  - [ ] Tests of the description, of other kinds of file, and of everything under "What can go wrong"
-  - [ ] Command `edit` with its tests, `README.md` and `docs/command-line.md`
+    data inside an outline, undo and redo, overviews that follow, unsaved edits shown, saving and "save as"
+  - [x] Tests of the description, of other kinds of file, and of everything under "What can go wrong", in `crates/core/tests/editing`
+  - [x] Command `edit` with its tests, `README.md` and `docs/command-line.md`
   - [ ] Each new test seen failing, Linux, time and memory on a large file
 - [ ] Part 2: the panel "Edit", with values set inside outlines, undo, saving and unsaved changes
 - [ ] Part 3: filling, raising, smoothing and the brush

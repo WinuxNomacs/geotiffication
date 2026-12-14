@@ -4,7 +4,7 @@ View, edit and analyse GeoTIFF files, and read PNG, JPEG, ERDAS Imagine and ASCI
 automation, and an SDK for Rust and then Python, all on the same engine.
 
 **Status: early development.** There are no downloads yet. So far it can describe, measure, check,
-convert, merge, draw and calculate with rasters from the command line, and show several on a map. The design and the order of work are in
+convert, edit, merge, draw and calculate with rasters from the command line, and show several on a map. The design and the order of work are in
 [upcoming-changes.md](upcoming-changes.md).
 
 ```
@@ -15,6 +15,7 @@ geotiffy profile elevation.tif --line 500000,4980000,501000,4981000   # heights 
 geotiffy validate elevation.tif        # finds damaged parts
 geotiffy convert elevation.tif cloud.tif --layout cog
 geotiffy convert elevation.tif part.tif --polygons area.geojson --crs 3857
+geotiffy edit elevation.tif new.tif --polygons lake.geojson --value 312.5   # or --in-place, --no-data, --nodata, --assign-crs
 geotiffy merge west.tif east.tif both.tif   # later files lie over earlier ones
 geotiffy stack red.tif green.tif blue.tif colour.tif
 geotiffy fill elevation.tif whole.tif --distance 20

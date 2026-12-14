@@ -310,6 +310,13 @@ fn same_crs(one: Option<&Crs>, other: Option<&Crs>) -> bool {
     }
 }
 
+impl Raster {
+    /// What the file says about its pixels, and what else it says.
+    pub fn description(&self) -> Result<Description> {
+        Description::of(self)
+    }
+}
+
 /// How many points on the ground say where the raster lies, in place of a position.
 pub(crate) fn control_points(raster: &Raster) -> c_int {
     // SAFETY: the handle belongs to the raster, which outlives the call.
