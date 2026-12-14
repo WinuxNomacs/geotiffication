@@ -22,6 +22,7 @@ use crate::pieces::{Changed, Layer, Pieces, Reader, with_layer};
 use crate::placed::Affine;
 use crate::raster::{Raster, Window};
 use crate::repaint::{Repaint, Rule, is_missing};
+use crate::saving::is_jpeg;
 
 /// The part of an edit that is looking for a value that no pixel has, when it has to.
 const LOOKING: f64 = 0.4;
@@ -73,7 +74,7 @@ pub struct Edited {
 pub enum NewMarking {
     /// The nodata value, which no pixel had.
     Nodata(f64),
-    /// A mask, since every value is in use.
+    /// A mask, since every value is in use or the file does not keep values as they are.
     Mask,
 }
 
@@ -283,13 +284,17 @@ impl Editing {
                     layers.push((Layer::Mask, 0.0));
                 } else {
                     start = LOOKING;
-                    let nodata = self.unused(&reader, &mut |part| on_progress(part * LOOKING))?;
+                    // JPEG does not keep a value as it is, so none can stand for no data.
+                    let nodata = match is_jpeg(&reader.file) {
+                        true => None,
+                        false => self.unused(&reader, &mut |part| on_progress(part * LOOKING))?,
+                    };
                     if let Some(nodata) = nodata {
                         about.description.nodata = Some(nodata);
                         marking = Some(NewMarking::Nodata(nodata));
                         layers.extend(in_bands(nodata));
                     } else {
-                        in_all_bands("a mask, which is needed since all values are in use,")?;
+                        in_all_bands("a mask, which is needed since no value is free,")?;
                         about.has_mask = true;
                         marking = Some(NewMarking::Mask);
                         layers.push((Layer::Mask, 0.0));
@@ -621,5 +626,61 @@ pub(crate) fn whole((width, height): (usize, usize)) -> Window {
         y: 0,
         width,
         height,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ops::ControlFlow;
+
+    use super::*;
+
+    #[test]
+    fn temporary_files_go_when_nothing_uses_them() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("sample.tif");
+        test_files::write(&path, "DEFLATE");
+        let mut editing = Editing::new(&Raster::open(&path).unwrap()).unwrap();
+        let mut set = |value: f64, column: usize| {
+            let edit = Edit {
+                spot: Spot::Pixel { column, row: 0 },
+                bands: Vec::new(),
+                change: Change::Values(vec![value]),
+            };
+            editing
+                .edit(&edit, &mut |_| ControlFlow::Continue(()))
+                .unwrap();
+            fs::read_dir(editing.folder.path()).unwrap().count()
+        };
+        assert_eq!([set(1.0, 0), set(2.0, 1)], [1, 2]);
+        // An edit in place of one that was taken back gives up what that had kept.
+        editing.undo();
+        editing.undo();
+        let edits = editing.folder.path().to_owned();
+        assert_eq!(fs::read_dir(&edits).unwrap().count(), 2);
+        let edit = Edit {
+            spot: Spot::Everywhere,
+            bands: Vec::new(),
+            change: Change::Values(vec![3.0]),
+        };
+        editing
+            .edit(&edit, &mut |_| ControlFlow::Continue(()))
+            .unwrap();
+        assert_eq!(fs::read_dir(&edits).unwrap().count(), 1);
+
+        // A raster that shows the edits can outlive them.
+        let view = editing.view().unwrap();
+        let shown = Raster::open_edited(&view).unwrap();
+        drop(editing);
+        let pixel = Window {
+            x: 5,
+            y: 5,
+            width: 1,
+            height: 1,
+        };
+        assert_eq!(shown.read(1, pixel, 1, 1).unwrap(), [3.0]);
+        drop(shown);
+        drop(view);
+        assert!(!edits.exists());
     }
 }

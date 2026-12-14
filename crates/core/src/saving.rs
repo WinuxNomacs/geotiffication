@@ -685,7 +685,7 @@ fn close(raster: Raster) -> Result<()> {
     engine::system_error().map_or(closed, Err)
 }
 
-fn is_jpeg(file: &Raster) -> bool {
+pub(crate) fn is_jpeg(file: &Raster) -> bool {
     (file.info().compression.as_deref()).is_some_and(|name| name.contains("JPEG"))
 }
 

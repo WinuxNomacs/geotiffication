@@ -217,6 +217,9 @@ impl Raster {
                 ..Default::default()
             },
         )?;
+        // Before anything else is asked of the file, since GDAL then passes it on to the part that writes.
+        // SAFETY: the dataset is one of the GTiff driver, and outlives the call.
+        unsafe { set_allowed_error(dataset.c_dataset(), 0.0) };
         let info = describe(&dataset, path.to_owned(), "GeoTIFF", 0)?;
         Ok(Raster::new(dataset, info))
     }
@@ -502,6 +505,14 @@ fn describe(
         crs,
         placement,
     })
+}
+
+unsafe extern "C" {
+    /// `GTIFFSetMaxZError`, by the name that C++ compilers give it. A file with LERC compression can allow its values to be a
+    /// little off. Without this, each time a block is written again they would move by that much once more.
+    #[cfg_attr(windows, link_name = "?GTIFFSetMaxZError@@YAXPEAXN@Z")]
+    #[cfg_attr(not(windows), link_name = "_Z17GTIFFSetMaxZErrorPvd")]
+    fn set_allowed_error(dataset: gdal_sys::GDALDatasetH, most: std::ffi::c_double);
 }
 
 /// How many bytes one value of the band takes.

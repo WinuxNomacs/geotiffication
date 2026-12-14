@@ -1,5 +1,8 @@
 //! Changing pixels and descriptions, taking that back, and saving it.
 
+mod describing;
+mod saving;
+
 use std::fs;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};

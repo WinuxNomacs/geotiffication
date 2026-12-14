@@ -457,7 +457,7 @@ fn what_is_hidden_stays_hidden() {
     let (_folder, both) = folder_with(|path| {
         test_files::write(path, "DEFLATE");
         test_files::make_holes(path, &[(200, 100)]);
-        test_files::hide_left_half(path);
+        test_files::hide_left_half(path, false);
     });
     let (_folder, masked) = folder_with(|path| test_files::write_half_hidden(path, Hiding::Mask));
     let left_half = |index: usize, width: usize| index % width < width / 2;

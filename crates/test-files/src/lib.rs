@@ -706,12 +706,15 @@ pub fn write_shapefile(path: &Path, outlines: &[&[(f64, f64)]], epsg: Option<u32
     dataset.close().unwrap();
 }
 
-/// Adds a mask to a file that hides the left half.
-pub fn hide_left_half(path: &Path) {
+/// Adds a mask that hides the left half, inside the file or beside it.
+pub fn hide_left_half(path: &Path, beside: bool) {
     let dataset = Dataset::open_ex(
         path,
         DatasetOptions {
-            open_flags: GdalOpenFlags::GDAL_OF_UPDATE,
+            open_flags: match beside {
+                true => GdalOpenFlags::GDAL_OF_READONLY,
+                false => GdalOpenFlags::GDAL_OF_UPDATE,
+            },
             ..Default::default()
         },
     )
