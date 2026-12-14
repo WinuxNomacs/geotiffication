@@ -220,6 +220,31 @@ fn planned<'a>(task: &Task, files: &[Named<'a>], options: &ConvertOptions) -> Re
     }
 }
 
+/// How to read what the values of a band stand for. Of the options, those count that say where the pixels lie.
+pub(crate) fn values_of<'a>(
+    source: &'a Raster,
+    band: usize,
+    options: &ConvertOptions,
+) -> Result<Plan<'a>> {
+    source.number_band(band)?;
+    let working = Working {
+        numbers: Numbers::Float64,
+        has_classes: false,
+        can_make_gaps: false,
+        unit: String::new(),
+        rule: WorkRule::Same,
+    };
+    let inputs = [Input { source, band }];
+    let options = ConvertOptions {
+        cut: options.cut.clone(),
+        crs: options.crs.clone(),
+        pixel_size: options.pixel_size,
+        resampling: options.resampling,
+        ..Default::default()
+    };
+    working.plan(&inputs, sheets(&inputs), &options)
+}
+
 /// Whether 32 bits are too few for the fractions that come of its values.
 fn has_many_digits(band: &BandInfo) -> bool {
     ["UInt32", "Int32", "UInt64", "Int64", "Float64"].contains(&band.data_type.as_str())
@@ -359,7 +384,7 @@ impl Working {
             match &mut rule {
                 WorkRule::Terrain(survey) => survey.ground = ground,
                 WorkRule::Colours(colouring) => colouring.ground = ground,
-                WorkRule::Formula(_) | WorkRule::Table(_) => {}
+                WorkRule::Formula(_) | WorkRule::Table(_) | WorkRule::Same => {}
             }
         }
         Ok(Plan {

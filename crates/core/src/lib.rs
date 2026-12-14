@@ -7,6 +7,7 @@ mod areas;
 mod classes;
 mod colouring;
 mod compute;
+mod contours;
 mod convert;
 mod counting;
 mod crs;
@@ -19,6 +20,7 @@ mod formula;
 mod gaps;
 mod identify;
 mod job;
+mod lines;
 mod map;
 mod map_picture;
 mod new_file;
@@ -46,6 +48,7 @@ mod translate;
 
 pub use accuracy::{Accuracy, MissingGrid, accuracy};
 pub use classes::{Class, Classes, MOST_CLASSES, MOST_VALUES, Split, UniqueValue, UniqueValues};
+pub use contours::{Contours, Levels, MOST_LEVELS, preview_contours, write_contours};
 pub use convert::{
     Compression, ConvertOptions, Fit, Layout, Outlook, Resampling, convert, join, preview,
     preview_joined,

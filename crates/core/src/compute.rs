@@ -99,6 +99,8 @@ pub(crate) enum WorkRule {
     Terrain(Survey),
     /// Gives red, green, blue and then the opacity. The others give one band.
     Colours(Colouring),
+    /// The one band that is read, as it is.
+    Same,
 }
 
 impl Work {
@@ -113,7 +115,7 @@ impl Work {
     /// How many pixels around one have a say in its value.
     fn reach(&self) -> usize {
         match &self.rule {
-            WorkRule::Formula(_) | WorkRule::Table(_) => 0,
+            WorkRule::Formula(_) | WorkRule::Table(_) | WorkRule::Same => 0,
             WorkRule::Terrain(_) => 1,
             WorkRule::Colours(colouring) => colouring.reach(),
         }
@@ -136,6 +138,10 @@ impl Work {
         let rows = inner.height.div_ceil(threads).max(least);
         worked.clear();
         match &self.rule {
+            WorkRule::Same => {
+                values.truncate(count);
+                return;
+            }
             WorkRule::Colours(colouring) => {
                 worked.resize(inner.width * inner.height * 4, 0.0);
                 colour(colouring, values, worked, around, inner, rows);
@@ -161,7 +167,7 @@ impl Work {
                             WorkRule::Terrain(survey) => {
                                 survey.run(values, around, inner, index * rows, worked);
                             }
-                            WorkRule::Colours(_) => unreachable!("they have been painted above"),
+                            WorkRule::Colours(_) | WorkRule::Same => unreachable!("done above"),
                         });
                     }
                 });
@@ -505,6 +511,37 @@ impl Computed<'_> {
         let Window { width, height, .. } = self.window;
         let layers = self.colours.len().max(self.layers()) + 1;
         Parts::smaller(width, height, block, VALUES_AT_ONCE / layers)
+    }
+
+    /// Reads the one band of the result, a number of whole rows at a time. A pixel without data is not a number.
+    pub(crate) fn rows(
+        &self,
+        on_progress: OnProgress,
+        take: &mut dyn FnMut(&[f64]) -> Result<()>,
+    ) -> Result<()> {
+        let Window { width, height, .. } = self.window;
+        let (source, number) = self.bands[self.colours[0] - 1];
+        let block = source.info().bands[number - 1].block_size.1.max(1);
+        let most = (VALUES_AT_ONCE / 2 / width).max(1);
+        // Whole blocks, so that none is decoded more often than needed.
+        let rows = if block <= most {
+            most / block * block
+        } else {
+            most
+        };
+        let mut pixels = Pixels::default();
+        for y in (0..height).step_by(rows) {
+            report(on_progress, y, height)?;
+            let part = Window {
+                x: 0,
+                y,
+                width,
+                height: rows.min(height - y),
+            };
+            self.read(part, &mut pixels)?;
+            take(&pixels.values[..part.width * part.height])?;
+        }
+        report(on_progress, 1, 1)
     }
 
     /// The lowest and the highest value of all colours together. `None` when there is no data.

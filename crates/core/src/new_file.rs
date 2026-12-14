@@ -1,5 +1,6 @@
 use std::ffi::{CString, OsString};
 use std::fs::{self, OpenOptions};
+use std::iter;
 use std::path::{Path, PathBuf};
 
 use tempfile::TempDir;
@@ -9,6 +10,12 @@ use crate::error::{Error, Result};
 /// Files GDAL keeps beside a GeoTIFF, by what they add to its name. They describe the pixels of that one file.
 const COMPANIONS: [&str; 3] = [".aux.xml", ".msk", ".ovr"];
 
+/// The files that a Shapefile consists of beside the `.shp`, by what they have in place of that ending. Not every one is
+/// always there: the last ones are made by other programs, and describe the lines of the file they lie beside.
+pub(crate) const SHAPEFILE: [&str; 10] = [
+    "shx", "dbf", "prj", "cpg", "qix", "sbn", "sbx", "qpj", "qmd", "shp.xml",
+];
+
 /// A file being written. It takes its final name only when [`NewFile::finish`] is called, so an interrupted or failed
 /// write leaves whatever was there as it was.
 pub(crate) struct NewFile {
@@ -17,12 +24,24 @@ pub(crate) struct NewFile {
     folder: TempDir,
     unfinished: PathBuf,
     result: PathBuf,
+    /// The endings of the files that belong to it, in place of its own.
+    others: &'static [&'static str],
     overwrite: bool,
 }
 
 impl NewFile {
     /// `sources` are the files the result is made from: it can never replace one of them.
     pub(crate) fn create(result: &Path, sources: &[&Path], overwrite: bool) -> Result<Self> {
+        NewFile::create_with(result, &[], sources, overwrite)
+    }
+
+    /// For a result of several files, which have these endings in place of its own.
+    pub(crate) fn create_with(
+        result: &Path,
+        others: &'static [&'static str],
+        sources: &[&Path],
+        overwrite: bool,
+    ) -> Result<Self> {
         let mut result = std::path::absolute(result).map_err(cannot)?;
         // Write to where a link points, rather than replace the link.
         if fs::symlink_metadata(&result).is_ok_and(|found| found.is_symlink()) {
@@ -31,14 +50,15 @@ impl NewFile {
         if result.is_dir() {
             return Err(Error::new("it is a folder"));
         }
-        if let Ok(existing) = fs::canonicalize(&result) {
+        let all = iter::once(result.clone()).chain(beside(&result, others));
+        for existing in all.filter_map(|file| fs::canonicalize(file).ok()) {
             for source in sources {
                 if fs::canonicalize(source).is_ok_and(|source| source == existing) {
                     return Err(Error::new("it is the file being read"));
                 }
             }
         }
-        refuse_existing(&result, overwrite)?;
+        refuse_existing(&result, others, overwrite)?;
         let (Some(parent), Some(name)) = (result.parent(), result.file_name()) else {
             return Err(Error::new("it has no file name"));
         };
@@ -58,6 +78,7 @@ impl NewFile {
             unfinished: folder.path().join(name),
             folder,
             result,
+            others,
             overwrite,
         })
     }
@@ -78,14 +99,26 @@ impl NewFile {
     /// Gives the file its name. It must be complete and closed.
     pub(crate) fn finish(self) -> Result<()> {
         // On the disk first, then renamed: otherwise a power cut could leave the new name on an empty file.
-        OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&self.unfinished)
-            .and_then(|file| file.sync_all())
-            .map_err(cannot)?;
-        refuse_existing(&self.result, self.overwrite)?;
-        fs::rename(&self.unfinished, &self.result).map_err(cannot)?;
+        let others = beside(&self.unfinished, self.others).filter(|file| file.exists());
+        for file in iter::once(self.unfinished.clone()).chain(others) {
+            (OpenOptions::new().read(true).write(true).open(file))
+                .and_then(|file| file.sync_all())
+                .map_err(cannot)?;
+        }
+        refuse_existing(&self.result, self.others, self.overwrite)?;
+        if self.others.is_empty() {
+            fs::rename(&self.unfinished, &self.result).map_err(cannot)?;
+        } else if let Err(failure) = self.swap_in() {
+            let error = cannot(failure.error);
+            if failure.is_undone {
+                return Err(error);
+            }
+            let kept = self.folder.keep();
+            return Err(Error::new(format!(
+                "{error}. Some of the old files could not be put back: they are in {}",
+                kept.display()
+            )));
+        }
         for companion in COMPANIONS {
             let (new, old) = (
                 with_suffix(&self.unfinished, companion),
@@ -107,17 +140,66 @@ impl NewFile {
         let _ = self.folder.close();
         Ok(())
     }
+
+    /// Puts all files in the places of the old ones, which are kept until the last one has its name. The main file comes
+    /// last, since a program that finds it looks for the others.
+    fn swap_in(&self) -> std::result::Result<(), Unswapped> {
+        let mut old = Vec::new();
+        let mut new = Vec::new();
+        let swapped = (beside(&self.unfinished, self.others)
+            .zip(beside(&self.result, self.others)))
+        .chain([(self.unfinished.clone(), self.result.clone())])
+        .enumerate()
+        .try_for_each(|(index, (from, to))| {
+            if to.exists() {
+                let aside = self.folder.path().join(format!("old-{index}"));
+                fs::rename(&to, &aside)?;
+                old.push((aside, to.clone()));
+            }
+            if from.exists() {
+                fs::rename(&from, &to)?;
+                new.push(to);
+            }
+            Ok(())
+        });
+        swapped.map_err(|error| {
+            for file in new {
+                let _ = fs::remove_file(file);
+            }
+            let outcomes: Vec<_> = (old.into_iter())
+                .map(|(aside, to)| fs::rename(aside, to))
+                .collect();
+            Unswapped {
+                error,
+                is_undone: outcomes.iter().all(std::io::Result::is_ok),
+            }
+        })
+    }
 }
 
-fn refuse_existing(result: &Path, overwrite: bool) -> Result<()> {
+/// Why files could not take the places of others, and whether those are back where they were.
+struct Unswapped {
+    error: std::io::Error,
+    is_undone: bool,
+}
+
+/// Files that belong to one, with these endings in place of its own.
+fn beside(file: &Path, endings: &'static [&'static str]) -> impl Iterator<Item = PathBuf> {
+    let file = file.to_owned();
+    endings
+        .iter()
+        .map(move |ending| file.with_extension(ending))
+}
+
+fn refuse_existing(result: &Path, others: &'static [&'static str], overwrite: bool) -> Result<()> {
     if overwrite {
         return Ok(());
     }
     if result.exists() {
         return Err(Error::new("it exists already"));
     }
-    for companion in COMPANIONS {
-        let file = with_suffix(result, companion);
+    let companions = COMPANIONS.map(|companion| with_suffix(result, companion));
+    for file in companions.into_iter().chain(beside(result, others)) {
         if file.exists() {
             return Err(Error::new(format!(
                 "{} exists already, and would be taken for a part of it",
@@ -178,6 +260,66 @@ mod tests {
         for name in names(folder.path()) {
             assert_eq!(fs::read(folder.path().join(name)).unwrap(), b"new");
         }
+    }
+
+    const SIDES: &[&str] = &["shx", "dbf", "qix"];
+
+    fn write_all(file: &Path, endings: &[&str], text: &str) {
+        for ending in endings {
+            fs::write(file.with_extension(ending), text).unwrap();
+        }
+    }
+
+    #[test]
+    fn several_files_take_the_places_of_the_old_ones_together() {
+        let folder = tempfile::tempdir().unwrap();
+        let result = folder.path().join("lines.shp");
+        write_all(&result, &["shp", "dbf", "qix", "txt"], "old");
+        let new = NewFile::create_with(&result, SIDES, &[], true).unwrap();
+        write_all(new.path(), &["shp", "shx", "dbf"], "new");
+        new.finish().unwrap();
+        // The index was about the old lines. A file that is none of them stays.
+        let found = names(folder.path());
+        assert_eq!(found, ["lines.dbf", "lines.shp", "lines.shx", "lines.txt"]);
+        for name in &found[..3] {
+            assert_eq!(fs::read(folder.path().join(name)).unwrap(), b"new");
+        }
+    }
+
+    #[test]
+    fn when_one_of_several_files_cannot_be_replaced_all_old_ones_stay() {
+        let folder = tempfile::tempdir().unwrap();
+        let result = folder.path().join("lines.shp");
+        write_all(&result, &["shp", "dbf"], "old");
+        let new = NewFile::create_with(&result, SIDES, &[], true).unwrap();
+        write_all(new.path(), &["shp", "shx", "dbf"], "new");
+        fs::write(result.with_extension("qix"), "old").unwrap();
+        // No file can take the place of a folder that holds something.
+        let in_the_way = new.folder.path().join("old-2");
+        fs::create_dir(&in_the_way).unwrap();
+        fs::write(in_the_way.join("file"), "").unwrap();
+        assert!(new.finish().is_err());
+        assert_eq!(
+            names(folder.path()),
+            ["lines.dbf", "lines.qix", "lines.shp"]
+        );
+        for ending in ["shp", "dbf", "qix"] {
+            assert_eq!(fs::read(result.with_extension(ending)).unwrap(), b"old");
+        }
+    }
+
+    #[test]
+    fn no_file_of_several_replaces_one_without_permission_or_is_a_source() {
+        let folder = tempfile::tempdir().unwrap();
+        let result = folder.path().join("lines.shp");
+        let table = result.with_extension("dbf");
+        let new = NewFile::create_with(&result, SIDES, &[], false).unwrap();
+        write_all(new.path(), &["shp", "dbf"], "new");
+        fs::write(&table, "old").unwrap();
+        assert!(new.finish().is_err());
+        assert!(NewFile::create_with(&result, SIDES, &[], false).is_err());
+        assert!(NewFile::create_with(&result, SIDES, &[&table], true).is_err());
+        assert_eq!(names(folder.path()), ["lines.dbf"]);
     }
 
     #[test]
