@@ -655,6 +655,9 @@ pub fn gdal_fill(path: &Path, reach: f64) -> Vec<f64> {
     )
     .unwrap();
     let band = dataset.rasterband(1).unwrap();
+    // On Linux its work files would be written to the current folder.
+    let work = folder.path().to_str().unwrap();
+    gdal::config::set_thread_local_config_option("CPL_TMPDIR", work).unwrap();
     // SAFETY: the handle belongs to `band`, which outlives the call. Without a mask, that of the band is used.
     let outcome = unsafe {
         gdal_sys::GDALFillNodata(
@@ -669,6 +672,7 @@ pub fn gdal_fill(path: &Path, reach: f64) -> Vec<f64> {
         )
     };
     assert_eq!(outcome, gdal_sys::CPLErr::CE_None);
+    gdal::config::clear_thread_local_config_option("CPL_TMPDIR").unwrap();
     let size = band.size();
     let pixels = band.read_as::<f64>((0, 0), size, size, None).unwrap();
     pixels.data().to_vec()
