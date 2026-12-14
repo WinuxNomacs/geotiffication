@@ -11,11 +11,16 @@ pub struct Download {
     pub sha256: &'static str,
 }
 
-/// To update GDAL or PROJ, change both values. The release page on GitHub lists the digest.
+/// To update GDAL, PROJ or libpng, change both values. The release page of GDAL and PROJ lists the digest. That of libpng
+/// is of the file that SourceForge has, whose contents are compared with the tag on GitHub.
 pub const GDAL_VERSION: &str = "3.13.4";
 const GDAL_SHA256: &str = "5322358853bffd5d62f1123cfffb54197cfef71fb750fc5b5d549ad795f005ca";
 pub const PROJ_VERSION: &str = "9.9.0";
 const PROJ_SHA256: &str = "791a0610547eeabb17006cfd49cdbd2034f3240f47ed5e88a1031811f4e2bcf3";
+/// Takes the place of the copy inside GDAL, which is 1.6.43 and has known security holes. Leave it out once GDAL has this
+/// version or a later one.
+pub const PNG_VERSION: &str = "1.6.59";
+const PNG_SHA256: &str = "86a3e4b501f7f50e392c4e456ea158893e9a595b1c63eb88c7bb9f6cf8772dad";
 
 /// The datum grids, from the commit of the release 1.25.0 of OSGeo/PROJ-data. Their licences are in NOTICES.md.
 const GRIDS_COMMIT: &str = "cdab44864a36a9f3c3e90a36637c5d8a86e624c6";
@@ -108,6 +113,16 @@ pub fn proj() -> Download {
             "https://github.com/OSGeo/PROJ/releases/download/{PROJ_VERSION}/proj-{PROJ_VERSION}.tar.gz"
         ),
         sha256: PROJ_SHA256,
+    }
+}
+
+pub fn png() -> Download {
+    Download {
+        path: format!("third_party/libpng-{PNG_VERSION}.tar.gz"),
+        url: format!(
+            "https://downloads.sourceforge.net/project/libpng/libpng16/{PNG_VERSION}/libpng-{PNG_VERSION}.tar.gz"
+        ),
+        sha256: PNG_SHA256,
     }
 }
 

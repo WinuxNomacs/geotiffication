@@ -1,18 +1,49 @@
-//! The panel to make a new file from a layer in.
+//! The panel to make a new file from layers in.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use eframe::egui::{self, Ui};
 use geotiffication_core::{
-    Area, Compression, ConvertOptions, Crs, Cut, Fit, LayerData, LayerId, Layout, Map, Numbers,
-    Outlook, Range, RasterInfo, Resampling, Shape, convert, preview,
+    Area, Compression, ConvertOptions, Crs, Cut, Fit, Joining, LayerData, LayerId, Layout, Map,
+    Numbers, Outlook, Range, Raster, RasterInfo, Resampling, Shape, convert, join, preview,
+    preview_joined,
 };
 
 use super::jobs::{Job, Progress};
 use super::layers::{Action, note, warning};
 use super::measuring::{Kind, Measuring};
 use super::styling::{band_name, choice, labelled};
+
+/// What the new file is made from.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+enum Origin {
+    #[default]
+    One,
+    Merged,
+    Stacked,
+}
+
+impl Origin {
+    const ALL: [Origin; 3] = [Origin::One, Origin::Merged, Origin::Stacked];
+
+    fn name(self) -> &'static str {
+        match self {
+            Origin::One => "One layer",
+            Origin::Merged => "Several layers, merged",
+            Origin::Stacked => "Several layers, as bands",
+        }
+    }
+
+    fn joining(self) -> Option<Joining> {
+        match self {
+            Origin::One => None,
+            Origin::Merged => Some(Joining::OnTop),
+            Origin::Stacked => Some(Joining::AsBands),
+        }
+    }
+}
 
 /// What to keep of the file.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -37,7 +68,7 @@ impl Keep {
 
     fn name(self) -> &'static str {
         match self {
-            Keep::Whole => "The whole file",
+            Keep::Whole => "Everything",
             Keep::View => "What the map shows",
             Keep::Rectangle => "A drawn rectangle",
             Keep::Outline => "A drawn outline",
@@ -139,6 +170,8 @@ struct Form {
     crs: Option<Crs>,
     pixel_size: String,
     resampling: Option<Resampling>,
+    /// How many pixels away the data may lie that gaps are filled from. Empty to leave them.
+    fill_gaps: String,
     /// In their new order, and whether they are kept.
     bands: Vec<(usize, bool)>,
     numbers: Option<Numbers>,
@@ -164,6 +197,7 @@ impl Form {
             crs: None,
             pixel_size: String::new(),
             resampling: None,
+            fill_gaps: String::new(),
             bands: (1..=info.bands.len()).map(|band| (band, true)).collect(),
             numbers: None,
             misfits: Misfits::Refuse,
@@ -176,13 +210,20 @@ impl Form {
     }
 }
 
-/// Everything that the result depends on.
+/// A layer that the result is made from.
 #[derive(Clone, PartialEq)]
-struct Request {
+struct Source {
     layer: LayerId,
     file: PathBuf,
     /// Changes when the file is read again.
     version: u64,
+}
+
+/// Everything that the result depends on.
+#[derive(Clone, PartialEq)]
+struct Request {
+    origin: Origin,
+    sources: Vec<Source>,
     form: Form,
     /// What the map shows, or what is drawn on it.
     seen: Option<Shape>,
@@ -193,6 +234,9 @@ struct Request {
 impl Request {
     fn options(&self) -> Result<ConvertOptions, String> {
         let form = &self.form;
+        if self.origin != Origin::One && self.sources.len() < 2 {
+            return Err("Choose at least two layers".into());
+        }
         let cut = match form.keep {
             Keep::Whole => None,
             Keep::View | Keep::Rectangle | Keep::Outline => Some(Cut {
@@ -231,9 +275,16 @@ impl Request {
         if bands.is_empty() {
             return Err("Choose at least one band".into());
         }
-        if bands.iter().copied().eq(1..=form.bands.len()) {
+        if self.origin == Origin::Stacked || bands.iter().copied().eq(1..=form.bands.len()) {
             bands.clear();
         }
+        let fill_gaps = match form.fill_gaps.trim() {
+            "" => None,
+            text => Some(
+                text.parse()
+                    .map_err(|_| "The distance to fill gaps from has to be a whole number")?,
+            ),
+        };
         let fit = match form.misfits {
             _ if form.numbers.is_none() => Fit::Refuse,
             Misfits::Refuse => Fit::Refuse,
@@ -268,6 +319,7 @@ impl Request {
             pixel_size,
             resampling: form.resampling,
             bands,
+            fill_gaps,
             numbers: form.numbers,
             fit,
             compression,
@@ -285,8 +337,10 @@ fn number(text: &str) -> Option<f64> {
 
 /// A file being written.
 pub struct Export {
-    /// That of the file it is made from.
+    /// What it is made from.
     name: String,
+    /// Whether that is several layers.
+    is_joined: bool,
     pub progress: Progress,
     pub job: Job<Exported>,
 }
@@ -300,21 +354,37 @@ pub enum Exported {
 
 /// What to write, from the moment the user asked for it.
 pub struct Order {
-    source: PathBuf,
+    sources: Vec<PathBuf>,
+    origin: Origin,
     options: ConvertOptions,
     /// The names of the layers, with their files.
     pub layers: Vec<(String, PathBuf)>,
 }
 
 impl Order {
+    pub fn is_joined(&self) -> bool {
+        self.origin != Origin::One
+    }
+
     pub fn source_name(&self) -> String {
-        let name = self.source.file_name().unwrap_or_default();
-        name.to_string_lossy().into_owned()
+        match &self.sources[..] {
+            [source] => {
+                let name = source.file_name().unwrap_or_default();
+                name.to_string_lossy().into_owned()
+            }
+            several => format!("{} layers", several.len()),
+        }
     }
 
     pub fn suggested_name(&self) -> String {
-        let name = self.source.file_stem().unwrap_or_default();
-        format!("{}-export.tif", name.to_string_lossy())
+        match self.origin {
+            Origin::One => {
+                let name = self.sources[0].file_stem().unwrap_or_default();
+                format!("{}-export.tif", name.to_string_lossy())
+            }
+            Origin::Merged => "merged.tif".into(),
+            Origin::Stacked => "stacked.tif".into(),
+        }
     }
 
     pub fn run(mut self, result: &Path, overwrite: bool, progress: &Progress) -> Exported {
@@ -330,10 +400,10 @@ impl Order {
             ));
         }
         self.options.overwrite = overwrite;
-        let outcome = geotiffication_core::Raster::open(&self.source).and_then(|source| {
-            convert(&source, result, &self.options, &mut |done| {
-                progress.report(done)
-            })
+        let on_progress = &mut |done| progress.report(done);
+        let outcome = open_all(&self.sources).and_then(|sources| match self.origin.joining() {
+            None => convert(&sources[0], result, &self.options, on_progress),
+            Some(joining) => join(&sources, joining, result, &self.options, on_progress),
         });
         match outcome {
             Ok(()) => Exported::Done(result.to_owned()),
@@ -343,12 +413,23 @@ impl Order {
     }
 }
 
+fn open_all(files: &[PathBuf]) -> geotiffication_core::Result<Vec<Raster>> {
+    files.iter().map(Raster::open).collect()
+}
+
 type Foretold = Result<Outlook, String>;
 
 #[derive(Default)]
 pub struct Exporting {
+    origin: Origin,
+    /// The one to use when it is one.
     layer: Option<LayerId>,
-    form: Option<(LayerId, Form)>,
+    /// Whether to use a layer when there are several. Those that the map shows are used until the user says otherwise.
+    wanted: HashMap<LayerId, bool>,
+    /// Files that were made of several layers. They would cover what they are made from, so they are not used by themselves.
+    joined: Vec<PathBuf>,
+    /// For one layer, or for several.
+    form: Option<(Option<LayerId>, Form)>,
     /// The code of another coordinate system that the user is typing, and why it is of no use.
     code: String,
     code_problem: Option<String>,
@@ -371,6 +452,7 @@ pub struct Around<'a> {
 
 impl Exporting {
     pub fn choose(&mut self, layer: LayerId) {
+        self.origin = Origin::One;
         self.layer = Some(layer);
     }
 
@@ -386,8 +468,8 @@ impl Exporting {
         }
     }
 
-    pub fn use_polygons(&mut self, layer: LayerId, polygons: Polygons) {
-        if let Some((_, form)) = self.form.as_mut().filter(|(of, _)| *of == layer) {
+    pub fn use_polygons(&mut self, polygons: Polygons) {
+        if let Some((_, form)) = &mut self.form {
             form.polygons = Some(polygons);
         }
     }
@@ -422,8 +504,12 @@ impl Exporting {
         let asked = request.clone();
         let job = Job::start(context, move || {
             let options = asked.options()?;
-            geotiffication_core::Raster::open(&asked.file)
-                .and_then(|source| preview(&source, &options))
+            let files: Vec<PathBuf> = asked.sources.into_iter().map(|it| it.file).collect();
+            (open_all(&files))
+                .and_then(|sources| match asked.origin.joining() {
+                    None => preview(&sources[0], &options),
+                    Some(joining) => preview_joined(&sources, joining, &options),
+                })
                 .map_err(|error| error.to_string())
         });
         self.foretelling = Some((request, job));
@@ -433,18 +519,28 @@ impl Exporting {
     pub fn order(&self) -> Option<Order> {
         let request = self.request.as_ref()?;
         Some(Order {
-            source: request.file.clone(),
+            sources: request.sources.iter().map(|it| it.file.clone()).collect(),
+            origin: request.origin,
             options: request.options().ok()?,
             layers: Vec::new(),
         })
     }
 
-    pub fn begin(&mut self, name: String, progress: Progress, job: Job<Exported>) {
+    /// `name` is what it is made from.
+    pub fn begin(&mut self, name: String, is_joined: bool, progress: Progress, job: Job<Exported>) {
         self.export = Some(Export {
             name,
+            is_joined,
             progress,
             job,
         });
+    }
+
+    /// This export has written a file.
+    pub fn finish(&mut self, export: &Export, file: &Path) {
+        if export.is_joined {
+            self.joined.push(file.to_owned());
+        }
     }
 
     /// The panel is closed, so nothing has to be known any more.
@@ -456,26 +552,29 @@ impl Exporting {
     pub fn show(&mut self, ui: &mut Ui, around: &Around, actions: &mut Vec<Action>) {
         let map = around.map;
         let rasters = map.layers().iter().map(|layer| match &layer.data {
-            LayerData::Raster(raster) => Some((layer.id(), layer.name.as_str(), &raster.info)),
+            LayerData::Raster(raster) => Some(Candidate {
+                layer: layer.id(),
+                name: &layer.name,
+                is_visible: layer.is_visible,
+                info: &raster.info,
+            }),
             _ => None,
         });
-        let rasters: Vec<(LayerId, &str, &RasterInfo)> = rasters.flatten().collect();
-        let chosen = rasters.iter().find(|(id, ..)| Some(*id) == self.layer);
-        let Some(&(layer, name, info)) = chosen.or(rasters.first()) else {
+        let rasters: Vec<Candidate> = rasters.flatten().collect();
+        if rasters.is_empty() {
             self.rest();
             ui.weak("No layers yet.");
             self.show_progress(ui, actions);
             return;
-        };
-        self.layer = Some(layer);
-        choice(ui, "Layer:", name, |ui| {
-            for (other, name, _) in &rasters {
-                ui.selectable_value(&mut self.layer, Some(*other), *name);
-            }
-        });
-        let known = (self.form.take()).filter(|(of, form)| {
+        }
+        let used = self.show_sources(ui, &rasters);
+        // It says what the result is like where nothing else is chosen.
+        let first = *used.first().unwrap_or(&rasters[0]);
+        let info = first.info;
+        let of = (self.origin == Origin::One).then_some(first.layer);
+        let known = (self.form.take()).filter(|(known, form)| {
             // A file that was replaced can have other bands.
-            *of == layer && form.bands.len() == info.bands.len()
+            *known == of && (self.origin == Origin::Stacked || form.bands.len() == info.bands.len())
         });
         let mut form = match known {
             Some((_, form)) => form,
@@ -485,12 +584,18 @@ impl Exporting {
             }
         };
         ui.separator();
-        self.show_area(ui, layer, &mut form, map, actions);
+        let model = match self.origin {
+            Origin::One => "the file",
+            _ => first.name,
+        };
+        self.show_area(ui, model, &mut form, map, actions);
         ui.separator();
-        self.show_grid(ui, info, &mut form, map);
+        self.show_grid(ui, info, model, &mut form, map);
         ui.separator();
-        show_bands(ui, info, &mut form);
-        show_numbers(ui, info, &mut form);
+        if self.origin != Origin::Stacked {
+            show_bands(ui, info, &mut form);
+        }
+        show_numbers(ui, info, self.origin, &mut form);
         ui.separator();
         show_storage(ui, &mut form);
         ui.separator();
@@ -500,21 +605,27 @@ impl Exporting {
             _ => (self.drawing.as_ref()).and_then(Measuring::shape),
         };
         self.request = Some(Request {
-            layer,
-            file: info.path.clone(),
-            version: (around.version)(layer),
+            origin: self.origin,
+            sources: (used.iter())
+                .map(|it| Source {
+                    layer: it.layer,
+                    file: it.info.path.clone(),
+                    version: (around.version)(it.layer),
+                })
+                .collect(),
             seen: seen.filter(|_| form.keep == Keep::View || form.keep.drawn().is_some()),
             map: map.crs.clone(),
             form: form.clone(),
         });
-        self.form = Some((layer, form));
+        self.form = Some((of, form));
         self.show_outlook(ui);
         ui.horizontal(|ui| {
             let is_possible = self.is_foretold()
                 && matches!(&self.foretold, Some((_, Ok(_))))
                 && self.export.is_none();
             let button = egui::Button::new("Export to a file");
-            let hint = "Writes a new file and adds it to the map. The old one stays as it is";
+            let hint =
+                "Writes a new file and adds it to the map. Those of the layers stay as they are";
             let button = ui.add_enabled(is_possible, button).on_hover_text(hint);
             if button.clicked() {
                 actions.push(Action::Export);
@@ -526,10 +637,65 @@ impl Exporting {
         self.show_progress(ui, actions);
     }
 
+    /// Lets the user choose what the new file is made from. Returns it in the order that it is joined in.
+    fn show_sources<'a>(&mut self, ui: &mut Ui, rasters: &[Candidate<'a>]) -> Vec<Candidate<'a>> {
+        if rasters.len() < 2 {
+            self.origin = Origin::One;
+        } else {
+            choice(ui, "Use:", self.origin.name(), |ui| {
+                for origin in Origin::ALL {
+                    ui.selectable_value(&mut self.origin, origin, origin.name());
+                }
+            });
+        }
+        if self.origin == Origin::One {
+            let chosen = rasters.iter().find(|it| Some(it.layer) == self.layer);
+            let chosen = *chosen.unwrap_or(&rasters[0]);
+            self.layer = Some(chosen.layer);
+            choice(ui, "Layer:", chosen.name, |ui| {
+                for other in rasters {
+                    ui.selectable_value(&mut self.layer, Some(other.layer), other.name);
+                }
+            });
+            return vec![chosen];
+        }
+        let mut used = Vec::new();
+        let height = ui.spacing().interact_size.y;
+        egui::ScrollArea::vertical()
+            .id_salt("layers to join")
+            .max_height(height * 8.0)
+            .show(ui, |ui| {
+                for raster in rasters {
+                    let wanted = self.wanted.get(&raster.layer).copied();
+                    let mut is_wanted = wanted.unwrap_or_else(|| {
+                        raster.is_visible && !self.joined.contains(&raster.info.path)
+                    });
+                    let text = format!("Use {}", raster.name);
+                    if ui.checkbox(&mut is_wanted, text).changed() {
+                        self.wanted.insert(raster.layer, is_wanted);
+                    }
+                    if is_wanted {
+                        used.push(*raster);
+                    }
+                }
+            });
+        match self.origin {
+            Origin::Merged => {
+                note(ui, "They cover each other as on the map.");
+                used.reverse();
+            }
+            _ => note(
+                ui,
+                "The bands of the uppermost come first. Drag layers to change the order.",
+            ),
+        }
+        used
+    }
+
     fn show_area(
         &mut self,
         ui: &mut Ui,
-        layer: LayerId,
+        model: &str,
         form: &mut Form,
         map: &Map,
         actions: &mut Vec<Action>,
@@ -567,13 +733,14 @@ impl Exporting {
                     .into_iter()
                     .zip(&mut form.limits)
                 {
-                    field(ui, label, text, "", "In the coordinate system of the file");
+                    let hint = format!("In the coordinate system of {model}");
+                    field(ui, label, text, "", &hint);
                 }
             }
             Keep::Polygons => {
                 ui.horizontal(|ui| {
                     if ui.button("Choose a file").clicked() {
-                        actions.push(Action::ChoosePolygons(layer));
+                        actions.push(Action::ChoosePolygons);
                     }
                     if let Some(polygons) = &form.polygons {
                         let name = polygons.file.file_name().unwrap_or_default();
@@ -589,14 +756,21 @@ impl Exporting {
         }
     }
 
-    fn show_grid(&mut self, ui: &mut Ui, info: &RasterInfo, form: &mut Form, map: &Map) {
-        const SAME: &str = "Same as the file";
+    /// `info` is of the file that the result is like where nothing else is chosen, and `model` is what it is called.
+    fn show_grid(
+        &mut self,
+        ui: &mut Ui,
+        info: &RasterInfo,
+        model: &str,
+        form: &mut Form,
+        map: &Map,
+    ) {
+        let same = format!("Same as {model}");
         if let Some(own) = &info.crs {
-            let chosen =
-                (form.crs.as_ref()).map_or_else(|| SAME.to_owned(), |crs| crs.name.clone());
+            let chosen = (form.crs.as_ref()).map_or_else(|| same.clone(), |crs| crs.name.clone());
             let of_map = map.crs.as_ref().filter(|crs| *crs != own);
             choice(ui, "System:", &chosen, |ui| {
-                ui.selectable_value(&mut form.crs, None, SAME);
+                ui.selectable_value(&mut form.crs, None, same.as_str());
                 if let Some(crs) = of_map {
                     let text = format!("That of the map: {}", crs.name);
                     ui.selectable_value(&mut form.crs, Some(crs.clone()), text);
@@ -659,6 +833,13 @@ impl Exporting {
                 }
             });
         }
+        field(
+            ui,
+            "Fill gaps:",
+            &mut form.fill_gaps,
+            "no",
+            "Gives pixels without data a value from those around them, up to this many pixels away",
+        );
     }
 
     fn show_outlook(&self, ui: &mut Ui) {
@@ -695,6 +876,15 @@ impl Exporting {
     }
 }
 
+/// A layer that a file can be made from.
+#[derive(Clone, Copy)]
+struct Candidate<'a> {
+    layer: LayerId,
+    name: &'a str,
+    is_visible: bool,
+    info: &'a RasterInfo,
+}
+
 fn show_bands(ui: &mut Ui, info: &RasterInfo, form: &mut Form) {
     if form.bands.len() < 2 {
         return;
@@ -728,16 +918,20 @@ fn show_bands(ui: &mut Ui, info: &RasterInfo, form: &mut Form) {
         });
 }
 
-fn show_numbers(ui: &mut Ui, info: &RasterInfo, form: &mut Form) {
+fn show_numbers(ui: &mut Ui, info: &RasterInfo, origin: Origin, form: &mut Form) {
+    let same = match origin {
+        Origin::One => "Same as the file",
+        _ => "Same as the files",
+    };
     let own = info.bands.first().map_or("", |band| &band.data_type);
     let own = Numbers::COMMON.into_iter().find(|it| it.name() == own);
-    let same = match own {
-        Some(own) => format!("Same as the file: {}", numbers_text(own)),
-        None => "Same as the file".into(),
+    let automatic = match own {
+        Some(own) => format!("{same}: {}", numbers_text(own)),
+        None => same.into(),
     };
-    let chosen = (form.numbers).map_or_else(|| "Same as the file".into(), numbers_text);
+    let chosen = (form.numbers).map_or_else(|| same.into(), numbers_text);
     choice(ui, "Numbers:", &chosen, |ui| {
-        ui.selectable_value(&mut form.numbers, None, same);
+        ui.selectable_value(&mut form.numbers, None, automatic);
         for numbers in Numbers::COMMON {
             if Some(numbers) != own {
                 let text = numbers_text(numbers);

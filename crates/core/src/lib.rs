@@ -12,6 +12,7 @@ mod damage;
 mod engine;
 mod error;
 mod finish;
+mod gaps;
 mod identify;
 mod job;
 mod map;
@@ -27,6 +28,7 @@ mod ranges;
 mod raster;
 mod relief;
 mod ruler;
+mod sheets;
 mod statistics;
 mod style;
 mod style_file;
@@ -35,7 +37,8 @@ mod translate;
 pub use accuracy::{Accuracy, MissingGrid, accuracy};
 pub use classes::{Class, Classes, MOST_CLASSES, MOST_VALUES, Split, UniqueValue, UniqueValues};
 pub use convert::{
-    Compression, ConvertOptions, Fit, Layout, Outlook, Resampling, convert, preview,
+    Compression, ConvertOptions, Fit, Layout, Outlook, Resampling, convert, join, preview,
+    preview_joined,
 };
 pub use crs::{Crs, convert_points, transform_point};
 pub use cut::{Cut, Polygon, Shape};
@@ -43,6 +46,7 @@ pub use damage::{Check, Damage};
 pub use engine::engine_version;
 pub use error::{Error, Result};
 pub use finish::{Finish, MOST_HIDDEN, Smoothing};
+pub use gaps::FARTHEST;
 pub use identify::{BandValue, Number, Pixel};
 pub use job::OnProgress;
 pub use map::{Layer, LayerData, LayerId, Map, RasterLayer};
@@ -55,6 +59,7 @@ pub use ramps::{Purpose, Ramp};
 pub use raster::{BandInfo, MAX_PIXELS_PER_READ, Placement, Raster, RasterInfo, Window};
 pub use relief::Light;
 pub use ruler::{Measure, Ruler, crosses_itself};
+pub use sheets::Joining;
 pub use statistics::{Statistics, Values};
 pub use style::{Channel, Colours, Range, Rule, Style, Within};
 pub use style_file::STYLE_SUFFIX;

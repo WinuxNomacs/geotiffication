@@ -110,7 +110,7 @@ struct App {
     styling: Styling,
     exporting: Exporting,
     /// The layer to take polygons for.
-    choosing_polygons: Option<(LayerId, Job<ChosenPolygons>)>,
+    choosing_polygons: Option<Job<ChosenPolygons>>,
     /// The layer whose ranges are being found, and those that are next, with the part of the map that was seen.
     finding: Option<(LayerId, Job<Result<Style, String>>)>,
     to_find: VecDeque<(LayerId, Option<Area>)>,
@@ -671,7 +671,7 @@ impl App {
                     export.progress.stop();
                 }
             }
-            Action::ChoosePolygons(layer) => self.choose_polygons(layer, context, frame),
+            Action::ChoosePolygons => self.choose_polygons(context, frame),
             Action::ChangeStyle(layer, style) => self.change_style(layer, *style),
             Action::LookAgain(layer) => self.find_ranges(layer),
             Action::UseStyle(layer, style) => self.use_style(layer, *style),
@@ -1068,7 +1068,7 @@ impl App {
         context: &egui::Context,
         ask: impl FnOnce() -> Result<Option<PathBuf>, String> + Send + 'static,
     ) {
-        let name = order.source_name();
+        let (name, is_joined) = (order.source_name(), order.is_joined());
         let progress = Progress::default();
         let reported = progress.clone();
         let job = Job::start(context, move || match ask() {
@@ -1079,15 +1079,10 @@ impl App {
             Ok(None) => Exported::Nothing,
             Err(message) => Exported::Failed(message),
         });
-        self.exporting.begin(name, progress, job);
+        self.exporting.begin(name, is_joined, progress, job);
     }
 
-    fn choose_polygons(
-        &mut self,
-        layer: LayerId,
-        context: &egui::Context,
-        frame: Option<&eframe::Frame>,
-    ) {
+    fn choose_polygons(&mut self, context: &egui::Context, frame: Option<&eframe::Frame>) {
         if self.choosing_polygons.is_some() {
             return;
         }
@@ -1102,16 +1097,16 @@ impl App {
             Some(file) => Polygons::load(file).map(Some),
             None => Ok(None),
         });
-        self.choosing_polygons = Some((layer, job));
+        self.choosing_polygons = Some(job);
     }
 
     fn receive_export(&mut self, context: &egui::Context) {
-        if let Some((layer, job)) = self.choosing_polygons.take() {
+        if let Some(job) = self.choosing_polygons.take() {
             match job.result() {
-                None => self.choosing_polygons = Some((layer, job)),
+                None => self.choosing_polygons = Some(job),
                 Some(Some(Ok(polygons))) => {
                     if let Some(polygons) = polygons {
-                        self.exporting.use_polygons(layer, polygons);
+                        self.exporting.use_polygons(polygons);
                     }
                 }
                 Some(Some(Err(message))) => self.messages.push(message),
@@ -1126,6 +1121,7 @@ impl App {
                     self.exporting.export = Some(export);
                 }
                 Some(Some(Exported::Done(file))) => {
+                    self.exporting.finish(&export, &file);
                     (self.messages).push(format!("Exported {}.", file.display()));
                     self.waiting.push_back(file);
                 }
@@ -1141,9 +1137,13 @@ impl App {
         if self.asking.is_some() {
             return;
         }
+        // Linux tells capitals from small letters.
+        let endings: Vec<String> = (geotiffication_core::Raster::endings())
+            .flat_map(|ending| [ending.to_owned(), ending.to_uppercase()])
+            .collect();
         let mut dialog = rfd::FileDialog::new()
-            .set_title("Open GeoTIFF files")
-            .add_filter("GeoTIFF files", &["tif", "tiff", "TIF", "TIFF"])
+            .set_title("Open files")
+            .add_filter("Rasters", &endings)
             .add_filter("All files", &["*"]);
         if let Some(frame) = frame {
             dialog = dialog.set_parent(frame);

@@ -6,7 +6,7 @@ use geotiffication_core::{PlacedRaster, Raster, Style};
 
 #[derive(Args)]
 pub struct Arguments {
-    /// The GeoTIFF file to draw. It is only read
+    /// The file to draw. It is only read
     file: PathBuf,
     /// The PNG file to write
     result: PathBuf,

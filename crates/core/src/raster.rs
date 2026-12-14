@@ -14,6 +14,7 @@ use crate::engine;
 use crate::error::{Error, Result, printable};
 use crate::identify::short;
 use crate::overviews::TemporaryOverviews;
+use crate::placed::Affine;
 use crate::relief::Ground;
 
 /// The most pixels one read returns. Larger areas are read in parts, or at a lower resolution.
@@ -23,7 +24,17 @@ pub const MAX_PIXELS_PER_READ: usize = 64 * 1024 * 1024;
 /// before any memory is reserved for it.
 pub(crate) const MAX_BLOCK_BYTES: usize = 1024 * 1024 * 1024;
 
-/// An open GeoTIFF file, for reading.
+/// The kinds of file that can be opened: GDAL's name for each, ours, and what their names end in. GDAL tries no other, and
+/// `crates/gdal-src` builds no other.
+const FORMATS: [(&str, &str, &[&str]); 5] = [
+    ("GTiff", "GeoTIFF", &["tif", "tiff"]),
+    ("PNG", "PNG", &["png"]),
+    ("JPEG", "JPEG", &["jpg", "jpeg"]),
+    ("HFA", "ERDAS Imagine", &["img"]),
+    ("AAIGrid", "ASCII grid", &["asc"]),
+];
+
+/// An open raster file, for reading.
 pub struct Raster {
     dataset: Dataset,
     info: RasterInfo,
@@ -34,6 +45,8 @@ pub struct Raster {
 #[derive(Debug, Clone, PartialEq)]
 pub struct RasterInfo {
     pub path: PathBuf,
+    /// The kind of file, such as `GeoTIFF` or `PNG`.
+    pub format: &'static str,
     pub file_size: u64,
     /// In pixels.
     pub width: usize,
@@ -119,6 +132,21 @@ pub struct Window {
     pub height: usize,
 }
 
+impl Window {
+    /// The pixels that lie in both.
+    pub(crate) fn overlap(self, other: Window) -> Option<Window> {
+        let (x, y) = (self.x.max(other.x), self.y.max(other.y));
+        let right = (self.x + self.width).min(other.x + other.width);
+        let bottom = (self.y + self.height).min(other.y + other.height);
+        (right > x && bottom > y).then(|| Window {
+            x,
+            y,
+            width: right - x,
+            height: bottom - y,
+        })
+    }
+}
+
 impl Raster {
     fn new(dataset: Dataset, info: RasterInfo) -> Self {
         Raster {
@@ -128,13 +156,19 @@ impl Raster {
         }
     }
 
-    /// Opens a GeoTIFF file. Reads its description, not its pixels.
+    /// What the names of files that can be opened usually end in, without the dot.
+    pub fn endings() -> impl Iterator<Item = &'static str> {
+        FORMATS.iter().flat_map(|format| format.2).copied()
+    }
+
+    /// Opens a GeoTIFF, PNG, JPEG, ERDAS Imagine or ASCII grid file, whatever its name is. Reads its description, not its
+    /// pixels.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
         open(path).map_err(|error| error.context(format_args!("cannot open {}", path.display())))
     }
 
-    /// Opens a GeoTIFF file together with overviews that could not be kept beside it.
+    /// Opens a file together with overviews that could not be kept beside it.
     pub fn open_with(path: impl AsRef<Path>, overviews: &TemporaryOverviews) -> Result<Self> {
         let path = path.as_ref();
         open_tied(path, &overviews.tie)
@@ -192,6 +226,25 @@ impl Raster {
         Ok(opacity)
     }
 
+    /// The band that says how opaque pixels are, unless there is no other.
+    pub(crate) fn hiding_band(&self) -> Option<usize> {
+        self.info.opacity_band.filter(|_| self.info.bands.len() > 1)
+    }
+
+    /// The other bands.
+    pub(crate) fn colours(&self) -> Vec<usize> {
+        let hiding = self.hiding_band();
+        (1..=self.info.bands.len())
+            .filter(|band| Some(*band) != hiding)
+            .collect()
+    }
+
+    /// Where its pixels lie, unless the file does not say or they have no size.
+    pub(crate) fn transform(&self) -> Option<[f64; 6]> {
+        (self.dataset.geo_transform().ok())
+            .filter(|transform| Affine(*transform).inverse().is_some())
+    }
+
     pub(crate) fn ground(&self) -> &Ground {
         self.ground.get_or_init(|| Ground::of(self))
     }
@@ -247,21 +300,29 @@ fn open(path: &Path) -> Result<Raster> {
     if !metadata.is_file() {
         return Err(Error::new("not a file"));
     }
+    // GDAL does not say when the system refuses, such as without permission or with too many files open.
+    fs::File::open(path).map_err(|error| Error::new(error.to_string()))?;
     let path = std::path::absolute(path).map_err(|error| Error::new(error.to_string()))?;
     let dataset = Dataset::open_ex(
         &path,
         DatasetOptions {
             open_flags: GdalOpenFlags::GDAL_OF_READONLY | GdalOpenFlags::GDAL_OF_RASTER,
-            allowed_drivers: Some(&["GTiff"]),
+            allowed_drivers: Some(&FORMATS.map(|format| format.0)),
             ..Default::default()
         },
     )
     .map_err(|error| match error {
-        // No message: the GeoTIFF driver looked at the file and did not recognise it.
-        GdalError::NullPointer { msg, .. } if msg.is_empty() => Error::new("not a GeoTIFF file"),
+        // No message: none of the drivers recognised the file.
+        GdalError::NullPointer { msg, .. } if msg.is_empty() => {
+            let names = FORMATS.map(|format| format.1).join(", ");
+            Error::new(format!("not one of the kinds that can be opened: {names}"))
+        }
         error => Error::from(error).about_opening(&path),
     })?;
-    let info = describe(&dataset, path, metadata.len())?;
+    let driver = dataset.driver().short_name();
+    let format = (FORMATS.iter().find(|format| format.0 == driver))
+        .ok_or_else(|| Error::new(format!("GDAL opened it as {driver}")))?;
+    let info = describe(&dataset, path, format.1, metadata.len())?;
     Ok(Raster::new(dataset, info))
 }
 
@@ -276,12 +337,17 @@ fn open_tied(path: &Path, tie: &Path) -> Result<Raster> {
             ..Default::default()
         },
     )?;
-    let mut info = describe(&dataset, own.path, own.file_size)?;
+    let mut info = describe(&dataset, own.path, own.format, own.file_size)?;
     info.compression = own.compression;
     Ok(Raster::new(dataset, info))
 }
 
-fn describe(dataset: &Dataset, path: PathBuf, file_size: u64) -> Result<RasterInfo> {
+fn describe(
+    dataset: &Dataset,
+    path: PathBuf,
+    format: &'static str,
+    file_size: u64,
+) -> Result<RasterInfo> {
     let (width, height) = dataset.raster_size();
     let mut bands = Vec::new();
     let mut opacity_band = None;
@@ -344,6 +410,7 @@ fn describe(dataset: &Dataset, path: PathBuf, file_size: u64) -> Result<RasterIn
     });
     Ok(RasterInfo {
         path,
+        format,
         file_size,
         width,
         height,

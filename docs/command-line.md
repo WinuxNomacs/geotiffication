@@ -7,6 +7,10 @@ geotiffication info map.tif [--json]
 geotiffication stats map.tif [--json]
 geotiffication validate map.tif [--json]
 geotiffication convert map.tif new.tif [--area ...] [--crs ...] [--numbers ...] [--compression ...] [--overwrite]
+geotiffication merge below.tif above.tif ... new.tif [the options of convert]
+geotiffication stack red.tif green.tif ... new.tif [the options of convert]
+geotiffication fill map.tif new.tif [--distance ...] [the options of convert]
+geotiffication overviews map.tif [--overwrite]
 geotiffication picture map.tif map.png [--style ...] [--size ...] [--overwrite]
 geotiffication help convert                    describes a command and its options
 ```
@@ -23,6 +27,9 @@ Results go to stdout. Errors and progress go to stderr, and progress only appear
 In JSON, the values `NaN`, `Infinity` and `-Infinity` are written as text, since JSON has no such numbers. What is not
 known is `null`.
 
+Every command reads GeoTIFF, PNG, JPEG, ERDAS Imagine (`.img`) and ASCII grid (`.asc`) files, whatever their names are. New
+files are always GeoTIFF files.
+
 ## info
 
 What the file says about itself. Its pixels are not read.
@@ -30,6 +37,7 @@ What the file says about itself. Its pixels are not read.
 | Field | Meaning |
 |---|---|
 | `file`, `file_size` | Full path, and size in bytes |
+| `format` | `GeoTIFF`, `PNG`, `JPEG`, `ERDAS Imagine` or `ASCII grid` |
 | `width`, `height` | In pixels |
 | `compression` | Such as `DEFLATE`, or `null` for none |
 | `crs` | `name` and `epsg` (`null` when the file gives no code). `null` without a coordinate system |
@@ -55,7 +63,7 @@ number, as GDAL does).
 
 Reads every block (a tile or strip) of the bands, overviews and mask, and lists the damaged ones.
 
-- With Deflate compression, nearly any change is found, through the checksum in each block.
+- With Deflate compression and in PNG files, nearly any change is found, through checksums.
 - Other kinds of compression have no checksum, so damage shows only when a block no longer decodes. A changed pixel can
   go unnoticed.
 
@@ -79,7 +87,8 @@ What to keep:
 What to change:
 
 - `--crs EPSG`: the coordinate system. When places can be off by the conversion, a note on stderr says by how much in the
-  middle of the result, and whether a correction grid that is not part of the program would do better. `--pixel-size`: the side of a pixel, in units of the result's system.
+  middle of the result, and whether a correction grid that is not part of the program would do better.
+- `--pixel-size`: the side of a pixel, in units of the result's system.
 - `--resampling`: how new pixels are found: `nearest`, `bilinear`, `cubic`, `average` or `most-common`. By default `nearest`
   for classes and palettes, `average` when pixels become much larger, and `bilinear` otherwise.
 - `--numbers`: the kind of number: `uint8`, `uint16`, `int16`, `uint32`, `int32`, `float32` or `float64`. Fractions are
@@ -105,6 +114,47 @@ moved into place when it is complete, so a failure or Ctrl+C leaves an existing 
 is killed or the computer loses power does that folder stay behind. It can be deleted.
 
 A file that holds several images is refused, since only the first would be copied.
+
+## merge
+
+Makes one file from several. The last name is that of the result. A file lies over those before it, and where it holds no data
+they show through. Whole pixels are taken: when any of its bands holds data, all of them count.
+
+- The result has the coordinate system of the first file, and the pixels of the file with the smallest ones. `--crs` and
+  `--pixel-size` choose others. Files with other pixels or another coordinate system are converted.
+- The files must have the same number of bands, the same kind of number (unless `--numbers` names one for the result), and the
+  same palette, scale and unit. Otherwise it is an error that names the file.
+- Places that no file covers get the nodata value of the first file that has one. Without one, a fraction becomes NaN there and
+  a whole number is hidden by a mask.
+- All files are open at the same time, so the number of files that the system allows is the limit.
+
+All options of `convert` work here too. Before the result gets its name every block is read back, and its size, position,
+coordinate system, bands and nodata value are checked. Its pixels are not compared with the sources.
+
+## stack
+
+Makes the bands of several files the bands of one, in the order of the files. The rules of `merge` apply, but the files may have
+any number of bands, names and units of their own. An opacity band does not become a band: it hides the pixels of the others of
+its file.
+
+A pixel can hold data in some bands only, which a mask cannot say. So without a nodata value, whole numbers get one when
+something can be missing: the highest that their kind holds, or the lowest for a kind with negative numbers.
+
+Files without a position can be stacked when they have the same size.
+
+## fill
+
+Makes a new file in which pixels without data get a value from those around them: the mean of the nearest in each of four
+quarters, the nearer ones counting more. `--distance` is how far away they may lie, in pixels: 100 by default and at most 1000.
+Gaps that are farther from any data stay. Classes and palettes get the nearest value instead.
+
+All options of `convert` work here too. The gaps are filled last, in the pixels of the result.
+
+## overviews
+
+Builds smaller copies of a file beside it (`map.tif.ovr`), so that programs show it quickly at every size. The file itself is
+not changed. `--overwrite` replaces those that are beside it already. Without it, that is an error. The window does this by itself
+for a file of 50 million pixels or more.
 
 ## picture
 

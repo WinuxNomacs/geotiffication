@@ -1,4 +1,4 @@
-//! Writing a file whose pixels are computed from those of another.
+//! Writing a file whose pixels are computed from those of others.
 
 use std::ffi::{c_int, c_void};
 use std::iter;
@@ -15,10 +15,12 @@ use crate::crs::are_same;
 use crate::cut::Fill;
 use crate::engine;
 use crate::error::{Error, Result};
+use crate::gaps::Gaps;
 use crate::job::{OnProgress, report};
 use crate::numbers::Numbers;
 use crate::parts::Parts;
-use crate::raster::{BandInfo, Raster, Window};
+use crate::raster::{Raster, Window};
+use crate::sheets::Sheet;
 use crate::style::Range;
 use crate::translate::name_of;
 
@@ -33,7 +35,7 @@ const ONE_FOR_ALL_BANDS: c_int = 2;
 pub(crate) enum Marking {
     /// None are missing.
     None,
-    /// The opacity band of the source stays one.
+    /// The opacity band stays one.
     Opacity,
     Nodata(f64),
     /// A pixel is hidden when all its bands miss a value.
@@ -42,22 +44,27 @@ pub(crate) enum Marking {
 
 /// Everything that says what the new pixels are.
 pub(crate) struct Computed<'a> {
-    pub(crate) source: &'a Raster,
+    /// What the pixels come from. Each lies over those before it where they share a colour.
+    pub(crate) sheets: Vec<Sheet<'a>>,
+    /// The bands that could be chosen, each with the file it is from.
+    pub(crate) bands: Vec<(&'a Raster, usize)>,
+    /// What to call each of them when its file gives it no name. Empty when that stays so.
+    pub(crate) names: Vec<String>,
     /// That of the result.
     pub(crate) crs: Option<SpatialRef>,
     /// Where the top left pixel of the result lies, unless nothing says so.
     pub(crate) transform: Option<[f64; 6]>,
-    /// The pixels to write, in the new grid, or in the source when that keeps its own.
+    /// The size of the grid that the sheets lie on.
+    pub(crate) grid: (usize, usize),
+    /// The pixels of that grid to write.
     pub(crate) window: Window,
-    /// The source on the new grid: its colours, then a band that is 0 where a pixel is hidden, if there is one. It reads
-    /// from the second raster, so it is closed first.
-    pub(crate) warped: Option<(Dataset, Dataset)>,
-    /// The bands of the source to write, in their new order.
+    /// Those of `bands` to write, counted from 1, in their new order.
     pub(crate) picked: Vec<usize>,
     /// Those of them that do not hold the opacity.
     pub(crate) colours: Vec<usize>,
-    /// The band of the source that says how opaque pixels are, also when it is not written.
+    /// The band that says how opaque pixels are, also when it is not written.
     pub(crate) opacity: Option<usize>,
+    pub(crate) gaps: Option<Gaps>,
     /// What to keep, in the grid of `window`.
     pub(crate) fill: Option<Fill>,
     pub(crate) numbers: Numbers,
@@ -65,13 +72,17 @@ pub(crate) struct Computed<'a> {
     pub(crate) marking: Marking,
 }
 
-/// Part of the source as it lies on the new grid.
+/// Memory that is used again for each part of the result. Each holds one band after the other: the colours, in which a pixel
+/// without data is not a number, then the opacity if there is one.
 #[derive(Default)]
 struct Pixels {
-    /// One band after the other: the colours, then the opacity if there is one.
     values: Vec<f64>,
-    /// Whatever their values are.
-    hidden: Vec<bool>,
+    /// With the pixels around the part that can fill gaps in it.
+    wide: Vec<f64>,
+    /// Those of one sheet.
+    sheet: Vec<f64>,
+    /// One band.
+    filled: Vec<f64>,
 }
 
 /// Takes values from a range to all that a kind of whole number can hold from 0 on.
@@ -214,9 +225,14 @@ impl Computed<'_> {
             Dataset::from_c_dataset(dataset)
         };
 
-        let source = self.source.dataset();
         // First, since it says whether the position means the corner or the middle of a pixel.
-        for (key, value) in metadata(source) {
+        let mut about = metadata(self.sheets[0].source.dataset());
+        for sheet in &self.sheets[1..] {
+            // What only one of the files says is not true of all.
+            let other = metadata(sheet.source.dataset());
+            about.retain(|entry| other.contains(entry));
+        }
+        for (key, value) in about {
             new.set_metadata_item(&key, &value, "")?;
         }
         if let Some(crs) = &self.crs {
@@ -226,12 +242,16 @@ impl Computed<'_> {
             new.set_geo_transform(transform)?;
         }
         for (index, &number) in self.picked.iter().enumerate() {
-            let old = self.source.band(number)?;
+            let (source, own_number) = self.bands[number - 1];
+            let old = source.band(own_number)?;
             let mut band = new.rasterband(index + 1)?;
             for (key, value) in metadata(&old) {
                 band.set_metadata_item(&key, &value, "")?;
             }
             let stretch = stretch.filter(|_| Some(number) != self.opacity);
+            if let Some(name) = self.names.get(number - 1) {
+                band.set_description(name)?;
+            }
             self.describe(&old, &band, stretch)?;
         }
         if self.marking == Marking::Mask {
@@ -307,19 +327,17 @@ impl Computed<'_> {
     /// The lowest and the highest value of all colours together. `None` when there is no data.
     fn range(&self, on_progress: OnProgress) -> Result<Option<Range>> {
         let (mut lowest, mut highest) = (f64::INFINITY, f64::NEG_INFINITY);
-        let block = self.source.info().bands[self.colours[0] - 1].block_size;
-        let parts = self.parts(block);
+        let (source, number) = self.bands[self.colours[0] - 1];
+        let parts = self.parts(source.info().bands[number - 1].block_size);
         let mut pixels = Pixels::default();
         for (done, part) in parts.windows().enumerate() {
             report(on_progress, done, parts.count())?;
             self.read(part, &mut pixels)?;
-            for (band, values) in self.by_colour(&pixels) {
-                for (&value, &hidden) in iter::zip(values, &pixels.hidden) {
-                    if !hidden && !band.is_missing(value) {
-                        lowest = lowest.min(value);
-                        highest = highest.max(value);
-                    }
-                }
+            let colours = self.colours.len() * part.width * part.height;
+            for &value in &pixels.values[..colours] {
+                // Both pass over what is not a number.
+                lowest = lowest.min(value);
+                highest = highest.max(value);
             }
         }
         Ok(Range::new(lowest, highest))
@@ -334,8 +352,8 @@ impl Computed<'_> {
         let parts = self.parts(new.rasterband(1)?.block_size());
         let bands: Vec<c_int> = (1..=self.picked.len()).map(whole).collect::<Result<_>>()?;
         let place = |band: usize| self.picked.iter().position(|&picked| picked == band);
-        let holds_large = (self.source.info().bands[self.colours[0] - 1].data_type).ends_with("64")
-            && self.has_whole_source();
+        let holds_large = (self.sheets.iter().flat_map(Sheet::bands))
+            .any(|band| ["Int64", "UInt64"].contains(&band.data_type.as_str()));
         let (empty, avoid) = match self.marking {
             Marking::Nodata(nodata) => (nodata, Some(nodata)),
             _ => (0.0, None),
@@ -362,11 +380,11 @@ impl Computed<'_> {
             stored.resize(count * self.picked.len(), empty);
             shown.clear();
             shown.resize(count, 0_u8);
-            for (&number, (band, values)) in iter::zip(&self.colours, self.by_colour(&pixels)) {
+            for (&number, values) in iter::zip(&self.colours, pixels.values.chunks_exact(count)) {
                 let place = place(number).expect("every colour is one of the bands") * count;
                 let stored = &mut stored[place..place + count];
                 for (index, &value) in values.iter().enumerate() {
-                    if pixels.hidden[index] || band.is_missing(value) {
+                    if value.is_nan() {
                         continue;
                     }
                     shown[index] = u8::MAX;
@@ -427,22 +445,7 @@ impl Computed<'_> {
         report(on_progress, 1, 1)
     }
 
-    fn has_whole_source(&self) -> bool {
-        let name = &self.source.info().bands[self.colours[0] - 1].data_type;
-        Numbers::named(name).is_some_and(Numbers::is_whole)
-    }
-
-    fn by_colour<'b>(
-        &'b self,
-        pixels: &'b Pixels,
-    ) -> impl Iterator<Item = (&'b BandInfo, &'b [f64])> {
-        let bands = self.colours.iter();
-        bands
-            .map(|&number| &self.source.info().bands[number - 1])
-            .zip(pixels.values.chunks_exact(pixels.hidden.len()))
-    }
-
-    /// Reads the part of the source that becomes this part of the result.
+    /// Reads what becomes this part of the result.
     fn read(&self, part: Window, pixels: &mut Pixels) -> Result<()> {
         let count = part.width * part.height;
         let window = Window {
@@ -450,47 +453,118 @@ impl Computed<'_> {
             y: self.window.y + part.y,
             ..part
         };
-        let (dataset, bands): (_, Vec<usize>) = match &self.warped {
-            // All at once, which is when GDAL uses several processors.
-            Some((warped, _)) => (warped, (1..=warped.raster_count()).collect()),
-            None => {
-                let bands = self.colours.iter().chain(&self.opacity);
-                (self.source.dataset(), bands.copied().collect())
-            }
-        };
-        let bands: Vec<c_int> = bands.into_iter().map(whole).collect::<Result<_>>()?;
-        pixels.values.resize(bands.len() * count, 0.0);
-        transfer(
-            dataset,
-            GDALRWFlag::GF_Read,
-            &bands,
-            window,
-            &mut pixels.values,
-        )?;
-
-        let hidden = &mut pixels.hidden;
-        hidden.clear();
-        hidden.resize(count, false);
-        let opacity = &pixels.values[self.colours.len() * count..];
-        for (hidden, &opacity) in iter::zip(hidden.iter_mut(), opacity) {
-            *hidden = opacity == 0.0;
-        }
-        if self.warped.is_none() && self.source.info().has_mask {
-            let band = self.source.band(1)?;
-            let mask = band.open_mask_band()?;
-            let size = (window.width, window.height);
-            let corner = (window.x as isize, window.y as isize);
-            let mask = mask.read_as::<u8>(corner, size, size, None)?;
-            for (hidden, &mask) in iter::zip(hidden.iter_mut(), mask.data()) {
-                *hidden |= mask == 0;
+        let Pixels {
+            values,
+            wide,
+            sheet,
+            filled,
+        } = pixels;
+        match self.gaps {
+            None => self.lay(window, values, sheet)?,
+            Some(gaps) => {
+                let (x, y) = (
+                    window.x.saturating_sub(gaps.reach),
+                    window.y.saturating_sub(gaps.reach),
+                );
+                let around = Window {
+                    x,
+                    y,
+                    width: (window.x + window.width + gaps.reach).min(self.grid.0) - x,
+                    height: (window.y + window.height + gaps.reach).min(self.grid.1) - y,
+                };
+                self.lay(around, wide, sheet)?;
+                let inner = Window {
+                    x: window.x - x,
+                    y: window.y - y,
+                    ..window
+                };
+                values.clear();
+                let layers = wide.chunks_exact(around.width * around.height);
+                for (layer, wide) in layers.enumerate() {
+                    if layer < self.colours.len() {
+                        gaps.fill(wide, around.width, inner, filled);
+                        values.extend_from_slice(filled);
+                    } else {
+                        let rows = wide.chunks_exact(around.width).skip(inner.y);
+                        for row in rows.take(inner.height) {
+                            values.extend_from_slice(&row[inner.x..inner.x + inner.width]);
+                        }
+                    }
+                }
+                self.show_filled(values, count);
             }
         }
         if let Some(fill) = &self.fill {
-            for (hidden, inside) in iter::zip(hidden.iter_mut(), fill.inside(window)) {
-                *hidden |= !inside;
+            let inside = fill.inside(window);
+            for colour in values.chunks_exact_mut(count).take(self.colours.len()) {
+                for (value, &inside) in iter::zip(colour, &inside) {
+                    if !inside {
+                        *value = f64::NAN;
+                    }
+                }
             }
         }
         Ok(())
+    }
+
+    /// Lays the sheets over each other in a window of the grid.
+    fn lay(&self, window: Window, values: &mut Vec<f64>, scratch: &mut Vec<f64>) -> Result<()> {
+        if let [sheet] = self.sheets.as_slice() {
+            // Most files: nothing needs copying.
+            return sheet.read(window, values);
+        }
+        let count = window.width * window.height;
+        let colours = self.colours.len() * count;
+        let opacity = if self.opacity.is_some() { count } else { 0 };
+        values.clear();
+        values.resize(colours, f64::NAN);
+        values.resize(colours + opacity, 0.0);
+        for sheet in &self.sheets {
+            let Some(shared) = window.overlap(sheet.place) else {
+                continue;
+            };
+            sheet
+                .read(shared, scratch)
+                .map_err(|error| error.context(sheet.source.info().path.display()))?;
+            let size = shared.width * shared.height;
+            for index in 0..size {
+                let own = |layer: usize| scratch[layer * size + index];
+                if (0..sheet.slots.len()).all(|colour| own(colour).is_nan()) {
+                    continue;
+                }
+                let (x, y) = (index % shared.width, index / shared.width);
+                let place = (shared.y - window.y + y) * window.width + shared.x - window.x + x;
+                for (colour, slot) in sheet.slots.iter().enumerate() {
+                    values[slot * count + place] = own(colour);
+                }
+                if opacity > 0 {
+                    values[colours + place] = match sheet.opacity {
+                        Some(_) => own(sheet.slots.len()),
+                        None => self.opaque(),
+                    };
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The opacity of a pixel that nothing shines through.
+    fn opaque(&self) -> f64 {
+        match self.numbers.is_whole() {
+            true => self.numbers.limits().1,
+            false => 1.0,
+        }
+    }
+
+    /// Makes the pixels opaque that were gaps before.
+    fn show_filled(&self, values: &mut [f64], count: usize) {
+        let (colours, opacity) = values.split_at_mut(self.colours.len() * count);
+        for (index, opacity) in opacity.iter_mut().enumerate() {
+            let mut own = colours.iter().skip(index).step_by(count);
+            if *opacity == 0.0 && own.any(|value| !value.is_nan()) {
+                *opacity = self.opaque();
+            }
+        }
     }
 }
 
@@ -502,6 +576,18 @@ fn metadata(about: &impl Metadata) -> Vec<(String, String)> {
         .filter(|(key, _)| !key.starts_with("STATISTICS_"))
         .map(|(key, value)| (key.to_owned(), value.to_owned()))
         .collect()
+}
+
+/// Reads these bands one after the other into `values`, which is resized to fit.
+pub(crate) fn read_bands(
+    dataset: &Dataset,
+    bands: &[usize],
+    window: Window,
+    values: &mut Vec<f64>,
+) -> Result<()> {
+    values.resize(bands.len() * window.width * window.height, 0.0);
+    let bands: Vec<c_int> = (bands.iter().copied().map(whole)).collect::<Result<_>>()?;
+    transfer(dataset, GDALRWFlag::GF_Read, &bands, window, values)
 }
 
 /// Reads or writes one band after the other. `values` holds exactly the pixels of the window in each band.

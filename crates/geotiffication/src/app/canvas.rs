@@ -335,7 +335,7 @@ fn show_hint(context: &egui::Context, window: Rect) {
         .pivot(egui::Align2::CENTER_CENTER)
         .interactable(false)
         .show(context, |ui| {
-            let text = RichText::new("Drop GeoTIFF files here, or choose Open").size(16.0);
+            let text = RichText::new("Drop raster files here, or choose Open").size(16.0);
             egui::Frame::popup(ui.style())
                 .inner_margin(16.0)
                 .show(ui, |ui| ui.add(egui::Label::new(text).extend()));

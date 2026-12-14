@@ -136,7 +136,7 @@ fn impossible_reads_are_errors() {
 }
 
 #[test]
-fn what_is_not_a_geotiff_is_named_in_the_error() {
+fn what_is_not_a_raster_is_named_in_the_error() {
     let folder = tempfile::tempdir().unwrap();
     let text = folder.path().join("notes.tif");
     fs::write(&text, "just some text").unwrap();
@@ -145,13 +145,9 @@ fn what_is_not_a_geotiff_is_named_in_the_error() {
         let error = Raster::open(path).err().unwrap().to_string();
         assert!(error.contains(&path.display().to_string()), "{error}");
     }
-    assert!(
-        Raster::open(&text)
-            .err()
-            .unwrap()
-            .to_string()
-            .ends_with("not a GeoTIFF file")
-    );
+    assert!(Raster::open(&text).err().unwrap().to_string().ends_with(
+        "not one of the kinds that can be opened: GeoTIFF, PNG, JPEG, ERDAS Imagine, ASCII grid"
+    ));
 }
 
 /// A file cut short anywhere is refused when opened, or when the missing pixels are read, and never read as if whole.
@@ -301,4 +297,25 @@ fn a_multispectral_file_opens_and_its_last_band_is_found_to_be_opacity() {
     let picture = raster.picture(WIDTH).unwrap();
     assert_eq!(picture.rgba[3], 0);
     assert_eq!(picture.rgba[(WIDTH - 1) * 4..][..4], [1, 2, 3, 255]);
+}
+
+/// Windows lets a program keep a file to itself. Elsewhere only permissions do this, which do not hold for the user `root`.
+#[cfg(windows)]
+#[test]
+fn a_file_that_the_system_refuses_is_not_called_the_wrong_kind() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("kept.tif");
+    test_files::write(&path, "NONE");
+    let keeping = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&path)
+        .unwrap();
+    let error = Raster::open(&path).err().unwrap().to_string();
+    assert!(!error.contains("not one of the kinds"), "{error}");
+    assert!(error.contains("os error 32"), "{error}");
+    drop(keeping);
+    assert!(Raster::open(&path).is_ok());
 }

@@ -5,6 +5,8 @@ use flate2::bufread::ZlibDecoder;
 use gdal::Metadata;
 use gdal::raster::RasterBand;
 
+use crate::convert::STRICT_JPEG;
+use crate::engine::Setting;
 use crate::error::{Error, Result};
 use crate::job::{OnProgress, report};
 use crate::new_file::with_suffix;
@@ -44,6 +46,7 @@ impl Raster {
     /// all other changes. The other kinds of compression have none, so there a changed pixel can go unnoticed.
     pub fn check(&self, on_progress: OnProgress) -> Result<Check> {
         let info = self.info();
+        let _damage = Setting::set(STRICT_JPEG, "YES");
         // Then a block holds all bands, and reading it again for each would tell nothing new.
         let together = info.bands.len() > 1
             && self

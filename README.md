@@ -1,10 +1,10 @@
 # geotiffication
 
-View, edit and analyse GeoTIFF files from one self-contained program: a native desktop app, a command line for
+View, edit and analyse GeoTIFF files, and read PNG, JPEG, ERDAS Imagine and ASCII grid files, from one self-contained program: a native desktop app, a command line for
 automation, and an SDK for Rust and then Python, all on the same engine.
 
 **Status: early development.** There are no downloads yet. So far it can describe, measure, check,
-convert and draw a GeoTIFF from the command line, and show several on a map. The design and the order of work are in
+convert, merge and draw rasters from the command line, and show several on a map. The design and the order of work are in
 [upcoming-changes.md](upcoming-changes.md).
 
 ```
@@ -14,6 +14,9 @@ geotiffication stats elevation.tif           # lowest, highest and mean value of
 geotiffication validate elevation.tif        # finds damaged parts
 geotiffication convert elevation.tif cloud.tif --layout cog
 geotiffication convert elevation.tif part.tif --polygons area.geojson --crs 3857
+geotiffication merge west.tif east.tif both.tif   # later files lie over earlier ones
+geotiffication stack red.tif green.tif blue.tif colour.tif
+geotiffication fill elevation.tif whole.tif --distance 20
 geotiffication picture elevation.tif elevation.png
 ```
 
@@ -21,7 +24,7 @@ geotiffication picture elevation.tif elevation.png
 
 ## The map
 
-Drop GeoTIFF files on the window, or choose "Open" (Ctrl+O). Each becomes a layer, which can be moved, hidden, renamed
+Drop files on the window, or choose "Open" (Ctrl+O). Each becomes a layer, which can be moved, hidden, renamed
 and made see-through. Layers in other coordinate systems are placed where they belong.
 
 - Drag to move, turn the wheel to zoom. The arrow keys, `+`, `-` and Home (show everything) work too.
@@ -40,6 +43,8 @@ and made see-through. Layers in other coordinate systems are placed where they b
 - "Export" in the "..." menu of a layer makes a new file from it: the whole, a part drawn on the map or typed in, or the
   inside of polygons from a file, with another coordinate system, pixel size, order of bands, kind of number or compression.
   The panel shows how large the result will be before anything is written, and the new file becomes a layer.
+- The same panel merges several layers into one file, as they cover each other on the map, or makes them the bands of one file.
+  It can also fill small gaps without data from the pixels around them.
 - Old coordinate systems, such as NAD27, OSGB36 or ED50, are converted with the official correction grids of the USA, Canada,
   Britain, France, Spain, Germany, New Zealand and Australia (AGD66), which are part of the program. When a conversion is not
   exact, "Export", `convert` and `info` say how far off places can be, and whether another grid would do better.

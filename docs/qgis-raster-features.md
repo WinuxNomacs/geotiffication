@@ -86,7 +86,7 @@ yet, and the Rust `gdal` crate does not offer them: reaching them takes a small 
 | Remove black or white borders | Later | GDAL | |
 | Convert between RGB and palette | Later | GDAL | |
 | Georeferencer: place a scanned map with control points | Later | GDAL | GDAL does the warping; the point editor is ours, and large |
-| Open other formats that need no extra library (PNG, JPEG, ERDAS Imagine, ASCII grid and others) | First | GDAL+ | Our build reads GeoTIFF and VRT only: each format is switched on in the build, and its effect on size measured |
+| Open other formats that need no extra library (PNG, JPEG, ERDAS Imagine, ASCII grid and others) | First | GDAL+ | PNG, JPEG, ERDAS Imagine and ASCII grid are done. Each other one has to be switched on in the build |
 | Open formats that need a library (JPEG 2000, WebP, JPEG XL) | Later | GDAL+ | Each library is checked before it is added |
 | Save as other formats | Later | GDAL+ | |
 | Map tiles (XYZ folders, MBTiles) | Later | GDAL+ | Needs PNG output, and SQLite for MBTiles |

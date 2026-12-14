@@ -22,7 +22,7 @@ fn main() -> ExitCode {
 }
 
 fn fetch_all() -> Result<(), String> {
-    for download in [downloads::gdal(), downloads::proj()]
+    for download in [downloads::gdal(), downloads::proj(), downloads::png()]
         .into_iter()
         .chain(downloads::grids())
     {

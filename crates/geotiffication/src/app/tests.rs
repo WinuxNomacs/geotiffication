@@ -118,7 +118,7 @@ impl egui::DroppedFile for Dropped {
 #[test]
 fn an_empty_window_says_what_to_do() {
     let window = window();
-    window.get_by_label("Drop GeoTIFF files here, or choose Open");
+    window.get_by_label("Drop raster files here, or choose Open");
     window.get_by_label("No layers yet.");
 }
 
@@ -352,7 +352,7 @@ fn layers_can_be_moved_renamed_hidden_and_removed() {
     wait(&mut window, "the files to be closed", |app| {
         app.reader.is_idle()
     });
-    window.get_by_label("Drop GeoTIFF files here, or choose Open");
+    window.get_by_label("Drop raster files here, or choose Open");
     fs::remove_file(at("one.tif")).unwrap();
 }
 
@@ -1390,9 +1390,8 @@ fn the_polygons_of_a_file_are_exported() {
     let text = format!(r#"{{"type": "Polygon", "coordinates": {corners}}}"#);
     fs::write(&areas, text).unwrap();
     let context = window.ctx.clone();
-    let layer = app(&mut window).map.layers()[0].id();
     let job = Job::start(&context, move || Polygons::load(&areas).map(Some));
-    app(&mut window).choosing_polygons = Some((layer, job));
+    app(&mut window).choosing_polygons = Some(job);
     wait(&mut window, "the polygons", is_quiet);
     window.get_by_label("areas.geojson");
     window.get_by_label_contains(" pixels of 10, 1 band");
@@ -1483,6 +1482,100 @@ fn lossy_compression_is_pointed_out() {
     choose(&mut window, "Compress:", "JPEG, loses detail");
     window.get_by_label_contains("JPEG changes the pixels for good");
     window.get_by_label_contains("JPEG holds whole numbers of 8 bits");
+}
+
+/// Opens the panel with two layers: `below`, all 10, and `above`, all 20 but for a column of 0, which means no data.
+fn open_two_for_export() -> (TempDir, Window) {
+    let folder = tempfile::tempdir().unwrap();
+    let files = [("below.tif", 10), ("above.tif", 20)].map(|(name, value)| {
+        let path = folder.path().join(name);
+        let size = (30, 20, 1);
+        test_files::write_bytes(&path, size, (500_000.0, 4_983_000.0), 10.0, |x, _, _| {
+            if x == 3 && value == 20 { 0 } else { value }
+        });
+        test_files::set_nodata(&path, 0.0);
+        path
+    });
+    let mut window = open(&[&files[0], &files[1]]);
+    assert_eq!(layers(&mut window), ["above", "below"]);
+    click(&mut window, "More for above");
+    click(&mut window, "Export");
+    wait(&mut window, "what will be made", is_quiet);
+    (folder, window)
+}
+
+/// The values of the third, fourth and fifth pixel of the first row.
+fn three_pixels(path: &Path, band: usize) -> Vec<f64> {
+    let place = geotiffication_core::Window {
+        x: 2,
+        y: 0,
+        width: 3,
+        height: 1,
+    };
+    let raster = geotiffication_core::Raster::open(path).unwrap();
+    raster.read(band, place, 3, 1).unwrap()
+}
+
+#[test]
+fn layers_are_merged_as_they_cover_each_other_on_the_map() {
+    let (folder, mut window) = open_two_for_export();
+    choose(&mut window, "Use:", "Several layers, merged");
+    window.get_by_label_contains("30 x 20 pixels of 10, 1 band");
+    assert!(
+        window
+            .query_by_label_contains("Converting the coordinates")
+            .is_none()
+    );
+    let result = folder.path().join("one.tif");
+    export(&mut window, &result);
+    assert_eq!(three_pixels(&result, 1), [20.0, 10.0, 20.0]);
+
+    // The result has become the top layer, and is not used by itself. The others change places.
+    let below = app(&mut window).map.layers()[2].id();
+    app(&mut window).map.move_to(below, 1);
+    window.run_steps(2);
+    wait(&mut window, "what will be made", is_quiet);
+    let result = folder.path().join("other.tif");
+    export(&mut window, &result);
+    assert_eq!(three_pixels(&result, 1), [10.0, 10.0, 10.0]);
+
+    click(&mut window, "Use above");
+    wait(&mut window, "what will be made", is_quiet);
+    window.get_by_label("Choose at least two layers");
+    assert!(app(&mut window).export_order().is_none());
+}
+
+#[test]
+fn layers_become_bands_from_the_top_down() {
+    let (folder, mut window) = open_two_for_export();
+    choose(&mut window, "Use:", "Several layers, as bands");
+    window.get_by_label_contains("30 x 20 pixels of 10, 2 bands");
+    let result = folder.path().join("result.tif");
+    export(&mut window, &result);
+    assert_eq!(three_pixels(&result, 1), [20.0, 0.0, 20.0]);
+    assert_eq!(three_pixels(&result, 2), [10.0, 10.0, 10.0]);
+}
+
+#[test]
+fn a_layer_that_is_hidden_is_not_merged_unless_the_user_says_so() {
+    let (_folder, mut window) = open_two_for_export();
+    click(&mut window, "Show below");
+    choose(&mut window, "Use:", "Several layers, merged");
+    window.get_by_label("Choose at least two layers");
+    click(&mut window, "Use below");
+    wait(&mut window, "what will be made", is_quiet);
+    window.get_by_label_contains("30 x 20 pixels of 10, 1 band");
+}
+
+#[test]
+fn gaps_are_filled_in_an_export() {
+    let (folder, mut window) = open_two_for_export();
+    write_in(&mut window, "Fill gaps:", "far");
+    window.get_by_label("The distance to fill gaps from has to be a whole number");
+    write_in(&mut window, "Fill gaps:", "5");
+    let result = folder.path().join("result.tif");
+    export(&mut window, &result);
+    assert_eq!(three_pixels(&result, 1), [20.0, 20.0, 20.0]);
 }
 
 /// Windows would refuse only once everything is written, and other systems would mix the old file with the new one.

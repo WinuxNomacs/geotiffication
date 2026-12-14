@@ -72,6 +72,10 @@ try {
   Press 'Export to a file'; Start-Sleep -Seconds 2
   if(-not [Shot]::SaveAs('Export to a GeoTIFF file', (Join-Path (Resolve-Path $Out) 'exported'))){ throw 'no dialog to export with' }
   Start-Sleep -Seconds 2; "exported.tif exists: $(Test-Path "$Out\exported.tif")"; [Shot]::Save($h,"$Out\exported.png")
+  Choose 'Keep:' 'Everything'; Choose 'Use:' 'Several layers, merged'; Start-Sleep 1; [Shot]::Save($h,"$Out\merge.png")
+  Remove-Item "$Out\merged.tif" -ErrorAction SilentlyContinue; Press 'Export to a file'; Start-Sleep -Seconds 2
+  if(-not [Shot]::SaveAs('Export to a GeoTIFF file', (Join-Path (Resolve-Path $Out) 'merged'))){ throw 'no dialog to merge with' }
+  Start-Sleep -Seconds 2; "merged.tif exists: $(Test-Path "$Out\merged.tif")"; [Shot]::Save($h,"$Out\merged.png")
   Press 'Close the panel Export'
   Press 'Measure area'; Click 900 500; Click 1300 500; Click 1300 800; [Shot]::Move($h,900,800); Start-Sleep -Milliseconds 400
   [Shot]::Save($h,"$Out\area.png"); Press 'Measure area'
@@ -82,7 +86,7 @@ try {
   Press 'Actual size'; [Shot]::Save($h,"$Out\actual.png")
   Press 'Move the panel Results'; [Shot]::Save($h,"$Out\menu.png"); Press 'Float'; [Shot]::Save($h,"$Out\float.png")
   Press 'Open'; Start-Sleep -Seconds 2
-  $c=New-Object Windows.Automation.PropertyCondition($A::NameProperty,'Open GeoTIFF files')
+  $c=New-Object Windows.Automation.PropertyCondition($A::NameProperty,'Open files')
   $d=$w.FindFirst($T::Descendants,$c); if(-not $d){$d=$A::RootElement.FindFirst($T::Children,$c)}
   if($d){ "dialog: $($d.Current.Name), process is ours: $($d.Current.ProcessId -eq $p.Id)"; $d.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close(); Start-Sleep 1; 'dialog closed' } else {'no dialog found'}
   [Shot]::Save($h,"$Out\after.png")
