@@ -7,14 +7,17 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Ui};
 use geotiffy_core::{
-    Area, ConvertOptions, Crs, Joining, LayerId, Named, Outlook, Raster, RasterInfo, Shape, Task,
-    compute, convert, join, preview, preview_computed, preview_joined,
+    Area, Contours, ConvertOptions, Crs, Joining, LayerId, Levels, LineFile, Named, Outlook,
+    Raster, RasterInfo, Shape, Task, Terrain, compute, convert, join, preview, preview_computed,
+    preview_contours, preview_joined, write_contours,
 };
 
 use super::jobs::{Job, Progress};
 use super::layers::{Action, note, warning};
 use super::measuring::Measuring;
+use super::saving;
 use super::sources::Source;
+use super::status::number_text;
 use form::{Form, Keep};
 pub use form::{Polygons, field, numbers_of};
 
@@ -40,6 +43,12 @@ pub enum Recipe {
         /// of any.
         names: Vec<(String, usize)>,
     },
+    /// Lines and not a raster.
+    Contours {
+        band: usize,
+        levels: Levels,
+        kind: LineFile,
+    },
 }
 
 impl Recipe {
@@ -50,6 +59,7 @@ impl Recipe {
             Recipe::Compute { task, names } => {
                 preview_computed(task, &named(names, sources), options)
             }
+            Recipe::Contours { band, .. } => preview_contours(&sources[0], *band, options),
         }
         .map_err(|error| error.to_string())
     }
@@ -89,6 +99,8 @@ pub enum Made {
     /// No file was chosen, or the user stopped it.
     Nothing,
     Done(PathBuf),
+    /// Lines, which no layer can show yet.
+    Drawn(PathBuf, Contours),
     Failed(String),
 }
 
@@ -121,15 +133,16 @@ impl Order {
                 Task::Calculate(_) => format!("Calculating from {from}"),
                 Task::Reclassify { .. } => format!("Reclassifying {from}"),
                 Task::RemovePatches { .. } => format!("Removing small patches from {from}"),
+                Task::Terrain { .. } => format!("Working out the terrain of {from}"),
+                Task::Colour(_) => format!("Colouring {from}"),
             },
+            Recipe::Contours { .. } => format!("Drawing contours of {from}"),
         }
     }
 
     pub fn suggested_name(&self) -> String {
-        let after = |ending: &str| {
-            let name = self.sources[0].file_stem().unwrap_or_default();
-            format!("{}-{ending}.tif", name.to_string_lossy())
-        };
+        let stem = self.sources[0].file_stem().unwrap_or_default();
+        let after = |ending: &str| format!("{}-{ending}.tif", stem.to_string_lossy());
         match &self.recipe {
             Recipe::Convert => after("export"),
             Recipe::Join(Joining::OnTop) => "merged.tif".into(),
@@ -138,7 +151,41 @@ impl Order {
                 Task::Calculate(_) => "calculated.tif".into(),
                 Task::Reclassify { .. } => after("classes"),
                 Task::RemovePatches { .. } => after("cleaned"),
+                Task::Terrain { terrain, .. } => after(match terrain {
+                    Terrain::Slope { .. } => "slope",
+                    Terrain::Aspect => "aspect",
+                    Terrain::Hillshade(_) => "hillshade",
+                    Terrain::Ruggedness => "ruggedness",
+                    Terrain::Roughness => "roughness",
+                    Terrain::Position => "position",
+                }),
+                Task::Colour(_) => after("colours"),
             },
+            Recipe::Contours { kind, .. } => {
+                format!("{}-contours.{}", stem.to_string_lossy(), kind.endings()[0])
+            }
+        }
+    }
+
+    /// What kind of file it is, and the endings it can have.
+    pub fn kind(&self) -> (&'static str, &'static [&'static str]) {
+        match &self.recipe {
+            Recipe::Contours { kind, .. } => (lines_text(*kind), kind.endings()),
+            _ => ("GeoTIFF", &["tif", "tiff"]),
+        }
+    }
+
+    /// The name to write to, and whether it may replace a file: the user was asked about the one that was chosen, which can
+    /// lack its ending.
+    pub fn name(&self, chosen: PathBuf) -> (PathBuf, bool) {
+        match &self.recipe {
+            Recipe::Contours { kind, .. } => {
+                let (file, was_asked) = saving::lines_name(chosen, *kind);
+                // A Shapefile is several files, and the user was asked about one of them.
+                let is_there = file.exists();
+                (file, was_asked && is_there)
+            }
+            _ => saving::tif_name(chosen),
         }
     }
 
@@ -157,16 +204,24 @@ impl Order {
         self.options.overwrite = overwrite;
         let options = &self.options;
         let on_progress = &mut |done| progress.report(done);
-        let outcome = open_all(&self.sources).and_then(|sources| match &self.recipe {
-            Recipe::Convert => convert(&sources[0], result, options, on_progress),
-            Recipe::Join(joining) => join(&sources, *joining, result, options, on_progress),
-            Recipe::Compute { task, names } => {
-                let files = named(names, &sources);
-                compute(task, &files, result, options, on_progress)
+        let outcome = open_all(&self.sources).and_then(|sources| {
+            match &self.recipe {
+                Recipe::Convert => convert(&sources[0], result, options, on_progress),
+                Recipe::Join(joining) => join(&sources, *joining, result, options, on_progress),
+                Recipe::Compute { task, names } => {
+                    let files = named(names, &sources);
+                    compute(task, &files, result, options, on_progress)
+                }
+                Recipe::Contours { band, levels, .. } => {
+                    let source = &sources[0];
+                    return write_contours(source, *band, levels, result, options, on_progress)
+                        .map(|contours| Made::Drawn(result.to_owned(), contours));
+                }
             }
+            .map(|()| Made::Done(result.to_owned()))
         });
         match outcome {
-            Ok(()) => Made::Done(result.to_owned()),
+            Ok(made) => made,
             Err(error) if error.is_cancelled() => Made::Nothing,
             Err(error) => Made::Failed(error.to_string()),
         }
@@ -383,8 +438,8 @@ impl Making {
 
     fn show_outlook(&self, ui: &mut Ui) {
         match &self.foretold {
-            Some((_, Ok(outlook))) => {
-                note(ui, &outlook_text(outlook));
+            Some((request, Ok(outlook))) => {
+                note(ui, &outlook_text(outlook, &request.recipe));
                 if let Some(accuracy) = &outlook.accuracy {
                     match accuracy.metres {
                         Some(_) => note(ui, &accuracy.to_string()),
@@ -417,7 +472,36 @@ impl Making {
     }
 }
 
-fn outlook_text(outlook: &Outlook) -> String {
+pub fn lines_text(kind: LineFile) -> &'static str {
+    match kind {
+        LineFile::GeoJson => "GeoJSON",
+        LineFile::Shapefile => "Shapefile",
+        LineFile::Dxf => "DXF, for CAD",
+    }
+}
+
+/// What the user is told about lines that have been written.
+pub fn drawn_text(file: &Path, contours: &Contours) -> String {
+    let lines = match contours.lines {
+        1 => "1 line".into(),
+        count => format!("{count} lines"),
+    };
+    let heights = match contours.lowest == contours.highest {
+        true => format!("at {}", number_text(contours.lowest)),
+        false => format!(
+            "from {} to {}",
+            number_text(contours.lowest),
+            number_text(contours.highest)
+        ),
+    };
+    let lost = match contours.has_lost_degrees {
+        true => " The drawing is in degrees, which nothing in a DXF file says.",
+        false => "",
+    };
+    format!("Wrote {lines} {heights} to {}.{lost}", file.display())
+}
+
+fn outlook_text(outlook: &Outlook, recipe: &Recipe) -> String {
     let digits = |size: f64| {
         let text = format!("{size:.6}");
         text.trim_end_matches('0').trim_end_matches('.').to_owned()
@@ -427,14 +511,16 @@ fn outlook_text(outlook: &Outlook) -> String {
         true => across,
         false => format!("{across} x {down}"),
     };
+    let (width, height) = (outlook.width, outlook.height);
+    if matches!(recipe, Recipe::Contours { .. }) {
+        return format!("Lines over {width} x {height} pixels of {size}.");
+    }
     let bands = match outlook.bands {
         1 => "1 band".into(),
         count => format!("{count} bands"),
     };
     format!(
-        "{} x {} pixels of {size}, {bands}. {} before compression.",
-        outlook.width,
-        outlook.height,
+        "{width} x {height} pixels of {size}, {bands}. {} before compression.",
         bytes_text(outlook.bytes)
     )
 }
@@ -467,13 +553,13 @@ mod tests {
             accuracy: None,
         };
         assert_eq!(
-            outlook_text(&outlook),
+            outlook_text(&outlook, &Recipe::Convert),
             "1200 x 800 pixels of 0.05, 3 bands. 2.9 MB before compression."
         );
         (outlook.pixel_height, outlook.bands) = (10.0, 1);
         outlook.bytes = 7_400_000_000_000_000;
         assert_eq!(
-            outlook_text(&outlook),
+            outlook_text(&outlook, &Recipe::Convert),
             "1200 x 800 pixels of 0.05 x 10, 1 band. 7400.0 TB before compression."
         );
     }

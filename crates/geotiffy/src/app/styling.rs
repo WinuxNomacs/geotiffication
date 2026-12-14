@@ -625,7 +625,7 @@ fn show_findings(ui: &mut Ui, info: &RasterInfo, style: &Style) {
     }
 }
 
-fn show_light(ui: &mut Ui, light: &mut Light, info: &RasterInfo) {
+pub fn show_light(ui: &mut Ui, light: &mut Light, info: &RasterInfo) {
     let number = |value, range: std::ops::RangeInclusive<f64>| {
         DragValue::new(value).range(range).max_decimals(2)
     };

@@ -98,7 +98,7 @@ pub(crate) enum WorkRule {
     Table(Lookup),
     Terrain(Survey),
     /// Gives red, green, blue and then the opacity. The others give one band.
-    Colours(Colouring),
+    Colours(Box<Colouring>),
     /// The one band that is read, as it is.
     Same,
 }

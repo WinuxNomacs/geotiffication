@@ -64,6 +64,7 @@ pub use formula::{Formula, Mistake, Named};
 pub use gaps::FARTHEST;
 pub use identify::{BandValue, Number, Pixel};
 pub use job::OnProgress;
+pub use lines::LineFile;
 pub use map::{Layer, LayerData, LayerId, Map, RasterLayer};
 pub use map_picture::{Drawn, draw_map};
 pub use numbers::Numbers;

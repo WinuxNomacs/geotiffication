@@ -21,6 +21,9 @@ geotiffy fill elevation.tif whole.tif --distance 20
 geotiffy calculate "A - B" surface.tif ground.tif height.tif
 geotiffy reclassify height.tif classes.tif --row 0,2,1 --row 2,10,2 --others nodata
 geotiffy sieve classes.tif clean.tif --smallest 10   # removes small patches
+geotiffy terrain slope ground.tif slope.tif           # or aspect, hillshade, ruggedness, roughness, position
+geotiffy contours ground.tif contours.dxf --interval 1   # or .geojson, .shp
+geotiffy colours ground.tif picture.tif               # as it looks on the map
 geotiffy picture elevation.tif elevation.png
 ```
 
@@ -55,6 +58,9 @@ and made see-through. Layers in other coordinate systems are placed where they b
 - The same panel makes new files: "Calculate" works out a formula over any bands of any layers, such as `"surface@1" - "ground@1"`,
   "Reclassify" gives ranges of values new ones by a table, and "Remove small patches" cleans specks out of classes. Layers do not have
   to match: they are brought onto the same pixels first.
+- "Terrain" finds the slope of the ground, the direction in which it falls, light and shadow, and how rough it is. "Contours" draws
+  lines of equal height into a GeoJSON file, a Shapefile, or a DXF drawing for CAD. "Colours of the style" writes a layer as it
+  looks on the map, in full resolution.
 - Old coordinate systems, such as NAD27, OSGB36 or ED50, are converted with the official correction grids of the USA, Canada,
   Britain, France, Spain, Germany, New Zealand and Australia (AGD66), which are part of the program. When a conversion is not
   exact, "Export", `convert` and `info` say how far off places can be, and whether another grid would do better.

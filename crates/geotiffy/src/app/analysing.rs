@@ -29,22 +29,33 @@ enum Tool {
     Calculate,
     Reclassify,
     RemovePatches,
+    Terrain,
+    Colours,
+    Contours,
 }
 
 impl Tool {
-    const ALL: [Tool; 6] = [
+    const ALL: [Tool; 9] = [
         Tool::Histogram,
         Tool::Profile,
         Tool::Count,
         Tool::Calculate,
         Tool::Reclassify,
         Tool::RemovePatches,
+        Tool::Terrain,
+        Tool::Colours,
+        Tool::Contours,
     ];
 
     fn makes_file(self) -> bool {
         match self {
             Tool::Histogram | Tool::Profile | Tool::Count => false,
-            Tool::Calculate | Tool::Reclassify | Tool::RemovePatches => true,
+            Tool::Calculate
+            | Tool::Reclassify
+            | Tool::RemovePatches
+            | Tool::Terrain
+            | Tool::Colours
+            | Tool::Contours => true,
         }
     }
 
@@ -56,6 +67,9 @@ impl Tool {
             Tool::Calculate => "Calculate",
             Tool::Reclassify => "Reclassify",
             Tool::RemovePatches => "Remove small patches",
+            Tool::Terrain => "Terrain",
+            Tool::Colours => "Colours of the style",
+            Tool::Contours => "Contours",
         }
     }
 }
@@ -403,7 +417,13 @@ impl Analysing {
             Tool::Profile => self.show_profile(ui, rasters, actions),
             Tool::Count => self.show_count(ui, rasters),
             Tool::Calculate => (self.computing).show_formula(ui, rasters, around, actions),
-            Tool::Reclassify | Tool::RemovePatches => {
+            Tool::Colours => {
+                self.choose_layer(ui, rasters);
+                if let Some(raster) = self.chosen(rasters) {
+                    self.computing.show_colours(ui, raster, around, actions);
+                }
+            }
+            Tool::Reclassify | Tool::RemovePatches | Tool::Terrain | Tool::Contours => {
                 self.choose_source(ui, rasters);
                 let Some(raster) = self.chosen(rasters) else {
                     return;
@@ -416,13 +436,17 @@ impl Analysing {
                     Tool::Reclassify => {
                         (self.computing).show_table(ui, chosen, around, actions);
                     }
+                    Tool::Terrain => self.computing.show_terrain(ui, chosen, around, actions),
+                    Tool::Contours => {
+                        (self.computing).show_contours(ui, chosen, around, actions);
+                    }
                     _ => self.computing.show_patches(ui, chosen, around, actions),
                 }
             }
         }
     }
 
-    fn choose_source(&mut self, ui: &mut Ui, rasters: &[Candidate]) {
+    fn choose_layer(&mut self, ui: &mut Ui, rasters: &[Candidate]) {
         let Some(chosen) = self.chosen(rasters) else {
             return;
         };
@@ -434,6 +458,13 @@ impl Analysing {
                 }
             });
         }
+    }
+
+    fn choose_source(&mut self, ui: &mut Ui, rasters: &[Candidate]) {
+        self.choose_layer(ui, rasters);
+        let Some(chosen) = self.chosen(rasters) else {
+            return;
+        };
         if chosen.info.bands.len() > 1 {
             let mut band = self.chosen_band(chosen);
             choice(ui, "Band:", &band_name(chosen.info, band), |ui| {

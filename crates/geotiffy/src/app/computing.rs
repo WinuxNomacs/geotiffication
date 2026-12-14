@@ -1,14 +1,18 @@
-//! The tools of the panel "Analyse" that compute a new file: formulas, tables of new values, and the removal of small patches.
+//! The tools of the panel "Analyse" that compute a new file: formulas, tables of new values, the removal of small patches, the
+//! shape of the ground, colours, and contours.
 
 use eframe::egui::text::{CCursor, CCursorRange, LayoutJob};
 use eframe::egui::{self, Ui};
-use geotiffy_core::{Colours, Formula, Numbers, Patches, Reclassification, Row, Task};
+use geotiffy_core::{
+    Colours, Formula, Levels, Light, LineFile, Numbers, Patches, Reclassification, Row, Task,
+    Terrain,
+};
 
 use super::layers::{Action, note, warning};
-use super::making::{Around, Maker, Making, Model, Recipe, field, numbers_of};
+use super::making::{Around, Maker, Making, Model, Recipe, field, lines_text, numbers_of};
 use super::panels;
 use super::sources::Candidate;
-use super::styling::{band_name, choice};
+use super::styling::{band_name, choice, show_light};
 
 /// What a formula can use: as it is listed, what it puts into the formula, and what it does.
 const FUNCTIONS: [(&str, &str, &str); 24] = [
@@ -78,6 +82,15 @@ pub struct Computing {
     keeps_others: bool,
     smallest: String,
     with_corners: bool,
+    terrain: Terrain,
+    /// Kept while something else than the hillshade is chosen.
+    light: Light,
+    /// Whether contours are at equal distances, and not at the heights that are typed.
+    has_equal_steps: bool,
+    interval: String,
+    base: String,
+    heights: String,
+    lines: LineFile,
     pub making: Making,
 }
 
@@ -96,6 +109,13 @@ impl Computing {
             keeps_others: true,
             smallest: "10".into(),
             with_corners: false,
+            terrain: Terrain::Slope { in_percent: false },
+            light: Light::USUAL,
+            has_equal_steps: true,
+            interval: String::new(),
+            base: String::new(),
+            heights: String::new(),
+            lines: LineFile::GeoJson,
             making: Making::new(Maker::Analysis),
         }
     }
@@ -428,6 +448,185 @@ impl Computing {
         self.show_end(ui, actions);
     }
 
+    pub fn show_terrain(
+        &mut self,
+        ui: &mut Ui,
+        chosen: Chosen,
+        around: Around,
+        actions: &mut Vec<Action>,
+    ) {
+        let Chosen { raster, band } = chosen;
+        let in_percent = self.terrain == Terrain::Slope { in_percent: true };
+        let all = [
+            Terrain::Slope { in_percent },
+            Terrain::Aspect,
+            Terrain::Hillshade(self.light),
+            Terrain::Ruggedness,
+            Terrain::Roughness,
+            Terrain::Position,
+        ];
+        choice(ui, "Find:", terrain_text(self.terrain).0, |ui| {
+            for terrain in all {
+                ui.selectable_value(&mut self.terrain, terrain, terrain_text(terrain).0);
+            }
+        });
+        note(ui, terrain_text(self.terrain).1);
+        match &mut self.terrain {
+            Terrain::Slope { in_percent } => {
+                ui.checkbox(in_percent, "In percent")
+                    .on_hover_text("100 percent is as steep as 45 degrees");
+            }
+            Terrain::Hillshade(light) => {
+                show_light(ui, light, raster.info);
+                self.light = *light;
+            }
+            _ => {}
+        }
+        let needs_distances = matches!(
+            self.terrain,
+            Terrain::Slope { .. } | Terrain::Aspect | Terrain::Hillshade(_)
+        );
+        if needs_distances && raster.info.crs.is_none() {
+            let text = "The file has no coordinate system, so the width of its pixels is taken to be in metres.";
+            note(ui, text);
+        }
+        self.making.begin(("terrain", Some(raster.layer())), 0);
+        self.show_new_file(ui, raster, around, "What suits", None, actions);
+        let terrain = self.terrain;
+        let task = Ok(Task::Terrain { band, terrain });
+        self.use_one(ui, raster, around, task);
+        self.show_end(ui, actions);
+    }
+
+    pub fn show_colours(
+        &mut self,
+        ui: &mut Ui,
+        raster: &Candidate,
+        around: Around,
+        actions: &mut Vec<Action>,
+    ) {
+        note(
+            ui,
+            "A picture of every pixel, in the colours that the map shows now. Change them in the panel Style.",
+        );
+        self.making.begin(("colours", Some(raster.layer())), 0);
+        ui.separator();
+        egui::CollapsingHeader::new("Area, pixels and storage")
+            .id_salt("the new file")
+            .show(ui, |ui| {
+                self.show_place(ui, raster, around, actions);
+                self.making.show_storage(ui);
+                self.show_start_over(ui);
+            });
+        ui.separator();
+        let task = Ok(Task::Colour(raster.style.clone()));
+        self.use_one(ui, raster, around, task);
+        self.show_end(ui, actions);
+    }
+
+    pub fn show_contours(
+        &mut self,
+        ui: &mut Ui,
+        chosen: Chosen,
+        around: Around,
+        actions: &mut Vec<Action>,
+    ) {
+        let Chosen { raster, band } = chosen;
+        let name = |has_equal_steps: bool| match has_equal_steps {
+            true => "At equal distances",
+            false => "At typed heights",
+        };
+        choice(ui, "Lines:", name(self.has_equal_steps), |ui| {
+            for has_equal_steps in [true, false] {
+                let text = name(has_equal_steps);
+                ui.selectable_value(&mut self.has_equal_steps, has_equal_steps, text);
+            }
+        });
+        let usual = usual_interval(chosen);
+        if self.has_equal_steps {
+            let empty = usual.map_or_else(String::new, |usual| usual.to_string());
+            let hint = "The height from one line to the next, in the units of the values";
+            field(ui, "Every:", &mut self.interval, &empty, hint);
+            let hint = "A height that has a line. The others are counted from it";
+            field(ui, "From:", &mut self.base, "0", hint);
+        } else {
+            let hint = "In the units of the values, with spaces or semicolons between them";
+            field(ui, "Heights:", &mut self.heights, "100 250 500", hint);
+        }
+        choice(ui, "File:", lines_text(self.lines), |ui| {
+            for kind in LineFile::ALL {
+                ui.selectable_value(&mut self.lines, kind, lines_text(kind));
+            }
+        });
+        note(
+            ui,
+            match self.lines {
+                LineFile::GeoJson => "In longitudes and latitudes, as every GeoJSON file.",
+                LineFile::Shapefile => {
+                    "Several files that belong together. The height is in the column ELEV."
+                }
+                LineFile::Dxf => {
+                    "Lines at their heights. DXF has no place for the coordinate system, so note which one it is."
+                }
+            },
+        );
+        self.making.begin(("contours", Some(raster.layer())), 0);
+        ui.separator();
+        egui::CollapsingHeader::new("Area and pixels")
+            .id_salt("the new file")
+            .show(ui, |ui| {
+                self.show_place(ui, raster, around, actions);
+                note(ui, "Larger pixels give smoother and fewer lines.");
+                self.show_start_over(ui);
+            });
+        ui.separator();
+        match self.levels(usual) {
+            Ok(levels) => {
+                let recipe = Recipe::Contours {
+                    band,
+                    levels,
+                    kind: self.lines,
+                };
+                (self.making).ask(recipe, vec![raster.source.clone()], around);
+            }
+            Err(problem) => {
+                self.making.rest();
+                warning(ui, &problem);
+            }
+        }
+        let hint = "Writes the lines to a file. The map cannot show them yet";
+        (self.making).show_end(ui, "Write to a file", hint, actions);
+    }
+
+    /// The heights of the lines, or why what is typed names none.
+    fn levels(&self, usual: Option<f64>) -> Result<Levels, String> {
+        let number = |text: &str| {
+            let read = text.parse().ok().filter(|it: &f64| it.is_finite());
+            read.ok_or_else(|| format!("\"{text}\" is not a number."))
+        };
+        if !self.has_equal_steps {
+            let texts = (self.heights).split(|it: char| it.is_whitespace() || it == ';');
+            let heights: Result<Vec<f64>, String> =
+                texts.filter(|text| !text.is_empty()).map(number).collect();
+            return match heights? {
+                heights if heights.is_empty() => Err("Type the heights of the lines.".into()),
+                heights => Ok(Levels::At(heights)),
+            };
+        }
+        let interval = match self.interval.trim() {
+            "" => usual.ok_or("Type the height from one line to the next.")?,
+            text => number(text)?,
+        };
+        if interval <= 0.0 {
+            return Err("The height from one line to the next has to be more than 0.".into());
+        }
+        let base = match self.base.trim() {
+            "" => 0.0,
+            text => number(text)?,
+        };
+        Ok(Levels::Every { interval, base })
+    }
+
     /// Asks for what comes of one layer, or says why that cannot be done.
     fn use_one(
         &mut self,
@@ -461,30 +660,89 @@ impl Computing {
         own: Option<Numbers>,
         actions: &mut Vec<Action>,
     ) {
-        let model = Model {
-            name: model.name,
-            info: model.info,
-        };
-        let making = &mut self.making;
         ui.separator();
         egui::CollapsingHeader::new("Area, pixels and storage")
             .id_salt("the new file")
             .show(ui, |ui| {
-                making.show_area(ui, model, around, actions);
-                making.show_grid(ui, model, around);
-                making.show_numbers(ui, same, own);
-                making.show_storage(ui);
-                if ui.button("Start over").clicked() {
-                    making.start_over();
-                }
+                self.show_place(ui, model, around, actions);
+                self.making.show_numbers(ui, same, own);
+                self.making.show_storage(ui);
+                self.show_start_over(ui);
             });
         ui.separator();
+    }
+
+    /// Which part of the layer, and on which pixels.
+    fn show_place(
+        &mut self,
+        ui: &mut Ui,
+        model: &Candidate,
+        around: Around,
+        actions: &mut Vec<Action>,
+    ) {
+        let model = Model {
+            name: model.name,
+            info: model.info,
+        };
+        self.making.show_area(ui, model, around, actions);
+        self.making.show_grid(ui, model, around);
+    }
+
+    fn show_start_over(&mut self, ui: &mut Ui) {
+        if ui.button("Start over").clicked() {
+            self.making.start_over();
+        }
     }
 
     fn show_end(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
         let hint = "Writes a new file and adds it to the map. Those of the layers stay as they are";
         (self.making).show_end(ui, "Write to a file", hint, actions);
     }
+}
+
+/// What it is called, and what it says.
+fn terrain_text(terrain: Terrain) -> (&'static str, &'static str) {
+    match terrain {
+        Terrain::Slope { .. } => ("Slope", "How steep the ground is."),
+        Terrain::Aspect => (
+            "Aspect",
+            "The direction in which the ground falls, in degrees clockwise from the top of the map. Level ground has none.",
+        ),
+        Terrain::Hillshade(_) => ("Hillshade", "Light and shadow, from 1 to 255."),
+        Terrain::Ruggedness => (
+            "Ruggedness",
+            "How much the heights around a pixel differ from its own, after Riley.",
+        ),
+        Terrain::Roughness => (
+            "Roughness",
+            "The highest of a pixel and the eight around it, less the lowest.",
+        ),
+        Terrain::Position => (
+            "Position",
+            "How much higher a pixel lies than the mean of those around it. Negative in valleys.",
+        ),
+    }
+}
+
+/// A round height between lines that gives about twenty of them, where the style says which values the band has.
+fn usual_interval(chosen: Chosen) -> Option<f64> {
+    let Chosen { raster, band } = chosen;
+    let channel = (raster.style.channels().iter()).find(|channel| channel.band == band)?;
+    let (scale, _) = raster.info.bands.get(band - 1)?.conversion;
+    let range = channel.range?;
+    let step = (range.high() - range.low()) * scale.abs() / 20.0;
+    if !(step.is_finite() && step > 0.0) {
+        return None;
+    }
+    let size = step.log10().floor() as i32;
+    let rounds = [1.0, 2.0, 5.0, 10.0].map(|digit| {
+        // A division gives 0.2, where a product would give 0.2 and some more.
+        match size < 0 {
+            true => digit / 10_f64.powi(-size),
+            false => digit * 10_f64.powi(size),
+        }
+    });
+    rounds.into_iter().find(|round| *round >= step)
 }
 
 /// What a formula calls the layers: their names, changed where it could not read them or tell them apart.

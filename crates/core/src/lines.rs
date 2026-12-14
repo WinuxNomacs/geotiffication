@@ -23,7 +23,7 @@ const DXF_LAYER: &str = "CONTOURS";
 
 /// The kinds of file that can hold lines.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LineFile {
+pub enum LineFile {
     GeoJson,
     Shapefile,
     Dxf,
@@ -33,15 +33,23 @@ pub(crate) enum LineFile {
 pub(crate) type Draw<'a> = &'a mut dyn FnMut(f64, &[(f64, f64)]) -> Result<()>;
 
 impl LineFile {
+    pub const ALL: [LineFile; 3] = [LineFile::GeoJson, LineFile::Shapefile, LineFile::Dxf];
+
+    /// What the name of such a file ends in, in small letters and without the dot. The usual one comes first.
+    pub fn endings(self) -> &'static [&'static str] {
+        match self {
+            LineFile::GeoJson => &["geojson", "json"],
+            LineFile::Shapefile => &["shp"],
+            LineFile::Dxf => &["dxf"],
+        }
+    }
+
     /// By the ending of its name.
     pub(crate) fn named(result: &Path) -> Result<Self> {
         let ending = result.extension().unwrap_or_default().to_ascii_lowercase();
-        match ending.to_str() {
-            Some("geojson" | "json") => Ok(LineFile::GeoJson),
-            Some("shp") => Ok(LineFile::Shapefile),
-            Some("dxf") => Ok(LineFile::Dxf),
-            _ => Err(Error::new("its name must end in .geojson, .shp or .dxf")),
-        }
+        let mut all = LineFile::ALL.into_iter();
+        all.find(|file| file.endings().iter().any(|known| ending == *known))
+            .ok_or_else(|| Error::new("its name must end in .geojson, .shp or .dxf"))
     }
 
     /// The endings of the files that belong to it.

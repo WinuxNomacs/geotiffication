@@ -14,6 +14,9 @@ geotiffy fill map.tif new.tif [--distance ...] [the options of convert]
 geotiffy calculate "A - B" surface.tif ground.tif new.tif [the options of convert]
 geotiffy reclassify map.tif new.tif --row FROM,TO,NEW ... | --table FILE [--others ...] [--band N] [the options of convert]
 geotiffy sieve map.tif new.tif --smallest PIXELS [--corners] [--band N] [the options of convert]
+geotiffy terrain slope|aspect|hillshade|ruggedness|roughness|position ground.tif new.tif [the options of convert]
+geotiffy colours map.tif new.tif [--style ...] [the options of convert]
+geotiffy contours ground.tif lines.dxf --interval HEIGHT | --at HEIGHT,... [--base ...] [--band N] [--overwrite]
 geotiffy overviews map.tif [--overwrite]
 geotiffy picture map.tif map.png [--style ...] [--size ...] [--overwrite]
 geotiffy help convert                    describes a command and its options
@@ -32,7 +35,7 @@ In JSON, the values `NaN`, `Infinity` and `-Infinity` are written as text, since
 known is `null`.
 
 Every command reads GeoTIFF, PNG, JPEG, ERDAS Imagine (`.img`) and ASCII grid (`.asc`) files, whatever their names are. New
-files are always GeoTIFF files.
+files are GeoTIFF files, but for the lines of `contours` and the picture of `picture`.
 
 ## info
 
@@ -247,6 +250,56 @@ memory.
 
 All three commands take the options of `convert`, but for `--bands`. Before the result gets its name every block is read back,
 as with `merge`.
+
+## terrain
+
+Works out the shape of the ground from the heights in a band: each pixel from its own height and those of the eight around it.
+
+| | Result |
+|---|---|
+| `slope` | How steep the ground is, in degrees, or with `--percent` in percent, where 100 is as steep as 45 degrees |
+| `aspect` | The direction in which the ground falls, in degrees clockwise from the top of the map. Level ground has none |
+| `hillshade` | Light and shadow, from 1 to 255, and 0 for no data |
+| `ruggedness` | How much the heights around a pixel differ from its own: the root of the sum of the squares (Riley, 1999) |
+| `roughness` | The highest of the nine heights, less the lowest |
+| `position` | How much higher a pixel lies than the mean of those around it. Negative in hollows |
+
+- `--direction`, `--height` and `--exaggeration` are for `hillshade`: where the light comes from (315, the top left), how high it
+  stands above the horizon (45 degrees), and how many times higher the ground is made (1).
+- `--band`: counted from 1, which is the default.
+
+Distances are metres on the ground, also for files in degrees or in Web Mercator. Heights count as what the file says they are
+measured in, or else as metres. The outermost pixels, and those beside gaps, get values too: the ground is taken to go on there
+as it does on the other side.
+
+## colours
+
+Writes a file as it looks on the map, in red, green and blue, with every pixel it has. `--style` names a style that the window has
+saved. Without it, the style beside the file is used, or else the look that a file has when it is first opened. Where pixels can
+be without data or hidden by the style, a fourth band holds the opacity.
+
+`terrain` and `colours` take the options of `convert`, but for `--bands`.
+
+## contours
+
+Draws lines along which a band has the same height. The ending of the result says what it becomes:
+
+| Ending | Result |
+|---|---|
+| `.geojson` `.json` | GeoJSON, in longitudes and latitudes of WGS 84, as its standard asks |
+| `.shp` | A Shapefile, in the coordinate system of the file. It is several files that belong together |
+| `.dxf` | A drawing for CAD programs, with the unit of the coordinate system. DXF has no place for the system itself |
+
+- `--interval`: the height from one line to the next. `--base` is a height that has a line, from which the others are counted (0).
+- `--at`: lines at these heights alone, with commas between them.
+- `--band`: counted from 1, which is the default.
+- `--area`, `--area-crs`, `--polygons`, `--crs`, `--pixel-size` and `--resampling` work as in `convert`. A larger pixel size gives
+  smoother and fewer lines.
+- `--overwrite` replaces a result that exists, with all files of a Shapefile.
+
+Each line has its height in the field `ELEV` (not in DXF, where the lines are in the layer `CONTOURS`), and as the third coordinate
+of its points. Heights are those at the middle of each pixel, so lines end half a pixel before the edge of the data. More than
+10,000 heights are an error, and so is a result without a line. The program notes it when a drawing is in degrees.
 
 ## overviews
 

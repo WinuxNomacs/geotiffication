@@ -777,3 +777,111 @@ fn calculate_reclassify_and_sieve_make_what_they_say() {
     assert_eq!(run(&["sieve", &codes, &at("no.tif")]).0, Some(2));
     assert!(!Path::new(&at("no.tif")).exists());
 }
+
+#[test]
+fn terrain_colours_and_contours_make_what_they_say() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = |name: &str| folder.path().join(name).to_str().unwrap().to_owned();
+    let run = |arguments: &[&str]| {
+        let output = geotiffy().args(arguments).output().unwrap();
+        let errors = String::from_utf8_lossy(&output.stderr).into_owned();
+        (output.status.code(), errors)
+    };
+    let done = (Some(0), String::new());
+    let stats = |name: &str| -> Value {
+        let mut command = geotiffy();
+        let output = command
+            .args(["stats", &at(name), "--json"])
+            .output()
+            .unwrap();
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let highest = |name: &str| stats(name)["bands"][0]["highest"].as_f64().unwrap();
+    let hills = at("hills.tif");
+    let corner = (500_000.0, 4_983_000.0);
+    test_files::write_hills(Path::new(&hills), 32631, corner, (10.0, -10.0));
+
+    for what in [
+        "slope",
+        "aspect",
+        "hillshade",
+        "ruggedness",
+        "roughness",
+        "position",
+    ] {
+        let new = at(&format!("{what}.tif"));
+        assert_eq!(run(&["terrain", what, &hills, &new]), done, "{what}");
+    }
+    let percent = ["terrain", "slope", &hills, &at("percent.tif"), "--percent"];
+    assert_eq!(run(&percent), done);
+    let steepest = highest("slope.tif").to_radians().tan() * 100.0;
+    assert!((highest("percent.tif") - steepest).abs() < 0.001);
+    let light = [
+        "--direction",
+        "-45",
+        "--height",
+        "90",
+        "--exaggeration",
+        "0",
+    ];
+    let shade = ["terrain", "hillshade", &hills, &at("level.tif")];
+    assert_eq!(run(&[&shade[..], &light].concat()), done);
+    assert_eq!(stats("level.tif")["bands"][0]["lowest"], 255.0);
+    // What belongs to another tool is a mistake, and not passed over.
+    let wrong = ["terrain", "aspect", &hills, &at("no.tif")];
+    for option in [&["--percent"][..], &["--height", "20"]] {
+        assert_eq!(run(&[&wrong[..], option].concat()).0, Some(2), "{option:?}");
+    }
+
+    assert_eq!(run(&["colours", &hills, &at("colours.tif")]), done);
+    let bands = stats("colours.tif")["bands"].as_array().unwrap().len();
+    // The last one holds the opacity, since the file can have pixels without data.
+    assert_eq!(bands, 4);
+    let style = ["--style", &at("nowhere.json")];
+    let (code, errors) = run(&[&["colours", &hills, &at("no.tif")][..], &style].concat());
+    assert_eq!(code, Some(1));
+    assert!(errors.contains("nowhere.json"), "{errors}");
+
+    let heights = |name: &str| {
+        let (lines, epsg) = test_files::read_lines(Path::new(&at(name)));
+        let mut heights: Vec<f64> = (lines.iter())
+            .map(|line| line.height.unwrap_or(line.points[0].2))
+            .collect();
+        heights.sort_by(f64::total_cmp);
+        heights.dedup();
+        (heights, epsg)
+    };
+    let contours = |name: &str, more: &[&str]| {
+        let new = at(name);
+        run(&[&["contours", &hills, &new][..], more].concat())
+    };
+    let steps = ["--interval", "50", "--base", "-10"];
+    assert_eq!(contours("lines.shp", &steps), done);
+    assert_eq!(
+        heights("lines.shp"),
+        (vec![-60.0, -10.0, 40.0, 90.0, 140.0], Some(32631))
+    );
+    assert_eq!(contours("lines.dxf", &["--at", "-20,30.5"]), done);
+    assert_eq!(heights("lines.dxf"), (vec![-20.0, 30.5], None));
+    assert_eq!(contours("lines.geojson", &["--at", "20"]), done);
+    assert_eq!(heights("lines.geojson").0, [20.0]);
+    let (code, errors) = contours("degrees.dxf", &["--at", "20", "--crs", "4326"]);
+    assert_eq!(code, Some(0));
+    assert!(errors.contains("the drawing is in degrees"), "{errors}");
+    let (code, errors) = contours("lines.shp", &steps);
+    assert_eq!(code, Some(1));
+    assert!(errors.contains("exists already"), "{errors}");
+    assert_eq!(
+        contours("lines.shp", &["--at", "20", "--overwrite"]).0,
+        Some(0)
+    );
+    assert_eq!(heights("lines.shp").0, [20.0]);
+    // One way to say it, and only one.
+    for wrong in [&[][..], &["--interval", "5", "--at", "20"]] {
+        assert_eq!(contours("no.dxf", wrong).0, Some(2), "{wrong:?}");
+    }
+    assert_eq!(contours("no.kml", &["--at", "20"]).0, Some(1));
+    for name in ["no.tif", "no.dxf", "no.kml"] {
+        assert!(!Path::new(&at(name)).exists());
+    }
+}

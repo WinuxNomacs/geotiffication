@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use geotiffy_core::{
-    Area, Crs, Drawn, PlacedRaster, STYLE_SUFFIX, Style, TemporaryOverviews, draw_map,
+    Area, Crs, Drawn, LineFile, PlacedRaster, STYLE_SUFFIX, Style, TemporaryOverviews, draw_map,
 };
 
 use super::view::View;
@@ -51,6 +51,15 @@ pub fn png_name(chosen: PathBuf) -> (PathBuf, bool) {
 /// The same for a GeoTIFF file.
 pub fn tif_name(chosen: PathBuf) -> (PathBuf, bool) {
     with_ending(chosen, &["tif", "tiff"], ".tif")
+}
+
+/// The same for a file with lines. One of another kind than `kind` is made when its ending says so.
+pub fn lines_name(chosen: PathBuf, kind: LineFile) -> (PathBuf, bool) {
+    let known: Vec<&str> = (LineFile::ALL.iter())
+        .flat_map(|it| it.endings())
+        .copied()
+        .collect();
+    with_ending(chosen, &known, &format!(".{}", kind.endings()[0]))
 }
 
 /// The same for a table.
@@ -147,6 +156,11 @@ mod tests {
             ("a/hills.v2.tif".into(), false)
         );
         assert!(tif_name("a/hills.TIFF".into()).1);
+        assert_eq!(
+            lines_name("a/hills.v2".into(), LineFile::Dxf),
+            ("a/hills.v2.dxf".into(), false)
+        );
+        assert!(lines_name("a/hills.SHP".into(), LineFile::Dxf).1);
         assert_eq!(possible_name("a/b: 1\n.csv"), "a-b- 1-.csv");
     }
 

@@ -213,7 +213,7 @@ fn planned<'a>(task: &Task, files: &[Named<'a>], options: &ConvertOptions) -> Re
                 has_classes: style.has_codes(),
                 can_make_gaps: colouring.can_hide(),
                 unit: String::new(),
-                rule: WorkRule::Colours(colouring),
+                rule: WorkRule::Colours(Box::new(colouring)),
             };
             working.plan(&inputs, vec![sheet], options)
         }

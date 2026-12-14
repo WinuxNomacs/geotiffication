@@ -59,9 +59,9 @@ struct Bands {
     bands: Vec<usize>,
 }
 
-/// What the result is to be, for all commands that make one.
+/// Where the pixels of the result lie.
 #[derive(Args)]
-pub struct Changes {
+pub struct Place {
     /// Keep only this area: west, south, east and north, in the coordinate system of the file
     #[arg(
         long,
@@ -86,6 +86,13 @@ pub struct Changes {
     /// bilinear otherwise
     #[arg(long, value_enum)]
     resampling: Option<Resample>,
+}
+
+/// What the result is to be, for all commands that make a raster.
+#[derive(Args)]
+pub struct Changes {
+    #[command(flatten)]
+    place: Place,
     /// The kind of number to store
     #[arg(long, value_enum)]
     numbers: Option<Kind>,
@@ -193,7 +200,7 @@ pub fn epsg(text: &str) -> Result<u32, String> {
 }
 
 /// Options that make no sense together. Ends the program as `clap` does.
-fn wrong(message: &str) -> ! {
+pub fn wrong(message: &str) -> ! {
     crate::Arguments::command()
         .error(ErrorKind::ArgumentConflict, message)
         .exit()
@@ -236,6 +243,32 @@ impl Changes {
         }
     }
 
+    pub fn options(&self) -> Result<ConvertOptions, Box<dyn Error>> {
+        let (compression, fit) = (self.compression(), self.fit());
+        Ok(ConvertOptions {
+            numbers: self.numbers.map(|numbers| match numbers {
+                Kind::Uint8 => Numbers::UInt8,
+                Kind::Uint16 => Numbers::UInt16,
+                Kind::Int16 => Numbers::Int16,
+                Kind::Uint32 => Numbers::UInt32,
+                Kind::Int32 => Numbers::Int32,
+                Kind::Float32 => Numbers::Float32,
+                Kind::Float64 => Numbers::Float64,
+            }),
+            fit,
+            compression,
+            layout: match self.layout {
+                Arrange::Tiles => Layout::Tiles,
+                Arrange::Strips => Layout::Strips,
+                Arrange::Cog => Layout::CloudOptimized,
+            },
+            overwrite: self.overwrite,
+            ..self.place.options()?
+        })
+    }
+}
+
+impl Place {
     fn cut(&self) -> geotiffy_core::Result<Option<Cut>> {
         if let Some(file) = &self.polygons {
             return Cut::load(file).map(Some);
@@ -254,8 +287,8 @@ impl Changes {
         }))
     }
 
+    /// Nothing in them is about how the result is stored.
     pub fn options(&self) -> Result<ConvertOptions, Box<dyn Error>> {
-        let (compression, fit) = (self.compression(), self.fit());
         Ok(ConvertOptions {
             cut: self.cut()?,
             crs: self.crs.map(Crs::from_epsg).transpose()?,
@@ -267,25 +300,7 @@ impl Changes {
                 Resample::Average => Resampling::Average,
                 Resample::MostCommon => Resampling::MostCommon,
             }),
-            bands: Vec::new(),
-            fill_gaps: None,
-            numbers: self.numbers.map(|numbers| match numbers {
-                Kind::Uint8 => Numbers::UInt8,
-                Kind::Uint16 => Numbers::UInt16,
-                Kind::Int16 => Numbers::Int16,
-                Kind::Uint32 => Numbers::UInt32,
-                Kind::Int32 => Numbers::Int32,
-                Kind::Float32 => Numbers::Float32,
-                Kind::Float64 => Numbers::Float64,
-            }),
-            fit,
-            compression,
-            layout: match self.layout {
-                Arrange::Tiles => Layout::Tiles,
-                Arrange::Strips => Layout::Strips,
-                Arrange::Cog => Layout::CloudOptimized,
-            },
-            overwrite: self.overwrite,
+            ..Default::default()
         })
     }
 }

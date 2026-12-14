@@ -135,7 +135,7 @@ pub fn sieve(arguments: &Sieving) -> Result<(), Box<dyn Error>> {
     run(&task, sources, result, changes, "Removing patches")
 }
 
-fn run(
+pub fn run(
     task: &Task,
     sources: &[PathBuf],
     result: &Path,

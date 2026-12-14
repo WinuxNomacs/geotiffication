@@ -2208,3 +2208,147 @@ fn the_panel_for_charts_is_open_while_a_tool_has_one() {
     choose(&mut window, "Tool:", "Profile along a line");
     assert!(has_chart(&window));
 }
+
+fn hills() -> (TempDir, PathBuf) {
+    let corner = (500_000.0, 4_983_000.0);
+    file(|path| test_files::write_hills(path, 32631, corner, (10.0, -10.0)))
+}
+
+#[test]
+fn the_terrain_of_a_layer_becomes_a_layer() {
+    let (folder, path) = hills();
+    let mut window = open(&[&path]);
+    use_tool(&mut window, "map", "Terrain");
+    let mut results = Vec::new();
+    let mut write = |window: &mut Window, name: &str| {
+        wait(window, "what will be made", is_quiet);
+        let result = folder.path().join(format!("{name}.tif"));
+        make(window, Maker::Analysis, &result);
+        results.push(stored(&result));
+        assert_eq!(layers(window)[0], name);
+    };
+    write(&mut window, "degrees");
+    click(&mut window, "In percent");
+    write(&mut window, "percent");
+    choose(&mut window, "Find:", "Hillshade");
+    write(&mut window, "usual light");
+    type_number(&mut window, "At height:", "90");
+    type_number(&mut window, "Heights:", "0");
+    // What is chosen for the light stays when something else is looked at.
+    choose(&mut window, "Find:", "Roughness");
+    choose(&mut window, "Find:", "Hillshade");
+    write(&mut window, "from above");
+    let [degrees, percent, usual, above] = &results[..] else {
+        unreachable!()
+    };
+    for (degrees, percent) in degrees.iter().zip(percent) {
+        let expected = degrees.to_radians().tan() * 100.0;
+        assert!((percent - expected).abs() < 0.001 * expected.max(1.0));
+    }
+    assert!(usual.iter().any(|it| *it < 200.0));
+    assert!(above.iter().all(|it| *it == 255.0));
+}
+
+#[test]
+fn a_layer_is_written_in_the_colours_it_has_on_the_map() {
+    let (folder, path) = hills();
+    let mut window = open(&[&path]);
+    use_tool(&mut window, "map", "Colours of the style");
+    window.get_by_label("300 x 200 pixels of 10, 4 bands. 240.0 KB before compression.");
+    let result = folder.path().join("grey.tif");
+    make(&mut window, Maker::Analysis, &result);
+    let is_grey = |pixel: &[f64]| pixel[0] == pixel[1];
+    let pixels = |path: &Path| {
+        let raster = geotiffy_core::Raster::open(path).unwrap();
+        [(0, 0), (150, 90), (299, 199)].map(|(x, y)| {
+            let window = geotiffy_core::Window {
+                x,
+                y,
+                width: 1,
+                height: 1,
+            };
+            [1, 2].map(|band| raster.read(band, window, 1, 1).unwrap()[0])
+        })
+    };
+    assert!(pixels(&result).iter().all(|pixel| is_grey(pixel)));
+
+    let layer = app(&mut window).map.layers()[1].id();
+    let mut style = app(&mut window).style(layer).unwrap().clone();
+    let Colours::Ramp { ramp, .. } = &mut style.colours else {
+        panic!("{style:?}");
+    };
+    *ramp = geotiffy_core::Ramp::named("viridis").unwrap();
+    app(&mut window).change_style(layer, style);
+    wait(&mut window, "the style", is_quiet);
+    let result = folder.path().join("colours.tif");
+    make(&mut window, Maker::Analysis, &result);
+    assert!(!pixels(&result).iter().any(|pixel| is_grey(pixel)));
+}
+
+#[test]
+fn contours_are_written_to_a_file_of_lines_and_counted() {
+    let (folder, path) = hills();
+    let mut window = open(&[&path]);
+    use_tool(&mut window, "map", "Contours");
+    // The values go over some 250 metres, so a line every 10 or 20 suits.
+    wait(&mut window, "what will be made", is_quiet);
+    window.get_by_label("Lines over 300 x 200 pixels of 10.");
+    assert!(can_write(&window));
+    write_in(&mut window, "Every:", "0");
+    window.get_by_label("The height from one line to the next has to be more than 0.");
+    assert!(!can_write(&window));
+    write_in(&mut window, "Every:", "50");
+    write_in(&mut window, "From:", "-10");
+    choose(&mut window, "File:", "Shapefile");
+    let order = app(&mut window).order_for(Maker::Analysis).unwrap();
+    assert_eq!(order.suggested_name(), "map-contours.shp");
+    // The ending is added to a name without one.
+    make(&mut window, Maker::Analysis, &folder.path().join("lines"));
+    let lines = folder.path().join("lines.shp");
+    let (found, _) = test_files::read_lines(&lines);
+    let heights: Vec<f64> = found.iter().map(|line| line.height.unwrap()).collect();
+    assert!(heights.iter().all(|height| (height + 10.0) % 50.0 == 0.0));
+    let text = format!(
+        "Wrote {} lines from -60 to 140 to {}.",
+        found.len(),
+        lines.display()
+    );
+    window.get_by_label(&text);
+    assert_eq!(layers(&mut window), ["map"]);
+
+    choose(&mut window, "Lines:", "At typed heights");
+    window.get_by_label("Type the heights of the lines.");
+    write_in(&mut window, "Heights:", "20; x");
+    window.get_by_label("\"x\" is not a number.");
+    assert!(!can_write(&window));
+    write_in(&mut window, "Heights:", "20; 30.5 -10");
+    choose(&mut window, "File:", "DXF, for CAD");
+    let drawing = folder.path().join("lines.dxf");
+    make(&mut window, Maker::Analysis, &drawing);
+    let mut heights: Vec<f64> = (test_files::read_lines(&drawing).0.iter())
+        .map(|line| line.points[0].2)
+        .collect();
+    heights.sort_by(f64::total_cmp);
+    heights.dedup();
+    assert_eq!(heights, [-10.0, 20.0, 30.5]);
+}
+
+#[test]
+fn files_beside_a_new_shapefile_are_not_replaced_unasked() {
+    let (folder, path) = hills();
+    let mut window = open(&[&path]);
+    let table = folder.path().join("lines.dbf");
+    fs::write(&table, "another table").unwrap();
+    use_tool(&mut window, "map", "Contours");
+    choose(&mut window, "File:", "Shapefile");
+    let lines = folder.path().join("lines.shp");
+    make(&mut window, Maker::Analysis, &lines);
+    window.get_by_label_contains("lines.dbf exists already");
+    assert!(!lines.exists());
+    assert_eq!(fs::read(&table).unwrap(), b"another table");
+    // Once the dialog has asked about the Shapefile itself, its other files go with it.
+    fs::write(&lines, "an old one").unwrap();
+    make(&mut window, Maker::Analysis, &lines);
+    window.get_by_label_contains("Wrote ");
+    assert!(!test_files::read_lines(&lines).0.is_empty());
+}
