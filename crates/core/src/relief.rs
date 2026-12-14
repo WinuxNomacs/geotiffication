@@ -1,8 +1,9 @@
 //! Light and shadow on heights, so that their relief can be seen.
 
-use gdal::spatial_ref::{AxisMappingStrategy, SpatialRef};
+use gdal::spatial_ref::AxisMappingStrategy;
 
 use crate::crs::Conversion;
+use crate::placed::Affine;
 use crate::raster::{Raster, Window};
 
 /// Where the light that falls on a relief comes from.
@@ -70,13 +71,10 @@ const PLACES: usize = 257;
 impl Ground {
     /// Without a coordinate system a unit counts as a metre, and without a position a pixel does.
     pub(crate) fn of(raster: &Raster) -> Ground {
-        const UNPLACED: [f64; 6] = [0.0, 1.0, 0.0, 0.0, 0.0, -1.0];
-        let transform = raster.dataset().geo_transform().unwrap_or(UNPLACED);
-        let reference = raster.dataset().spatial_ref().ok();
-        let scales = reference.and_then(|it| scales(it, raster, &transform));
+        let transform = raster.transform().unwrap_or(Affine::UNPLACED.0);
         Ground {
             transform,
-            scales: scales.unwrap_or_else(|| vec![(1.0, 1.0)]),
+            scales: scales(raster, &transform).unwrap_or_else(|| vec![(1.0, 1.0)]),
             rows: raster.info().height,
         }
     }
@@ -94,30 +92,11 @@ impl Ground {
 }
 
 /// In metres on the earth, since a map in degrees or in Mercator's projection stretches it differently in every row.
-fn scales(
-    mut reference: SpatialRef,
-    raster: &Raster,
-    transform: &[f64; 6],
-) -> Option<Vec<(f64, f64)>> {
-    reference.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
-    let (is_geographic, is_projected) = (reference.is_geographic(), reference.is_projected());
-    if !is_geographic && !is_projected {
-        // A building site, for example.
-        let unit = reference.linear_units();
-        return (unit.is_finite() && unit > 0.0).then(|| vec![(unit, unit)]);
-    }
-    let mut degrees = reference.geog_cs().ok()?;
-    degrees.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
-    let to_degrees = match is_geographic {
-        true => None,
-        false => Some(Conversion::from_to(&reference, &degrees).ok()?),
+fn scales(raster: &Raster, transform: &[f64; 6]) -> Option<Vec<(f64, f64)>> {
+    let earth = match Surface::of(raster)? {
+        Surface::Flat { unit } => return Some(vec![(unit, unit)]),
+        Surface::Earth(earth) => earth,
     };
-    let earth = Ellipsoid {
-        radius: reference.semi_major().ok()?,
-        polar_radius: reference.semi_minor().ok()?,
-        angle: degrees.angular_units(),
-    };
-
     let (width, height) = (raster.info().width as f64, raster.info().height as f64);
     let [x, across, x_down, y, y_across, down] = *transform;
     // Long enough that rounding does not matter, which it does for the width of a pixel of some millimetres.
@@ -130,13 +109,11 @@ fn scales(
         let half = side / 2.0;
         points.extend([(x - half, y), (x + half, y), (x, y - half), (x, y + half)]);
     }
-    if let Some(conversion) = to_degrees {
-        conversion.convert(&mut points);
-    }
+    let points = earth.in_space(points);
     let scales = points.as_chunks::<4>().0.iter().map(|&[a, b, c, d]| {
-        let down = earth.distance(c, d) / side;
+        let down = distance(c, d) / side;
         // At a pole all columns meet, and between them lies nothing.
-        let across = (earth.distance(a, b) / side).max(down / 1000.0);
+        let across = (distance(a, b) / side).max(down / 1000.0);
         let is_real = across.is_finite() && down.is_finite() && down > 0.0;
         is_real.then_some((across, down))
     });
@@ -151,6 +128,65 @@ fn scales(
     Some(scales.collect())
 }
 
+/// What the coordinates of a raster lie on.
+pub(crate) enum Surface {
+    /// A plane with a unit of this many metres, such as a building site.
+    Flat {
+        unit: f64,
+    },
+    Earth(Earth),
+}
+
+/// Takes coordinates to their places on the earth.
+pub(crate) struct Earth {
+    to_degrees: Option<Conversion>,
+    ellipsoid: Ellipsoid,
+}
+
+impl Surface {
+    /// `None` without a coordinate system, or with one that is incomplete.
+    pub(crate) fn of(raster: &Raster) -> Option<Surface> {
+        let mut reference = raster.dataset().spatial_ref().ok()?;
+        reference.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
+        let (is_geographic, is_projected) = (reference.is_geographic(), reference.is_projected());
+        if !is_geographic && !is_projected {
+            let unit = reference.linear_units();
+            return (unit.is_finite() && unit > 0.0).then_some(Surface::Flat { unit });
+        }
+        let mut degrees = reference.geog_cs().ok()?;
+        degrees.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
+        let to_degrees = match is_geographic {
+            true => None,
+            false => Some(Conversion::from_to(&reference, &degrees).ok()?),
+        };
+        Some(Surface::Earth(Earth {
+            to_degrees,
+            ellipsoid: Ellipsoid {
+                radius: reference.semi_major().ok()?,
+                polar_radius: reference.semi_minor().ok()?,
+                angle: degrees.angular_units(),
+            },
+        }))
+    }
+}
+
+impl Earth {
+    /// In metres from the middle of the earth. Not a number where the coordinates have no place on it.
+    pub(crate) fn in_space(&self, mut points: Vec<(f64, f64)>) -> Vec<[f64; 3]> {
+        if let Some(conversion) = &self.to_degrees {
+            conversion.convert(&mut points);
+        }
+        let places = points.into_iter().map(|it| self.ellipsoid.in_space(it));
+        places.collect()
+    }
+}
+
+/// In a straight line, which is as good as along the ground for places so close together.
+fn distance(one: [f64; 3], other: [f64; 3]) -> f64 {
+    let squares = one.iter().zip(other).map(|(a, b)| (a - b).powi(2));
+    squares.sum::<f64>().sqrt()
+}
+
 struct Ellipsoid {
     radius: f64,
     polar_radius: f64,
@@ -159,13 +195,6 @@ struct Ellipsoid {
 }
 
 impl Ellipsoid {
-    /// In a straight line, which is as good as along the ground for places so close together.
-    fn distance(&self, one: (f64, f64), other: (f64, f64)) -> f64 {
-        let (one, other) = (self.in_space(one), self.in_space(other));
-        let squares = one.iter().zip(other).map(|(a, b)| (a - b).powi(2));
-        squares.sum::<f64>().sqrt()
-    }
-
     fn in_space(&self, (longitude, latitude): (f64, f64)) -> [f64; 3] {
         let (sin, cos) = (latitude * self.angle).sin_cos();
         let (east, start) = (longitude * self.angle).sin_cos();
@@ -289,11 +318,12 @@ mod tests {
     /// Reference: pyproj 3.7.2, `Geod(ellps="WGS84").inv` for a hundredth of a degree.
     #[test]
     fn a_degree_is_as_long_as_it_is_on_the_earth() {
+        let between = |one, other| distance(WGS_84.in_space(one), WGS_84.in_space(other));
         for (latitude, across, down) in DEGREES {
             let half = 0.005;
-            let found = WGS_84.distance((3.0 - half, latitude), (3.0 + half, latitude));
+            let found = between((3.0 - half, latitude), (3.0 + half, latitude));
             assert!((found - across).abs() < 0.001, "{latitude}: {found}");
-            let found = WGS_84.distance((3.0, latitude - half), (3.0, latitude + half));
+            let found = between((3.0, latitude - half), (3.0, latitude + half));
             assert!((found - down).abs() < 0.001, "{latitude}: {found}");
         }
     }

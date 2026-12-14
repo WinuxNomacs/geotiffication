@@ -3,9 +3,11 @@
 //! GDAL is an implementation detail: none of its types appear in this crate's public API.
 
 mod accuracy;
+mod areas;
 mod classes;
 mod compute;
 mod convert;
+mod counting;
 mod crs;
 mod cut;
 mod damage;
@@ -23,6 +25,7 @@ mod overviews;
 mod parts;
 mod picture;
 mod placed;
+mod profile;
 mod ramps;
 mod ranges;
 mod raster;
@@ -32,6 +35,7 @@ mod sheets;
 mod statistics;
 mod style;
 mod style_file;
+mod table;
 mod translate;
 
 pub use accuracy::{Accuracy, MissingGrid, accuracy};
@@ -40,6 +44,7 @@ pub use convert::{
     Compression, ConvertOptions, Fit, Layout, Outlook, Resampling, convert, join, preview,
     preview_joined,
 };
+pub use counting::{Counted, Histogram, MOST_COUNTED, MOST_STEPS, ValueCount};
 pub use crs::{Crs, convert_points, transform_point};
 pub use cut::{Cut, Polygon, Shape};
 pub use damage::{Check, Damage};
@@ -55,6 +60,7 @@ pub use numbers::Numbers;
 pub use overviews::{NewOverviews, TemporaryOverviews};
 pub use picture::Picture;
 pub use placed::{Area, Drawing, PlacedRaster};
+pub use profile::{Profile, ProfilePoint, ProfileValues};
 pub use ramps::{Purpose, Ramp};
 pub use raster::{BandInfo, MAX_PIXELS_PER_READ, Placement, Raster, RasterInfo, Window};
 pub use relief::Light;
@@ -63,6 +69,7 @@ pub use sheets::Joining;
 pub use statistics::{Statistics, Values};
 pub use style::{Channel, Colours, Range, Rule, Style, Within};
 pub use style_file::STYLE_SUFFIX;
+pub use table::Table;
 
 #[cfg(test)]
 mod tests {

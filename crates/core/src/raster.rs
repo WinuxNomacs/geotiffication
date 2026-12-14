@@ -79,6 +79,10 @@ pub struct BandInfo {
     pub block_size: (usize, usize),
     /// The number of smaller copies stored for display.
     pub overviews: usize,
+    /// What the values are measured in, when the file says it.
+    pub unit: Option<String>,
+    /// A value stands for itself times the first number plus the second one.
+    pub conversion: (f64, f64),
 }
 
 impl BandInfo {
@@ -364,6 +368,8 @@ fn describe(
             nodata: band.no_data_value(),
             block_size: band.block_size(),
             overviews: band.overview_count()?.try_into().unwrap_or(0),
+            unit: short(&band.unit()),
+            conversion: (band.scale().unwrap_or(1.0), band.offset().unwrap_or(0.0)),
         });
     }
     let has_mask = match dataset.rasterband(1) {

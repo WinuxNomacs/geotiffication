@@ -83,7 +83,7 @@ impl Raster {
             Number::Real(value) | Number::Complex(value, _) => value,
         };
         let is_missing = info.is_missing(plain);
-        let (scale, offset) = (band.scale().unwrap_or(1.0), band.offset().unwrap_or(0.0));
+        let (scale, offset) = info.conversion;
         let can_convert =
             (scale, offset) != (1.0, 0.0) && !is_missing && !matches!(value, Number::Complex(..));
         Ok(BandValue {
@@ -91,7 +91,7 @@ impl Raster {
             value,
             is_missing,
             converted: can_convert.then_some(plain * scale + offset),
-            unit: short(&band.unit()),
+            unit: info.unit.clone(),
         })
     }
 }
@@ -155,7 +155,7 @@ fn read(band: &RasterBand, data_type: &str, column: usize, row: usize) -> Result
 }
 
 /// 0.1 is stored as 0.100000001490116 in 32 bits, which no one wrote.
-fn shortest(value: f64) -> f64 {
+pub(crate) fn shortest(value: f64) -> f64 {
     (value as f32).to_string().parse().unwrap_or(value)
 }
 
