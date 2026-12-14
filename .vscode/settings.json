@@ -1,0 +1,15 @@
+{
+  // Builds unpack the sources of GDAL and PROJ into target, with thousands of Python files. A list here replaces the
+  // extension's own, so that is repeated.
+  "python.analysis.exclude": ["target", "third_party", "ignored", "data", "**/node_modules", "**/__pycache__", "**/.*"],
+  "files.watcherExclude": {
+    "**/target/**": true,
+    "**/third_party/**": true,
+    "**/ignored/**": true,
+    "**/data/**": true
+  },
+  // The rest is not searched either, since .gitignore names it.
+  "rust-analyzer.files.exclude": ["target", "third_party", "ignored", "data"],
+  // Its own folder, so that it and a build in the terminal do not wait for each other. It compiles GDAL once more.
+  "rust-analyzer.cargo.targetDir": true
+}
