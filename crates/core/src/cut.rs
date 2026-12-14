@@ -34,15 +34,62 @@ pub enum Shape {
 /// An outline and the holes in it. Each ends where it begins, whether the first corner is repeated or not.
 pub type Polygon = Vec<Vec<(f64, f64)>>;
 
-impl Cut {
-    /// Reads the polygons of a GeoJSON file or a Shapefile.
-    pub fn load(file: &Path) -> Result<Self> {
-        load(file).map_err(|error| {
+/// Outlines that are looked at one by one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Outlines {
+    pub list: Vec<Outline>,
+    /// Without one, they have the coordinates of the raster.
+    pub crs: Option<Crs>,
+    /// What the file says about each, by the names of its columns.
+    pub fields: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Outline {
+    pub name: String,
+    /// More than one when it has several parts.
+    pub polygons: Vec<Polygon>,
+}
+
+impl Outlines {
+    /// A single one, called 1.
+    pub fn one(polygon: Polygon, crs: Option<Crs>) -> Self {
+        let outline = Outline {
+            name: "1".into(),
+            polygons: vec![polygon],
+        };
+        Outlines {
+            list: vec![outline],
+            crs,
+            fields: Vec::new(),
+        }
+    }
+
+    /// Reads the polygons of a GeoJSON file or a Shapefile. They are called what `field` says, or else by their numbers.
+    pub fn load(file: &Path, field: Option<&str>) -> Result<Self> {
+        load(file, field).map_err(|error| {
             error.context(format_args!(
                 "cannot use the polygons in {}",
                 file.display()
             ))
         })
+    }
+}
+
+impl From<Outlines> for Cut {
+    fn from(outlines: Outlines) -> Self {
+        let polygons = outlines.list.into_iter().flat_map(|it| it.polygons);
+        Cut {
+            shape: Shape::Polygons(polygons.collect()),
+            crs: outlines.crs,
+        }
+    }
+}
+
+impl Cut {
+    /// Reads the polygons of a GeoJSON file or a Shapefile.
+    pub fn load(file: &Path) -> Result<Self> {
+        Outlines::load(file, None).map(Cut::from)
     }
 
     /// The shape in another coordinate system, with corners added where that bends its sides by more than `exactness`.
@@ -213,7 +260,7 @@ impl Fill {
     }
 }
 
-fn load(file: &Path) -> Result<Cut> {
+fn load(file: &Path, field: Option<&str>) -> Result<Outlines> {
     engine::start();
     let cannot = |error: std::io::Error| Error::new(error.to_string());
     let about = fs::metadata(file).map_err(cannot)?;
@@ -239,16 +286,37 @@ fn load(file: &Path) -> Result<Cut> {
         None => Error::new("it is neither GeoJSON nor a Shapefile"),
     })?;
 
-    let mut polygons = Vec::new();
+    let mut list = Vec::new();
     let mut crs: Option<Crs> = None;
     let mut corners = 0;
+    let mut number = 0;
+    let mut fields: Vec<String> = Vec::new();
+    let mut is_known = field.is_none();
     for mut layer in dataset.layers() {
         let own = layer.spatial_ref().as_ref().map(Crs::of);
+        let names: Vec<String> = layer.defn().fields().map(|field| field.name()).collect();
+        let column = field.and_then(|field| names.iter().position(|name| name == field));
+        is_known |= column.is_some();
+        for name in names {
+            if !fields.contains(&name) {
+                fields.push(name);
+            }
+        }
         for feature in layer.features() {
+            number += 1;
             let Some(geometry) = feature.geometry() else {
                 continue;
             };
+            let mut polygons = Vec::new();
             collect(geometry, &mut polygons, &mut corners)?;
+            if polygons.is_empty() {
+                continue;
+            }
+            let name = match column {
+                Some(column) => feature.field_as_string(column)?.unwrap_or_default(),
+                None => number.to_string(),
+            };
+            list.push(Outline { name, polygons });
         }
         if let (Some(one), Some(other)) = (&crs, &own)
             && one != other
@@ -260,16 +328,19 @@ fn load(file: &Path) -> Result<Cut> {
     if let Some(error) = engine::failure() {
         return Err(error);
     }
-    if polygons.is_empty() {
+    if list.is_empty() {
         return Err(Error::new("it holds no polygons"));
+    }
+    if let Some(field) = field.filter(|_| !is_known) {
+        return Err(Error::new(match fields.is_empty() {
+            true => format!("it has no column {field}, and no others"),
+            false => format!("it has no column {field}, only {}", fields.join(", ")),
+        }));
     }
     if crs.is_none() {
         return Err(Error::new("it does not say which coordinate system it has"));
     }
-    Ok(Cut {
-        shape: Shape::Polygons(polygons),
-        crs,
-    })
+    Ok(Outlines { list, crs, fields })
 }
 
 /// Adds the polygons of a shape, which can be several in one.

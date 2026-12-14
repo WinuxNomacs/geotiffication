@@ -17,6 +17,7 @@ mod saving;
 mod sources;
 mod status;
 mod styling;
+mod summing;
 #[cfg(test)]
 mod tests;
 mod tiles;
@@ -39,7 +40,7 @@ use analysing::Analysing;
 use exporting::Exporting;
 use identify::{Asked, Identified};
 use jobs::{Build, Built, Job, Opened, Position, Progress};
-use layers::{Action, CrsChoice};
+use layers::{Action, CrsChoice, PolygonsFor};
 use making::{Around, Made, Maker, Making, Polygons};
 use measuring::{Measured, Measuring};
 use panels::Panel;
@@ -119,7 +120,7 @@ struct App {
     exporting: Exporting,
     analysing: Analysing,
     /// The panel to take polygons for.
-    choosing_polygons: Option<(Maker, Job<ChosenPolygons>)>,
+    choosing_polygons: Option<(PolygonsFor, Job<ChosenPolygons>)>,
     loading_table: Option<Job<LoadedTable>>,
     /// The layer whose ranges are being found, and those that are next, with the part of the map that was seen.
     finding: Option<(LayerId, Job<Result<Style, String>>)>,
@@ -369,9 +370,9 @@ impl App {
     }
 
     fn show_results(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
-        if self.analysing.has_results() {
+        if self.analysing.summing.has_results() {
             let rasters = candidates(&self.map, &self.shown);
-            self.analysing.show_results(ui, &rasters, actions);
+            (self.analysing.summing).show_results(ui, &rasters, actions);
             ui.separator();
         }
         let measured = self.measuring.as_ref().zip(self.measured.as_ref());
@@ -442,7 +443,7 @@ impl App {
         self.receive_styles();
         self.receive_ranges(context);
         self.receive_made(context);
-        self.analysing.receive_counted(context);
+        self.analysing.summing.receive(context);
         if self.is_analysing() {
             let rasters = candidates(&self.map, &self.shown);
             (self.analysing).ask(context, &rasters, self.map.crs.as_ref());
@@ -581,8 +582,8 @@ impl App {
                             drawing.move_to(old, &crs);
                         }
                     }
-                    if let Some(line) = &mut self.analysing.drawing {
-                        line.move_to(old, &crs);
+                    for drawing in self.analysing.drawings().into_iter().flatten() {
+                        drawing.move_to(old, &crs);
                     }
                     let identified = self.identified.take();
                     self.identified = identified.and_then(|it| it.moved(old, &crs));
@@ -743,7 +744,7 @@ impl App {
                 self.panels[CHART].is_open |= self.analysing.has_chart();
             }
             Action::ShowChart(is_open) => self.panels[CHART].is_open = is_open,
-            Action::DrawProfile => {
+            Action::Draw => {
                 self.measuring = None;
                 self.exporting.making.stop_drawing();
                 self.analysing.draw();
@@ -753,7 +754,7 @@ impl App {
                 name,
                 sources,
             } => self.save_table(*table, &name, sources, context, frame),
-            Action::ChoosePolygons(maker) => self.choose_polygons(maker, context, frame),
+            Action::ChoosePolygons(purpose) => self.choose_polygons(purpose, context, frame),
             Action::LoadTable => self.load_table(context, frame),
             Action::ChangeStyle(layer, style) => self.change_style(layer, *style),
             Action::LookAgain(layer) => self.find_ranges(layer),
@@ -811,7 +812,9 @@ impl App {
             self.division = None;
             self.history = History::default();
             self.measuring = None;
-            self.analysing.drawing = None;
+            for drawing in self.analysing.drawings() {
+                *drawing = None;
+            }
             self.identified = None;
         }
     }
@@ -1229,7 +1232,7 @@ impl App {
 
     fn choose_polygons(
         &mut self,
-        maker: Maker,
+        purpose: PolygonsFor,
         context: &egui::Context,
         frame: Option<&eframe::Frame>,
     ) {
@@ -1247,7 +1250,7 @@ impl App {
             Some(file) => Polygons::load(file).map(Some),
             None => Ok(None),
         });
-        self.choosing_polygons = Some((maker, job));
+        self.choosing_polygons = Some((purpose, job));
     }
 
     fn load_table(&mut self, context: &egui::Context, frame: Option<&eframe::Frame>) {
@@ -1280,12 +1283,15 @@ impl App {
     }
 
     fn receive_made(&mut self, context: &egui::Context) {
-        if let Some((maker, job)) = self.choosing_polygons.take() {
+        if let Some((purpose, job)) = self.choosing_polygons.take() {
             match job.result() {
-                None => self.choosing_polygons = Some((maker, job)),
+                None => self.choosing_polygons = Some((purpose, job)),
                 Some(Some(Ok(polygons))) => {
                     if let Some(polygons) = polygons {
-                        self.making(maker).use_polygons(polygons);
+                        match purpose {
+                            PolygonsFor::File(maker) => self.making(maker).use_polygons(polygons),
+                            PolygonsFor::Summing => self.analysing.summing.use_polygons(polygons),
+                        }
                     }
                 }
                 Some(Some(Err(message))) => self.messages.push(message),

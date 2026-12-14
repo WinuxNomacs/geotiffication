@@ -35,7 +35,7 @@ pub struct Arguments {
 }
 
 #[derive(Debug, Clone)]
-struct Corners(Vec<(f64, f64)>);
+pub struct Corners(pub Vec<(f64, f64)>);
 
 impl std::str::FromStr for Corners {
     type Err = String;

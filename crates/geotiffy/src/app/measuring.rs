@@ -66,6 +66,10 @@ impl Measuring {
         }
     }
 
+    pub fn crosses_itself(&self) -> bool {
+        self.kind == Kind::Area && crosses_itself(&self.places)
+    }
+
     /// The places so far, once they make a line.
     pub fn line(&self) -> Option<&[(f64, f64)]> {
         let is_line = self.places.iter().any(|place| *place != self.places[0]);

@@ -140,13 +140,14 @@ impl<'a> Sheet<'a> {
 }
 
 /// Puts the files on one grid. It has the pixels of the file with the finest ones, or those with sides of the length
-/// `side`. Returns that grid, and how the pixels are found that do not lie on those of their file.
+/// `side`, or with `keeps_first` those of the first file. Returns that grid, and how the pixels are found that do not lie on those of their file.
 pub(crate) fn arrange(
     sheets: &mut [Sheet],
     joining: Option<Joining>,
     crs: Option<&Crs>,
     side: Option<f64>,
     resampling: Option<Resampling>,
+    keeps_first: bool,
 ) -> Result<(Grid, Option<Resampling>)> {
     // Without a position, files of the same size can only lie on each other.
     let is_placed = sheets
@@ -176,7 +177,7 @@ pub(crate) fn arrange(
     // were.
     let reference = owns[1..].iter().fold(grids[0], |finest, own| {
         let same = if own.is_exact { 0.999 } else { 0.9 };
-        if area(&own.grid) < area(&finest) * same {
+        if !keeps_first && area(&own.grid) < area(&finest) * same {
             own.grid
         } else {
             finest

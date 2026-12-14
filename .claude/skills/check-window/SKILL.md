@@ -28,7 +28,7 @@ them as classes, unique values (grey, since nearly every pixel has its own) and 
 the style beside the file (`kept.png`) and elsewhere, loads it again (`loaded.png`, the relief), exports a drawn rectangle
 (`export.png`, `export-rectangle.png`) that becomes a layer in grey on top (`exported.png`), shows a histogram and a profile
 below the map, each with the values under the pointer (`histogram.png`, `profile.png`), tries to count the values, which are too
-many (`counted.png`), calculates the square root of the hills (`functions.png`, `calculate.png`) into a file that becomes a layer in
+many (`counted.png`), measures the volume inside a drawn outline (`volume.png`) and sums up the values in it (`zones.png`), calculates the square root of the hills (`functions.png`, `calculate.png`) into a file that becomes a layer in
 grey on top (`calculated.png`), shows the tools for a table of new values (`reclassify.png`) and for small patches (`patches.png`, which
 says that only whole numbers form them), shows the tool for colours (`colours.png`), draws contours into a DXF file and says how
 many (`contours.png`, `drawn.png`), makes a hillshade (`terrain.png`) that becomes a layer on top (`shade.png`), measures an area (`area.png`),

@@ -86,6 +86,10 @@ try {
   Press 'Draw a line'; Click 900 300; Click 1300 450; Click 1400 300; Start-Sleep 1
   [Shot]::Move($h,$at.X,$at.Y); Start-Sleep -Milliseconds 300; [Shot]::Save($h,"$Out\profile.png")
   Choose 'Tool:' 'Count values'; Press 'Count'; Start-Sleep 1; [Shot]::Save($h,"$Out\counted.png")
+  # The tool begins with drawing. Two clicks at once end the outline.
+  Choose 'Tool:' 'Volume'; Click 900 250; Click 1300 250; Click 1300 500; [Shot]::Click($h,900,500); [Shot]::Click($h,900,500); Start-Sleep 1
+  Press 'Measure'; Start-Sleep 1; [Shot]::Save($h,"$Out\volume.png")
+  Choose 'Tool:' 'Zones'; Choose 'Zones:' 'A drawn outline'; Press 'Sum up'; Start-Sleep 1; [Shot]::Save($h,"$Out\zones.png")
   Choose 'Tool:' 'Calculate'; Press 'Functions'; [Shot]::Save($h,"$Out\functions.png"); Press 'sqrt(a)'; Press 'Use the values of hills'
   ClickOn (Find 'Area, pixels and storage'); Start-Sleep 1; [Shot]::Save($h,"$Out\calculate.png"); ClickOn (Find 'Area, pixels and storage')
   Remove-Item "$Out\roots.tif" -ErrorAction SilentlyContinue; Press 'Write to a file'; Start-Sleep -Seconds 2

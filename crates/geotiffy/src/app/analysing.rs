@@ -1,24 +1,21 @@
-//! The panel to look into the values of layers, and what its tools have found: histograms, profiles and counted values.
-//! The tools that make a new file are in `computing.rs`.
+//! The panel to look into the values of layers, and its charts: histograms and profiles. The tools that make a new file are
+//! in `computing.rs`, and those that sum up values in `summing.rs`.
 
 use std::collections::HashMap;
 
 use eframe::egui::{self, Ui};
-use geotiffy_core::{
-    Colours, Counted, Crs, Finish, Histogram, LayerId, PlacedRaster, Profile, ProfileValues,
-    RasterInfo, Ruler,
-};
+use geotiffy_core::{Crs, Finish, Histogram, LayerId, PlacedRaster, Profile, ProfileValues, Ruler};
 
 use super::chart::{self, Line, MOST_LINES};
 use super::computing::{Chosen, Computing};
-use super::jobs::{Job, Progress};
+use super::jobs::Job;
 use super::layers::{Action, note, warning};
 use super::making::Around;
-use super::measuring::{Kind, Measuring, area_text, length_text};
+use super::measuring::{Kind, Measuring, length_text};
 use super::open_raster;
-use super::sources::{Candidate, Source};
-use super::status::number_text;
+use super::sources::{Candidate, Pick, Source, conversion};
 use super::styling::{band_name, choice};
+use super::summing::{self, Subject, Summing};
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 enum Tool {
@@ -26,6 +23,8 @@ enum Tool {
     Histogram,
     Profile,
     Count,
+    Zones,
+    Volume,
     Calculate,
     Reclassify,
     RemovePatches,
@@ -35,10 +34,12 @@ enum Tool {
 }
 
 impl Tool {
-    const ALL: [Tool; 9] = [
+    const ALL: [Tool; 11] = [
         Tool::Histogram,
         Tool::Profile,
         Tool::Count,
+        Tool::Zones,
+        Tool::Volume,
         Tool::Calculate,
         Tool::Reclassify,
         Tool::RemovePatches,
@@ -49,7 +50,7 @@ impl Tool {
 
     fn makes_file(self) -> bool {
         match self {
-            Tool::Histogram | Tool::Profile | Tool::Count => false,
+            Tool::Histogram | Tool::Profile | Tool::Count | Tool::Zones | Tool::Volume => false,
             Tool::Calculate
             | Tool::Reclassify
             | Tool::RemovePatches
@@ -59,11 +60,23 @@ impl Tool {
         }
     }
 
+    /// What it sums up.
+    fn sums(self) -> Option<summing::Kind> {
+        match self {
+            Tool::Count => Some(summing::Kind::Values),
+            Tool::Zones => Some(summing::Kind::Zones),
+            Tool::Volume => Some(summing::Kind::Volume),
+            _ => None,
+        }
+    }
+
     fn name(self) -> &'static str {
         match self {
             Tool::Histogram => "Histogram",
             Tool::Profile => "Profile along a line",
             Tool::Count => "Count values",
+            Tool::Zones => "Zones",
+            Tool::Volume => "Volume",
             Tool::Calculate => "Calculate",
             Tool::Reclassify => "Reclassify",
             Tool::RemovePatches => "Remove small patches",
@@ -142,34 +155,10 @@ impl Question {
     }
 }
 
-/// Turns stored values into what they stand for, which is what a click on the map shows.
-fn conversion(info: &RasterInfo, band: usize) -> (f64, f64) {
-    let band = info.bands.get(band - 1);
-    band.map_or((1.0, 0.0), |band| band.conversion)
-}
-
-/// Values being counted.
-struct Counting {
-    source: Source,
-    band: usize,
-    name: String,
-    progress: Progress,
-    job: Job<Result<Option<Counted>, String>>,
-}
-
-/// Values that have been counted.
-struct Found {
-    source: Source,
-    band: usize,
-    name: String,
-    counted: Counted,
-}
-
 pub struct Analysing {
     tool: Tool,
-    /// For the tools that look at one.
-    layer: Option<LayerId>,
-    band: Option<(LayerId, usize)>,
+    /// For the tools that look at one layer.
+    pick: Pick,
     /// Whether a layer has a place in the profile. Those that the map shows in colours for heights do until the user says
     /// otherwise.
     wanted: HashMap<LayerId, bool>,
@@ -180,9 +169,7 @@ pub struct Analysing {
     question: Option<Question>,
     answer: Option<(Question, Result<Answer, String>)>,
     asking: Option<(Question, Job<Result<Answer, String>>)>,
-    counting: Option<Counting>,
-    counted: Option<Found>,
-    count_problem: Option<String>,
+    pub summing: Summing,
     pub computing: Computing,
     /// The place on the map that the pointer is at in the chart.
     pub marked: Option<(f64, f64)>,
@@ -192,33 +179,46 @@ impl Analysing {
     pub fn new() -> Self {
         Analysing {
             tool: Tool::default(),
-            layer: None,
-            band: None,
+            pick: Pick::default(),
             wanted: HashMap::new(),
             colours: HashMap::new(),
             drawing: None,
             question: None,
             answer: None,
             asking: None,
-            counting: None,
-            counted: None,
-            count_problem: None,
+            summing: Summing::new(),
             computing: Computing::new(),
             marked: None,
         }
     }
 
     pub fn choose(&mut self, layer: LayerId) {
-        self.layer = Some(layer);
+        self.pick.layer = Some(layer);
     }
 
     pub fn has_chart(&self) -> bool {
         matches!(self.tool, Tool::Histogram | Tool::Profile)
     }
 
-    /// The line of the profile, while that is the tool in use.
-    pub fn line(&self) -> Option<&Measuring> {
-        (self.drawing.as_ref()).filter(|_| self.tool == Tool::Profile)
+    /// What is drawn for the tool in use: the line of the profile, or the outline of what is summed up.
+    pub fn drawn(&self) -> Option<&Measuring> {
+        match self.tool.sums() {
+            Some(kind) if self.summing.takes_outline(kind) => self.summing.drawing.as_ref(),
+            _ => (self.drawing.as_ref()).filter(|_| self.tool == Tool::Profile),
+        }
+    }
+
+    /// The same to be changed.
+    pub fn drawing(&mut self) -> &mut Option<Measuring> {
+        match self.tool {
+            Tool::Profile => &mut self.drawing,
+            _ => &mut self.summing.drawing,
+        }
+    }
+
+    /// All that has been drawn.
+    pub fn drawings(&mut self) -> [&mut Option<Measuring>; 2] {
+        [&mut self.drawing, &mut self.summing.drawing]
     }
 
     /// What is drawn of the area to keep in a new file, while a tool that makes one is in use.
@@ -226,19 +226,22 @@ impl Analysing {
         (self.computing.making.drawing.as_ref()).filter(|_| self.tool.makes_file())
     }
 
-    /// Whether clicks on the map belong to the line.
+    /// Whether clicks on the map belong to what is drawn.
     pub fn is_drawing(&self) -> bool {
-        self.line().is_some_and(|line| !line.is_finished())
+        self.drawn().is_some_and(|drawn| !drawn.is_finished())
     }
 
     pub fn draw(&mut self) {
-        self.drawing = Some(Measuring::new(Kind::Length));
+        match self.tool {
+            Tool::Profile => self.drawing = Some(Measuring::new(Kind::Length)),
+            _ => self.summing.draw(),
+        }
     }
 
     /// Another tool is used on the map.
     pub fn stop_drawing(&mut self) {
         if self.is_drawing() {
-            self.drawing = None;
+            *self.drawing() = None;
         }
         self.computing.making.stop_drawing();
     }
@@ -252,26 +255,18 @@ impl Analysing {
 
     /// The file of a layer has changed, or the layer is gone.
     pub fn forget(&mut self, layer: LayerId) {
-        if (self.counted.as_ref()).is_some_and(|counted| counted.source.layer == layer) {
-            self.counted = None;
-        }
-        let of_layer = |counting: &&Counting| counting.source.layer == layer;
-        if let Some(counting) = self.counting.as_ref().filter(of_layer) {
-            counting.progress.stop();
-        }
+        self.summing.forget(layer);
     }
 
     pub fn stop(&self) {
-        if let Some(counting) = &self.counting {
-            counting.progress.stop();
-        }
+        self.summing.stop();
         self.computing.making.stop();
     }
 
     #[cfg(test)]
     pub fn is_idle(&self) -> bool {
         self.asking.is_none()
-            && self.counting.is_none()
+            && self.summing.is_idle()
             && self.is_answered()
             && self.computing.making.is_idle()
     }
@@ -281,18 +276,7 @@ impl Analysing {
     }
 
     fn chosen<'a, 'b>(&self, rasters: &'a [Candidate<'b>]) -> Option<&'a Candidate<'b>> {
-        let chosen = rasters.iter().find(|it| Some(it.layer()) == self.layer);
-        chosen
-            .or_else(|| rasters.iter().find(|it| it.is_visible))
-            .or(rasters.first())
-    }
-
-    fn chosen_band(&self, raster: &Candidate) -> usize {
-        let is_there = |&(layer, band): &(LayerId, usize)| {
-            layer == raster.layer() && band <= raster.info.bands.len()
-        };
-        let chosen = self.band.filter(is_there);
-        chosen.map_or_else(|| raster.band(), |(_, band)| band)
+        self.pick.chosen(rasters, None)
     }
 
     fn is_wanted(&self, raster: &Candidate) -> bool {
@@ -323,7 +307,7 @@ impl Analysing {
         self.question = match self.tool {
             Tool::Histogram => self.chosen(rasters).map(|raster| Question::Histogram {
                 source: raster.source.clone(),
-                band: self.chosen_band(raster),
+                band: self.pick.band(raster),
                 finish: Finish {
                     hidden: raster.style.finish.hidden.clone(),
                     ..Finish::default()
@@ -356,31 +340,6 @@ impl Analysing {
         }
     }
 
-    pub fn receive_counted(&mut self, context: &egui::Context) {
-        let Some(counting) = self.counting.take() else {
-            return;
-        };
-        match counting.job.result() {
-            None => {
-                // So that the bar moves.
-                context.request_repaint_after(std::time::Duration::from_millis(100));
-                self.counting = Some(counting);
-            }
-            Some(Some(Ok(Some(counted)))) => {
-                self.counted = Some(Found {
-                    source: counting.source,
-                    band: counting.band,
-                    name: counting.name,
-                    counted,
-                });
-            }
-            // Stopped.
-            Some(Some(Ok(None))) => {}
-            Some(Some(Err(problem))) => self.count_problem = Some(problem),
-            Some(None) => self.count_problem = Some("Counting stopped unexpectedly".into()),
-        }
-    }
-
     pub fn show(
         &mut self,
         ui: &mut Ui,
@@ -403,8 +362,12 @@ impl Analysing {
             self.computing.making.rest();
             actions.push(Action::ShowChart(self.has_chart()));
         }
-        if self.tool != before && self.tool == Tool::Profile && self.drawing.is_none() {
-            actions.push(Action::DrawProfile);
+        let takes_line = match self.tool.sums() {
+            Some(kind) => self.summing.takes_outline(kind),
+            None => self.tool == Tool::Profile,
+        };
+        if self.tool != before && takes_line && self.drawing().is_none() {
+            actions.push(Action::Draw);
         }
         ui.separator();
         match self.tool {
@@ -415,10 +378,26 @@ impl Analysing {
                 }
             }
             Tool::Profile => self.show_profile(ui, rasters, actions),
-            Tool::Count => self.show_count(ui, rasters),
+            Tool::Count | Tool::Zones | Tool::Volume => {
+                self.choose_source(ui, rasters);
+                let Some(raster) = self.chosen(rasters) else {
+                    return;
+                };
+                let subject = Subject {
+                    raster,
+                    band: self.pick.band(raster),
+                };
+                match self.tool {
+                    Tool::Count => self.summing.show_count(ui, subject),
+                    Tool::Zones => {
+                        (self.summing).show_zones(ui, subject, rasters, around.map, actions);
+                    }
+                    _ => (self.summing).show_volume(ui, subject, rasters, around.map, actions),
+                }
+            }
             Tool::Calculate => (self.computing).show_formula(ui, rasters, around, actions),
             Tool::Colours => {
-                self.choose_layer(ui, rasters);
+                self.pick.choose_layer(ui, "Layer:", rasters, None);
                 if let Some(raster) = self.chosen(rasters) {
                     self.computing.show_colours(ui, raster, around, actions);
                 }
@@ -430,7 +409,7 @@ impl Analysing {
                 };
                 let chosen = Chosen {
                     raster,
-                    band: self.chosen_band(raster),
+                    band: self.pick.band(raster),
                 };
                 match self.tool {
                     Tool::Reclassify => {
@@ -446,34 +425,8 @@ impl Analysing {
         }
     }
 
-    fn choose_layer(&mut self, ui: &mut Ui, rasters: &[Candidate]) {
-        let Some(chosen) = self.chosen(rasters) else {
-            return;
-        };
-        self.layer = Some(chosen.layer());
-        if rasters.len() > 1 {
-            choice(ui, "Layer:", chosen.name, |ui| {
-                for other in rasters {
-                    ui.selectable_value(&mut self.layer, Some(other.layer()), other.name);
-                }
-            });
-        }
-    }
-
     fn choose_source(&mut self, ui: &mut Ui, rasters: &[Candidate]) {
-        self.choose_layer(ui, rasters);
-        let Some(chosen) = self.chosen(rasters) else {
-            return;
-        };
-        if chosen.info.bands.len() > 1 {
-            let mut band = self.chosen_band(chosen);
-            choice(ui, "Band:", &band_name(chosen.info, band), |ui| {
-                for number in 1..=chosen.info.bands.len() {
-                    ui.selectable_value(&mut band, number, band_name(chosen.info, number));
-                }
-            });
-            self.band = Some((chosen.layer(), band));
-        }
+        self.pick.choose(ui, "Layer:", "Band:", rasters, None);
     }
 
     /// Possible once the chart shows what has been chosen.
@@ -495,7 +448,7 @@ impl Analysing {
                 Some(_) => "Draw another line",
             };
             if ui.button(text).clicked() {
-                actions.push(Action::DrawProfile);
+                actions.push(Action::Draw);
             }
             if self.save_button(ui).clicked() {
                 actions.extend(self.table(rasters));
@@ -545,59 +498,6 @@ impl Analysing {
         }
     }
 
-    fn show_count(&mut self, ui: &mut Ui, rasters: &[Candidate]) {
-        self.choose_source(ui, rasters);
-        note(
-            ui,
-            "Counts every pixel of each value, and measures how much ground they cover. For classes and other whole numbers.",
-        );
-        let button = egui::Button::new("Count");
-        if ui.add_enabled(self.counting.is_none(), button).clicked()
-            && let Some(raster) = self.chosen(rasters)
-        {
-            let (source, band) = (raster.source.clone(), self.chosen_band(raster));
-            let name = match raster.info.bands.len() {
-                1 => raster.name.to_owned(),
-                _ => format!("{}, band {}", raster.name, band_name(raster.info, band)),
-            };
-            let progress = Progress::default();
-            let (asked, reported) = (source.clone(), progress.clone());
-            let job = Job::start(ui.ctx(), move || {
-                let raster = open_raster(&asked.file, asked.overviews.as_deref())?;
-                match raster.count_values(band, &mut |done| reported.report(done)) {
-                    Ok(counted) => Ok(Some(counted.converted(conversion(raster.info(), band)))),
-                    Err(error) if error.is_cancelled() => Ok(None),
-                    Err(error) => Err(error.to_string()),
-                }
-            });
-            (self.counted, self.count_problem) = (None, None);
-            self.counting = Some(Counting {
-                source,
-                band,
-                name,
-                progress,
-                job,
-            });
-        }
-        if let Some(counting) = &self.counting {
-            note(ui, &format!("Counting the values of {}", counting.name));
-            ui.horizontal(|ui| {
-                let stop = egui::Button::new("Stop counting").small();
-                let is_running = !counting.progress.is_stopping();
-                if ui.add_enabled(is_running, stop).clicked() {
-                    counting.progress.stop();
-                }
-                ui.add(egui::ProgressBar::new(counting.progress.done()).show_percentage());
-            });
-        }
-        if let Some(problem) = &self.count_problem {
-            warning(ui, &format!("It cannot be counted: {problem}"));
-        }
-        if self.counted.is_some() {
-            note(ui, "The numbers are in the panel Results.");
-        }
-    }
-
     /// What the chart shows, to be saved.
     pub fn table(&self, rasters: &[Candidate]) -> Option<Action> {
         let (question, answer) = self.answer.as_ref()?;
@@ -632,7 +532,9 @@ impl Analysing {
         self.marked = None;
         if !self.has_chart() {
             ui.weak(match self.tool {
-                Tool::Count => "Counted values are in the panel Results.",
+                Tool::Count | Tool::Zones | Tool::Volume => {
+                    "The numbers of this tool are in the panel Results."
+                }
                 _ => "The tool in use makes a new file, which becomes a layer.",
             });
             return;
@@ -650,7 +552,7 @@ impl Analysing {
             _ => {
                 ui.weak(match self.tool {
                     _ if rasters.is_empty() => "No layers yet.",
-                    Tool::Profile if self.line().and_then(Measuring::line).is_none() => {
+                    Tool::Profile if self.drawn().and_then(Measuring::line).is_none() => {
                         "Draw a line on the map to see the values along it."
                     }
                     _ => "Choose a layer in the panel Analyse.",
@@ -709,82 +611,6 @@ impl Analysing {
                 self.marked = chart::show_profile(ui, profile, &lines, &describe);
             }
             _ => {}
-        }
-    }
-
-    pub fn has_results(&self) -> bool {
-        self.counted.is_some()
-    }
-
-    /// The counted values, in the panel with the results.
-    pub fn show_results(&self, ui: &mut Ui, rasters: &[Candidate], actions: &mut Vec<Action>) {
-        let Some(Found {
-            source,
-            band,
-            name,
-            counted,
-        }) = &self.counted
-        else {
-            return;
-        };
-        ui.add(egui::Label::new(egui::RichText::new(name).strong()).truncate());
-        if counted.values.is_empty() {
-            ui.weak("The band holds no data.");
-            return;
-        }
-        let raster = rasters.iter().find(|it| it.layer() == source.layer);
-        let (scale, offset) = raster.map_or((1.0, 0.0), |it| conversion(it.info, *band));
-        let names: HashMap<u64, &str> = match raster.map(|raster| &raster.style.colours) {
-            Some(Colours::Values(values)) => (values.values().iter())
-                .filter(|value| !value.name.is_empty())
-                .map(|value| {
-                    let shown = value.value() * scale + offset;
-                    (shown.to_bits(), value.name.as_str())
-                })
-                .collect(),
-            _ => HashMap::new(),
-        };
-        let all: u64 = counted.values.iter().map(|value| value.pixels).sum();
-        let height = ui.spacing().interact_size.y;
-        egui::ScrollArea::both()
-            .id_salt("counted values")
-            .max_height(height * 16.0)
-            .auto_shrink([false, true])
-            .show_rows(ui, height, counted.values.len() + 1, |ui, rows| {
-                let grid = egui::Grid::new("counted").num_columns(4).striped(true);
-                grid.min_row_height(height)
-                    .start_row(rows.start)
-                    .show(ui, |ui| {
-                        for row in rows {
-                            let Some(row) = row.checked_sub(1) else {
-                                for title in ["Value", "Pixels", "Share", "Area"] {
-                                    ui.strong(title);
-                                }
-                                ui.end_row();
-                                continue;
-                            };
-                            let value = &counted.values[row];
-                            let text = number_text(value.value);
-                            ui.label(match names.get(&value.value.to_bits()) {
-                                Some(name) => format!("{text}: {name}"),
-                                None => text,
-                            });
-                            ui.label(value.pixels.to_string());
-                            ui.label(format!("{:.2} %", value.pixels as f64 / all as f64 * 100.0));
-                            ui.label(area_text(Some(geotiffy_core::Measure {
-                                value: value.area,
-                                in_metres: counted.in_metres,
-                            })));
-                            ui.end_row();
-                        }
-                    });
-            });
-        if ui.button("Save the values as CSV").clicked() {
-            actions.push(Action::SaveTable {
-                table: Box::new(counted.table()),
-                name: format!("{name}-values.csv"),
-                sources: vec![source.file.clone()],
-            });
         }
     }
 }

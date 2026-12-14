@@ -5,12 +5,12 @@ use std::sync::Arc;
 
 use eframe::egui::{self, Ui};
 use geotiffy_core::{
-    Area, Compression, ConvertOptions, Crs, Cut, Fit, Joining, Layout, Numbers, Range, RasterInfo,
-    Resampling, Shape,
+    Area, Compression, ConvertOptions, Crs, Cut, Fit, Joining, Layout, Numbers, Outlines, Range,
+    RasterInfo, Resampling, Shape,
 };
 
 use super::{Around, Making, Model, Recipe, Request};
-use crate::app::layers::{Action, note, warning};
+use crate::app::layers::{Action, PolygonsFor, note, warning};
 use crate::app::measuring::{Kind, Measuring};
 use crate::app::styling::{choice, labelled};
 
@@ -110,15 +110,27 @@ impl Pack {
 pub struct Polygons {
     file: PathBuf,
     cut: Arc<Cut>,
+    /// The names of those that the file has.
+    pub columns: Vec<String>,
 }
 
 impl Polygons {
     pub fn load(file: &Path) -> Result<Self, String> {
-        let cut = Cut::load(file).map_err(|error| error.to_string())?;
+        let mut outlines = Outlines::load(file, None).map_err(|error| error.to_string())?;
         Ok(Polygons {
             file: file.to_owned(),
-            cut: Arc::new(cut),
+            columns: std::mem::take(&mut outlines.fields),
+            cut: Arc::new(outlines.into()),
         })
+    }
+
+    pub fn file(&self) -> &Path {
+        &self.file
+    }
+
+    pub fn name(&self) -> String {
+        let name = self.file.file_name().unwrap_or_default();
+        name.to_string_lossy().into_owned()
     }
 }
 
@@ -340,7 +352,7 @@ impl Making {
             Keep::Polygons => {
                 ui.horizontal(|ui| {
                     if ui.button("Choose a file").clicked() {
-                        actions.push(Action::ChoosePolygons(self.maker));
+                        actions.push(Action::ChoosePolygons(PolygonsFor::File(self.maker)));
                     }
                     if let Some(polygons) = &form.polygons {
                         let name = polygons.file.file_name().unwrap_or_default();

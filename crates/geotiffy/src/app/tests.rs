@@ -1397,7 +1397,7 @@ fn the_polygons_of_a_file_are_exported() {
     fs::write(&areas, text).unwrap();
     let context = window.ctx.clone();
     let job = Job::start(&context, move || Polygons::load(&areas).map(Some));
-    app(&mut window).choosing_polygons = Some((Maker::Export, job));
+    app(&mut window).choosing_polygons = Some((PolygonsFor::File(Maker::Export), job));
     wait(&mut window, "the polygons", is_quiet);
     window.get_by_label("areas.geojson");
     window.get_by_label_contains(" pixels of 10, 1 band");
@@ -2375,4 +2375,236 @@ fn files_beside_a_new_shapefile_are_not_replaced_unasked() {
     make(&mut window, Maker::Analysis, &lines);
     window.get_by_label_contains("Wrote ");
     assert!(!test_files::read_lines(&lines).0.is_empty());
+}
+
+/// What the button in "Results" would save, saved without a dialog.
+fn save_sums(window: &mut Window, result: &Path) -> String {
+    let context = window.ctx.clone();
+    let app_now = app(window);
+    let rasters = candidates(&app_now.map, &app_now.shown);
+    let Some(Action::SaveTable { table, sources, .. }) = app_now.analysing.summing.table() else {
+        panic!("there is nothing to save");
+    };
+    assert!(
+        sources
+            .iter()
+            .all(|file| rasters.iter().any(|it| it.source.file == *file))
+    );
+    let chosen = result.to_owned();
+    app(window).write_table(*table, sources, &context, move || Ok(Some(chosen)));
+    wait(window, "the table", is_quiet);
+    fs::read_to_string(result).unwrap()
+}
+
+fn is_enabled(window: &Window, button: &str) -> bool {
+    let button = window.get_by_role_and_label(egui::Role::Button, button);
+    !button.accesskit_node().is_disabled()
+}
+
+#[test]
+fn zones_are_the_polygons_of_a_file_or_the_values_of_a_layer() {
+    let (folder, path) = hills();
+    let codes = folder.path().join("codes.tif");
+    test_files::write_codes(&codes, 300, 200);
+    let mut window = open(&[&codes, &path]);
+    use_tool(&mut window, "map", "Zones");
+    window.get_by_label("Choose a file with polygons");
+    assert!(!is_enabled(&window, "Sum up"));
+
+    let areas = folder.path().join("areas.geojson");
+    let square = |name: &str, west: f64| {
+        let (east, south, north) = (west + 0.002, 44.99, 44.992);
+        format!(
+            r#"{{"type": "Feature", "properties": {{"field": "{name}"}}, "geometry": {{"type": "Polygon",
+                "coordinates": [[[{west}, {south}], [{east}, {south}], [{east}, {north}], [{west}, {north}], [{west}, {south}]]]}}}}"#
+        )
+    };
+    let features = [square("Upper field", 3.01), square("Lower field", 3.02)].join(",");
+    let text = format!(r#"{{"type": "FeatureCollection", "features": [{features}]}}"#);
+    fs::write(&areas, text).unwrap();
+    let context = window.ctx.clone();
+    let load = areas.clone();
+    let job = Job::start(&context, move || Polygons::load(&load).map(Some));
+    app(&mut window).choosing_polygons = Some((PolygonsFor::Summing, job));
+    wait(&mut window, "the polygons", is_quiet);
+    window.get_by_label("areas.geojson");
+    choose(&mut window, "Names:", "field");
+    // Another file may not have that column.
+    let other = folder.path().join("other.geojson");
+    fs::write(
+        &other,
+        fs::read_to_string(&areas)
+            .unwrap()
+            .replace("field\"", "owner\""),
+    )
+    .unwrap();
+    for (file, names) in [(&other, "Their numbers"), (&areas, "field")] {
+        let polygons = Polygons::load(file).unwrap();
+        app(&mut window).analysing.summing.use_polygons(polygons);
+        window.run_steps(2);
+        let list = window.get_by_role_and_label(egui::Role::ComboBox, "Names:");
+        assert_eq!(
+            list.accesskit_node().value().as_deref(),
+            Some("Their numbers"),
+            "{names}"
+        );
+        choose(&mut window, "Names:", names);
+    }
+    click(&mut window, "Sum up");
+    wait(&mut window, "the numbers", is_quiet);
+    window.get_by_label("Zones of map");
+    window.get_by_label("Upper field");
+    let csv = save_sums(&mut window, &folder.path().join("zones.csv"));
+    assert_eq!(csv.lines().count(), 3);
+    assert!(csv.lines().nth(2).unwrap().starts_with("Lower field,"));
+    window.get_by_label("Save the zones as CSV");
+
+    choose(&mut window, "Zones:", "The values of a layer");
+    // The only other layer is the one that is offered.
+    window.get_by_role_and_label(egui::Role::ComboBox, "Their layer:");
+    click(&mut window, "Sum up");
+    wait(&mut window, "the numbers", is_quiet);
+    for pixels in ["30199", "29800"] {
+        window.get_by_label(pixels);
+    }
+    let csv = save_sums(&mut window, &folder.path().join("classes.csv"));
+    let zones: Vec<_> = csv.lines().map(|row| row.split(',').next()).collect();
+    assert_eq!(zones[1..], [Some("10"), Some("30"), Some("77")]);
+    // They are gone when the layer with the zones is.
+    click(&mut window, "More for codes");
+    click(&mut window, "Remove from the map");
+    window.run_steps(2);
+    assert!(window.query_by_label("30199").is_none());
+    window.get_by_label("There is no other layer");
+    assert!(!is_enabled(&window, "Sum up"));
+}
+
+#[test]
+fn a_volume_is_measured_inside_a_drawn_outline() {
+    let (folder, path) = hills();
+    let mut window = open(&[&path]);
+    click(&mut window, "Measure length");
+    use_tool(&mut window, "map", "Volume");
+    // The outline can be drawn at once.
+    assert!(app(&mut window).measuring.is_none());
+    assert!(app(&mut window).analysing.is_drawing());
+    assert!(!is_enabled(&window, "Measure"));
+    let corners = [(-60.0, -30.0), (60.0, -30.0), (60.0, 30.0), (-60.0, 30.0)];
+    let places = corners.map(|(x, y)| click_map(&mut window, x, y));
+    window.key_press(Key::Enter);
+    window.run_steps(2);
+    click(&mut window, "Measure");
+    wait(&mut window, "the volume", is_quiet);
+    window.get_by_label("Volume of map");
+    for label in ["Above the base", "Below the base", "Net", "Base"] {
+        window.get_by_label(label);
+    }
+    // As the engine finds it for the same outline.
+    let raster = geotiffy_core::Raster::open(&path).unwrap();
+    let crs = raster.info().crs.clone();
+    let outlines = geotiffy_core::Outlines::one(vec![places.to_vec()], crs);
+    let measure = |base: geotiffy_core::Base| {
+        let mut go_on = |_| std::ops::ControlFlow::Continue(());
+        let found = raster
+            .volumes(1, Some(&outlines), &base, &mut go_on)
+            .unwrap();
+        found.table().csv()
+    };
+    let saved = |window: &mut Window, name: &str| {
+        let csv = save_sums(window, &folder.path().join(name));
+        csv.trim_start_matches('\u{feff}').to_owned()
+    };
+    let plane = geotiffy_core::Base::Rim(geotiffy_core::Rim::Plane);
+    assert_eq!(saved(&mut window, "plane.csv"), measure(plane));
+
+    // The same outline can be a zone.
+    choose(&mut window, "Tool:", "Zones");
+    choose(&mut window, "Zones:", "A drawn outline");
+    click(&mut window, "Sum up");
+    wait(&mut window, "the numbers", is_quiet);
+    for label in ["Pixels", "Mean", "Standard deviation", "Sum"] {
+        window.get_by_label(label);
+    }
+    choose(&mut window, "Tool:", "Volume");
+
+    choose(&mut window, "Base:", "Typed height");
+    window.get_by_label("Type the height of the base");
+    assert!(!is_enabled(&window, "Measure"));
+    write_in(&mut window, "Height:", "42.5");
+    click(&mut window, "Measure");
+    wait(&mut window, "the volume", is_quiet);
+    window.get_by_label_contains("42.50");
+    let level = geotiffy_core::Base::Level(42.5);
+    assert_eq!(saved(&mut window, "level.csv"), measure(level));
+
+    // Everything has no outline, so no base follows from one.
+    choose(&mut window, "Within:", "Everything");
+    assert!(app(&mut window).analysing.drawn().is_none());
+    choose(&mut window, "Base:", "Lowest of the outline");
+    assert!(app(&mut window).analysing.drawn().is_some());
+    choose(&mut window, "Base:", "Another layer");
+    window.get_by_label("There is no other layer");
+    // The outline goes with the tool.
+    choose(&mut window, "Tool:", "Histogram");
+    assert!(app(&mut window).analysing.drawn().is_none());
+}
+
+#[test]
+fn a_volume_that_cannot_be_measured_says_why() {
+    let (_folder, path) = hills();
+    let holes: Vec<_> = (0..200)
+        .flat_map(|y| (0..300).map(move |x| (x, y)))
+        .collect();
+    test_files::make_holes(&path, &holes);
+    let mut window = open(&[&path]);
+    use_tool(&mut window, "map", "Volume");
+    for (x, y) in [(-60.0, -30.0), (60.0, -30.0), (0.0, 30.0)] {
+        click_map(&mut window, x, y);
+    }
+    window.key_press(Key::Enter);
+    window.run_steps(2);
+    click(&mut window, "Measure");
+    wait(&mut window, "the answer", is_quiet);
+    window.get_by_label_contains("The volume cannot be measured: ");
+    window.get_by_label_contains("there are no heights along the outline");
+    assert!(
+        window
+            .query_by_label("The numbers are in the panel Results.")
+            .is_none()
+    );
+}
+
+#[test]
+fn a_volume_says_when_its_outline_crosses_a_gap() {
+    let (folder, path) = hills();
+    let ground = folder.path().join("ground.tif");
+    fs::copy(&path, &ground).unwrap();
+    // The upper half has no data.
+    let holes: Vec<_> = (0..100)
+        .flat_map(|y| (0..300).map(move |x| (x, y)))
+        .collect();
+    test_files::make_holes(&path, &holes);
+    let mut window = open(&[&ground, &path]);
+    use_tool(&mut window, "map", "Volume");
+    for (x, y) in [(-60.0, -60.0), (60.0, -60.0), (60.0, 60.0), (-60.0, 60.0)] {
+        click_map(&mut window, x, y);
+    }
+    window.key_press(Key::Enter);
+    window.run_steps(2);
+    click(&mut window, "Measure");
+    wait(&mut window, "the volume", is_quiet);
+    window.get_by_label("Without data");
+    window.get_by_label_contains(" % of the outline has heights, so the base is uncertain.");
+
+    // Against another layer, whose loss makes the numbers worthless.
+    choose(&mut window, "Base:", "Another layer");
+    window.get_by_role_and_label(egui::Role::ComboBox, "Base layer:");
+    click(&mut window, "Measure");
+    wait(&mut window, "the volume", is_quiet);
+    assert!(window.query_by_label_contains("is uncertain").is_none());
+    assert!(window.query_all_by_label("0.00 m³").count() >= 3);
+    click(&mut window, "More for ground");
+    click(&mut window, "Remove from the map");
+    window.run_steps(2);
+    assert!(window.query_by_label("Volume of map").is_none());
 }

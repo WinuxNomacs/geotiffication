@@ -8,41 +8,31 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Up next**
 
-1. Analysis ([plan](#analysis)): parts 1 to 3 are merged, part 4 is in progress
-
-**In progress** (2026-12-14, kept current at every step)
-
-- [x] Part 3, terrain, colours and contours: built, on the branch `phase-analysis-terrain`
-- [x] Part 3: 31 deliberate mistakes put into its code. The tests missed ten
-- [x] Part 3: tests for those ten. One of them changes nothing that can be seen
-- [x] Part 3: all 448 tests on Windows, the real window on Windows
-- [x] Part 3: all tests in the Linux container, the window in WSL
-- [x] Part 3: merged and pushed
-- [x] Part 4, zones and volumes: first draft of everything, not compiled yet, on the branch `phase-analysis-zones`
-- [ ] Part 4: compiles, tests pass
-- [ ] Part 4: deliberate mistakes, time and memory, `README.md` and `docs/`, the window on Windows and in WSL, the Linux container
-- [ ] Part 4: merged and pushed
-- [ ] Next phase, editing with undo: to be planned with the user
+1. Editing with undo: to be planned with the user
 
 **Then, up to the first release**
 
-2. Editing with undo
-3. Projects and settings
-4. Basemap
-5. Python SDK
-6. Packaging and first release (Windows, Linux)
+2. Projects and settings
+3. Basemap
+4. Python SDK
+5. Packaging and first release (Windows, Linux)
 
 **Later**
 
-7. macOS
-8. Vector layers: viewing
-9. Vector layers: editing and analysis
-10. Remote files (cloud-optimized GeoTIFF over HTTP)
-11. The raster features marked "Later"
-12. Background themes
+6. macOS
+7. Vector layers: viewing
+8. Vector layers: editing and analysis
+9. Remote files (cloud-optimized GeoTIFF over HTTP)
+10. The raster features marked "Later"
+11. Background themes
 
 **Done**
 
+- Analysis, part 4 (2026-12-14): numbers for each of several zones, and volumes against a level, a base from an outline or another
+  surface, in the panel "Analyse" and as the commands `zones` and `volume`. Code in `crates/core/src` (`zones.rs`, `volumes.rs`,
+  `within.rs`, `cut.rs`, `task.rs`), `crates/geotiffy/src/zones.rs` and `crates/geotiffy/src/app` (`summing.rs`, `sources.rs`),
+  tests in `crates/core/tests` (`zones.rs`, `volumes.rs`), `crates/geotiffy/tests/command_line.rs` and
+  `crates/geotiffy/src/app/tests.rs`, results [below](#results-of-analysis-part-4). With it, the phase is complete.
 - Analysis, part 3 (2026-12-14): the shape of the ground, contours as GeoJSON, Shapefile and DXF, and colours as a style shows them, in
   the panel "Analyse" and as the commands `terrain`, `contours` and `colours`. Code in `crates/core/src` (`terrain.rs`, `contours.rs`,
   `lines.rs`, `colouring.rs`, `relief.rs`, `compute.rs`, `new_file.rs`), `crates/geotiffy/src/terrain.rs` and
@@ -171,7 +161,7 @@ UI.
 - Upstream's CI config does not cover 64-bit ARM Linux, so treat it as untested.
 - GEOS is LGPL, and linking it statically affects the program's licence. Leave it out unless a feature needs it.
 
-## Analysis
+## Done: analysis
 
 **Goal:** compute something from rasters: numbers, charts, new rasters and lines. Each tool is in the window and is also a command.
 
@@ -297,6 +287,32 @@ UI.
 - After a Shapefile, GeoJSON or DXF file is written, it is read back and its lines are counted. Nothing in the tests makes GDAL lose a
   line, so only that this check passes is tested, not that it fails.
 - The window cannot show contours yet, so it says how many it wrote. That comes with vector layers.
+
+### Results of analysis, part 4
+
+2026-12-14:
+
+- Pixels, mean, standard deviation, lowest, highest and sum in three wavy outlines are those of rasterio 1.5.2 and numpy. Areas and
+  volumes are larger than theirs by as much as the ground is larger than its map: 0.08% there.
+- Volumes of cones, pits and blocks are those of geometry to 0.1%, on level ground and on a slope, and from heights in feet.
+- Time and memory on Windows, 20 threads, with 20,000 x 20,000 pixels in Deflate tiles. Other programs were running:
+
+  | Task | Time | Most memory |
+  |---|---|---|
+  | `zones`, 10,000 polygons | 9 s | 621 MB |
+  | `zones`, one outline with 50,000 corners | 8 s | 624 MB |
+  | `zones`, the classes of another file | 13 s | 674 MB |
+  | `volume --level` | 8 s | 610 MB |
+  | `volume --against` another surface | 15 s | 668 MB |
+  | `volume --base plane`, one outline that winds along 10 million pixels | 13 s | 1.2 GB |
+  | `volume --base plane`, 10,000 outlines | 16 s | 1.2 GB |
+
+- A base from an outline reads the file twice: first the heights along the outline, then those inside. All outlines together may be
+  10 million pixels long.
+- A pixel belongs to an outline when its middle lies inside, as everywhere in the program. Counting cut pixels by their share would
+  need GEOS, or our own code for it.
+- Put wrong on purpose in 41 places, the code passed the tests in 20 at first. The tests notice all of them now, except one that
+  changes no result.
 
 ### Checked before planning
 
@@ -978,24 +994,23 @@ On 2026-12-13, with rasterio 1.5.2 on 20 threads, on a generated 40,000 x 40,000
 
 Each is planned in detail with the user before it is built.
 
-1. **Analysis.** Planned [above](#analysis).
-2. **Editing with undo.** Pixel values, CRS, nodata, metadata, scale and offset. Saving replaces the file only after the
+1. **Editing with undo.** Pixel values, CRS, nodata, metadata, scale and offset. Saving replaces the file only after the
    new one is checked. Try it early on a large compressed file.
-3. **Projects and settings.** Layers, order, styles and view in one file; recent files and remembered settings.
-4. **Basemap.** One map tile layer, off until the user turns it on, since the tile service sees which area is viewed.
+2. **Projects and settings.** Layers, order, styles and view in one file; recent files and remembered settings.
+3. **Basemap.** One map tile layer, off until the user turns it on, since the tile service sees which area is viewed.
    Needs a network library, and credit to the map's source on screen.
-5. **Python SDK.** The core library is the Rust SDK already, with an API kept easy to wrap. This phase adds the
+4. **Python SDK.** The core library is the Rust SDK already, with an API kept easy to wrap. This phase adds the
    Python package.
-6. **Packaging and first release.** Downloads, checksums, signing, the association with file types, third-party notices
+5. **Packaging and first release.** Downloads, checksums, signing, the association with file types, third-party notices
     (also the sentence that the Independent JPEG Group asks for) and the release workflow. Signing can cost money, and workflows need the user's approval.
-7. **macOS.** Needs a Mac to check the app by hand.
-8. **Vector layers: viewing.**
-9. **Vector layers: editing and analysis.** Needs GEOS, which is LGPL and left out today, or a replacement. Decide
+6. **macOS.** Needs a Mac to check the app by hand.
+7. **Vector layers: viewing.**
+8. **Vector layers: editing and analysis.** Needs GEOS, which is LGPL and left out today, or a replacement. Decide
    before this phase.
-10. **Remote files.** Reading by HTTP range. Needs limits on where it may connect, since a file or project could name
+9. **Remote files.** Reading by HTTP range. Needs limits on where it may connect, since a file or project could name
     an internal address.
-11. **The raster features marked "Later"** in the [feature list](docs/qgis-raster-features.md).
-12. **Background themes.** Other backgrounds behind the map than the grid, such as deep space or sky, chosen by the user
+10. **The raster features marked "Later"** in the [feature list](docs/qgis-raster-features.md).
+11. **Background themes.** Other backgrounds behind the map than the grid, such as deep space or sky, chosen by the user
     (asked for on 2026-12-13).
 
 QGIS is GPL-2.0 and this program is MIT or Apache-2.0: follow its behaviour, but copy none of its code, icons or text.
@@ -1024,4 +1039,4 @@ QGIS is GPL-2.0 and this program is MIT or Apache-2.0: follow its behaviour, but
   beside exact compression ([details](#done-convert-and-process-files)).
 - 2026-12-14: the program is called geotiffy, formerly geotiffication ([details](#done-a-new-name)).
 - 2026-12-14: analysis: charts in a panel below the map, missing values stay missing in formulas, volumes against a level, an outline or
-  a second raster, and contours as GeoJSON, Shapefile and DXF ([details](#analysis)).
+  a second raster, and contours as GeoJSON, Shapefile and DXF ([details](#done-analysis)).

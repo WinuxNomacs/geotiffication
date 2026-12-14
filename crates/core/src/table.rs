@@ -19,6 +19,7 @@ pub struct Table {
 pub(crate) enum Cell {
     Number(f64),
     Count(u64),
+    Text(String),
     Nothing,
 }
 
@@ -47,6 +48,7 @@ impl Table {
                 match cell {
                     Cell::Number(value) => write!(csv, "{value}"),
                     Cell::Count(count) => write!(csv, "{count}"),
+                    Cell::Text(text) => write!(csv, "{}", quoted(text)),
                     Cell::Nothing => Ok(()),
                 }
                 .expect("a String takes any text");

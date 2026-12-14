@@ -81,7 +81,7 @@ pub fn write_contours(
                 draw(height, &points)
             };
             let mut tracer = Tracer::new(&levels, plan.window.width, &mut place);
-            values.rows(on_progress, &mut |rows| {
+            values.rows(on_progress, &mut |rows, _| {
                 for &value in rows.iter().filter(|value| value.is_finite()) {
                     reached = (reached.0.min(value), reached.1.max(value));
                 }

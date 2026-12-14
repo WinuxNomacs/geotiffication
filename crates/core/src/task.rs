@@ -245,6 +245,29 @@ pub(crate) fn values_of<'a>(
     working.plan(&inputs, sheets(&inputs), &options)
 }
 
+/// How to read what the values of one or two bands stand for, on the pixels of the first one. `has_zones` says that between two
+/// values of the second one lies no meaning.
+pub(crate) fn values_together<'a>(
+    bands: &[(&'a Raster, usize)],
+    has_zones: bool,
+) -> Result<Plan<'a>> {
+    let inputs: Vec<Input> = (bands.iter())
+        .map(|&(source, band)| Input { source, band })
+        .collect();
+    let mut sheets = sheets(&inputs);
+    for sheet in &mut sheets {
+        sheet.has_classes = has_zones && sheet.slots.contains(&1);
+    }
+    let working = Working {
+        numbers: Numbers::Float64,
+        has_classes: false,
+        can_make_gaps: false,
+        unit: String::new(),
+        rule: WorkRule::Same,
+    };
+    working.plan(&inputs, sheets, &ConvertOptions::default())
+}
+
 /// Whether 32 bits are too few for the fractions that come of its values.
 fn has_many_digits(band: &BandInfo) -> bool {
     ["UInt32", "Int32", "UInt64", "Int64", "Float64"].contains(&band.data_type.as_str())
@@ -318,7 +341,12 @@ impl Working {
             sheets,
             grid,
             resampling,
-        } = common_grid(sheets, &sources, options)?;
+        } = common_grid(
+            sheets,
+            &sources,
+            options,
+            matches!(self.rule, WorkRule::Same),
+        )?;
         let mut places = vec![grid.whole(); inputs.len()];
         for sheet in &sheets {
             for &slot in &sheet.slots {
@@ -455,6 +483,7 @@ fn common_grid<'a>(
     mut sheets: Vec<Sheet<'a>>,
     sources: &[&Raster],
     options: &ConvertOptions,
+    keeps_first: bool,
 ) -> Result<Common<'a>> {
     let first = sources[0].info();
     let own = Grid {
@@ -502,6 +531,7 @@ fn common_grid<'a>(
         crs,
         options.pixel_size,
         options.resampling,
+        keeps_first,
     )?;
     Ok(Common {
         sheets,

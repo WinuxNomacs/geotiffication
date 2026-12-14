@@ -13,6 +13,7 @@ mod progress;
 mod stats;
 mod terrain;
 mod validate;
+mod zones;
 
 use std::error::Error;
 use std::path::PathBuf;
@@ -46,6 +47,10 @@ enum Command {
     Stats(stats::Arguments),
     /// Show the values along a line, for a section through a landscape
     Profile(profile::Arguments),
+    /// Sum up the values in zones: the polygons of a file, or the pixels with the same value in another raster
+    Zones(zones::Zoning),
+    /// Measure how much lies above and below a base, as for stockpiles and pits
+    Volume(zones::Measuring),
     /// Read a whole file and say which parts are damaged
     Validate {
         file: PathBuf,
@@ -95,6 +100,8 @@ fn main() -> ExitCode {
         Some(Command::Info { file, json }) => info::run(&file, json),
         Some(Command::Stats(arguments)) => stats::run(&arguments),
         Some(Command::Profile(arguments)) => profile::run(&arguments),
+        Some(Command::Zones(arguments)) => zones::zones(&arguments),
+        Some(Command::Volume(arguments)) => zones::volume(&arguments),
         Some(Command::Validate { file, json }) => validate::run(&file, json),
         Some(Command::Convert(arguments)) => convert::run(&arguments),
         Some(Command::Merge(arguments)) => convert::join_files(&arguments, Joining::OnTop),
