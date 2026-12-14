@@ -149,6 +149,17 @@ impl Window {
             height: bottom - y,
         })
     }
+
+    /// The smallest one that holds both.
+    pub(crate) fn around(self, other: Window) -> Window {
+        let (x, y) = (self.x.min(other.x), self.y.min(other.y));
+        Window {
+            x,
+            y,
+            width: (self.x + self.width).max(other.x + other.width) - x,
+            height: (self.y + self.height).max(other.y + other.height) - y,
+        }
+    }
 }
 
 impl Raster {

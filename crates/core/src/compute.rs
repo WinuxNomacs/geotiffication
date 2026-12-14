@@ -2,7 +2,9 @@
 
 use std::ffi::{c_int, c_void};
 use std::iter;
+use std::num::NonZero;
 use std::path::Path;
+use std::thread;
 
 use gdal::cpl::CslStringList;
 use gdal::raster::RasterBand;
@@ -15,17 +17,22 @@ use crate::crs::are_same;
 use crate::cut::Fill;
 use crate::engine;
 use crate::error::{Error, Result};
+use crate::formula::Program;
 use crate::gaps::Gaps;
 use crate::job::{OnProgress, report};
 use crate::numbers::Numbers;
 use crate::parts::Parts;
 use crate::raster::{Raster, Window};
+use crate::reclassify::Lookup;
 use crate::sheets::Sheet;
 use crate::style::Range;
 use crate::translate::name_of;
 
 /// The most values held in memory at once, for all bands together, unless one block of each band holds more.
 const VALUES_AT_ONCE: usize = 16 * 1024 * 1024;
+
+/// Starting a thread for fewer pixels takes longer than working them out.
+const LEAST_PER_THREAD: usize = 64 * 1024;
 
 /// GDAL's `GMF_PER_DATASET`.
 const ONE_FOR_ALL_BANDS: c_int = 2;
@@ -60,16 +67,66 @@ pub(crate) struct Computed<'a> {
     pub(crate) window: Window,
     /// Those of `bands` to write, counted from 1, in their new order.
     pub(crate) picked: Vec<usize>,
-    /// Those of them that do not hold the opacity.
+    /// Those of them that do not hold the opacity. With `work`, the bands that it takes its values from.
     pub(crate) colours: Vec<usize>,
     /// The band that says how opaque pixels are, also when it is not written.
     pub(crate) opacity: Option<usize>,
     pub(crate) gaps: Option<Gaps>,
+    /// Makes the one band of the result from all others.
+    pub(crate) work: Option<Work>,
     /// What to keep, in the grid of `window`.
     pub(crate) fill: Option<Fill>,
     pub(crate) numbers: Numbers,
     pub(crate) fit: Fit,
     pub(crate) marking: Marking,
+}
+
+/// What each pixel of the result is worked out with, from the values of the same pixel in other bands.
+pub(crate) struct Work {
+    pub(crate) rule: WorkRule,
+    /// For each band: what its values stand for is the value times the first number plus the second one.
+    pub(crate) conversions: Vec<(f64, f64)>,
+}
+
+pub(crate) enum WorkRule {
+    Formula(Program),
+    Table(Lookup),
+}
+
+impl Work {
+    /// Replaces the values of all bands by those of the result. `count` is the number of pixels.
+    fn run(&self, values: &mut Vec<f64>, worked: &mut Vec<f64>, count: usize) {
+        for (values, &(scale, offset)) in
+            iter::zip(values.chunks_exact_mut(count), &self.conversions)
+        {
+            if (scale, offset) != (1.0, 0.0) {
+                values
+                    .iter_mut()
+                    .for_each(|value| *value = *value * scale + offset);
+            }
+        }
+        values.truncate(self.conversions.len() * count);
+        worked.clear();
+        worked.resize(count, 0.0);
+        let threads = thread::available_parallelism().map_or(1, NonZero::get);
+        let share = count.div_ceil(threads).max(LEAST_PER_THREAD);
+        let values_of_all = &*values;
+        thread::scope(|scope| {
+            for (index, worked) in worked.chunks_mut(share).enumerate() {
+                let work = move || match &self.rule {
+                    WorkRule::Formula(program) => program.run(values_of_all, index * share, worked),
+                    WorkRule::Table(table) => {
+                        let values = &values_of_all[index * share..];
+                        for (worked, &value) in iter::zip(worked, values) {
+                            *worked = table.find(value);
+                        }
+                    }
+                };
+                scope.spawn(work);
+            }
+        });
+        std::mem::swap(values, worked);
+    }
 }
 
 /// Memory that is used again for each part of the result. Each holds one band after the other: the colours, in which a pixel
@@ -83,6 +140,8 @@ struct Pixels {
     sheet: Vec<f64>,
     /// One band.
     filled: Vec<f64>,
+    /// The band that is worked out.
+    worked: Vec<f64>,
 }
 
 /// Takes values from a range to all that a kind of whole number can hold from 0 on.
@@ -232,6 +291,10 @@ impl Computed<'_> {
             let other = metadata(sheet.source.dataset());
             about.retain(|entry| other.contains(entry));
         }
+        if self.work.is_some() {
+            // The rest is about other values.
+            about.retain(|(key, _)| key == "AREA_OR_POINT");
+        }
         for (key, value) in about {
             new.set_metadata_item(&key, &value, "")?;
         }
@@ -241,7 +304,16 @@ impl Computed<'_> {
         if let Some(transform) = &self.transform {
             new.set_geo_transform(transform)?;
         }
-        for (index, &number) in self.picked.iter().enumerate() {
+        if self.work.is_some() {
+            let band = new.rasterband(1)?;
+            let meaning = stretch.map_or((1.0, 0.0), |stretch| (stretch.step, stretch.low));
+            self.finish_band(&band, meaning)?;
+        }
+        let taken_over = match self.work {
+            Some(_) => &[],
+            None => self.picked.as_slice(),
+        };
+        for (index, &number) in taken_over.iter().enumerate() {
             let (source, own_number) = self.bands[number - 1];
             let old = source.band(own_number)?;
             let mut band = new.rasterband(index + 1)?;
@@ -267,7 +339,7 @@ impl Computed<'_> {
     fn describe(&self, old: &RasterBand, new: &RasterBand, stretch: Option<Stretch>) -> Result<()> {
         // SAFETY: the handles belong to the two bands, which outlive this function. The texts and the palette that GDAL
         // returns belong to the old band, and the setters copy them.
-        unsafe {
+        let meaning = unsafe {
             let (old, new) = (old.c_rasterband(), new.c_rasterband());
             let name = gdal_sys::GDALGetDescription(old);
             if !name.is_null() && *name != 0 {
@@ -301,6 +373,16 @@ impl Computed<'_> {
                 offset += stretch.low * scale;
                 scale *= stretch.step;
             }
+            (scale, offset)
+        };
+        self.finish_band(new, meaning)
+    }
+
+    /// Says what the stored values mean, and which one stands for no data.
+    fn finish_band(&self, band: &RasterBand, (scale, offset): (f64, f64)) -> Result<()> {
+        // SAFETY: the handle belongs to the band, which outlives this function.
+        unsafe {
+            let new = band.c_rasterband();
             if (scale, offset) != (1.0, 0.0) {
                 succeeded(gdal_sys::GDALSetRasterScale(new, scale))?;
                 succeeded(gdal_sys::GDALSetRasterOffset(new, offset))?;
@@ -318,6 +400,14 @@ impl Computed<'_> {
         Ok(())
     }
 
+    /// How many bands of the result hold colours or other values.
+    fn layers(&self) -> usize {
+        match self.work {
+            Some(_) => 1,
+            None => self.colours.len(),
+        }
+    }
+
     fn parts(&self, block: (usize, usize)) -> Parts {
         let Window { width, height, .. } = self.window;
         let layers = self.colours.len() + 1;
@@ -333,7 +423,7 @@ impl Computed<'_> {
         for (done, part) in parts.windows().enumerate() {
             report(on_progress, done, parts.count())?;
             self.read(part, &mut pixels)?;
-            let colours = self.colours.len() * part.width * part.height;
+            let colours = self.layers() * part.width * part.height;
             for &value in &pixels.values[..colours] {
                 // Both pass over what is not a number.
                 lowest = lowest.min(value);
@@ -380,18 +470,24 @@ impl Computed<'_> {
             stored.resize(count * self.picked.len(), empty);
             shown.clear();
             shown.resize(count, 0_u8);
-            for (&number, values) in iter::zip(&self.colours, pixels.values.chunks_exact(count)) {
-                let place = place(number).expect("every colour is one of the bands") * count;
+            let layers = pixels.values.chunks_exact(count).take(self.layers());
+            for (layer, values) in layers.enumerate() {
+                let place = match self.work {
+                    Some(_) => 0,
+                    None => place(self.colours[layer]).expect("every colour is one of the bands"),
+                };
+                let place = place * count;
                 let stored = &mut stored[place..place + count];
                 for (index, &value) in values.iter().enumerate() {
                     if value.is_nan() {
+                        if self.work.is_some() && self.marking == Marking::None {
+                            return Err(Error::new("some values are too large to compute with"));
+                        }
                         continue;
                     }
                     shown[index] = u8::MAX;
-                    if holds_large && value.abs() >= Numbers::EXACT {
-                        return Err(Error::new(
-                            "it holds whole numbers of 2^53 or more, which can only be copied as they are",
-                        ));
+                    if holds_large && self.work.is_none() {
+                        check_is_exact(value)?;
                     }
                     let value = stretch.map_or(value, |stretch| stretch.apply(value));
                     let (mut nearest, fits) = self.numbers.nearest(value);
@@ -439,6 +535,9 @@ impl Computed<'_> {
                 self.numbers.name(),
             )));
         }
+        if !has_data && self.work.is_some() {
+            return Err(Error::new("no pixel of the result has a value"));
+        }
         if !has_data && self.fill.is_some() {
             return Err(Error::new("the area to keep holds no data"));
         }
@@ -458,6 +557,7 @@ impl Computed<'_> {
             wide,
             sheet,
             filled,
+            worked,
         } = pixels;
         match self.gaps {
             None => self.lay(window, values, sheet)?,
@@ -494,9 +594,22 @@ impl Computed<'_> {
                 self.show_filled(values, count);
             }
         }
+        if let Some(work) = &self.work {
+            let bands = self
+                .sheets
+                .iter()
+                .flat_map(|sheet| iter::zip(sheet.bands(), &sheet.slots));
+            for (band, slot) in bands {
+                if ["Int64", "UInt64"].contains(&band.data_type.as_str()) {
+                    let mut values = values[slot * count..][..count].iter();
+                    values.try_for_each(|&value| check_is_exact(value))?;
+                }
+            }
+            work.run(values, worked, count);
+        }
         if let Some(fill) = &self.fill {
             let inside = fill.inside(window);
-            for colour in values.chunks_exact_mut(count).take(self.colours.len()) {
+            for colour in values.chunks_exact_mut(count).take(self.layers()) {
                 for (value, &inside) in iter::zip(colour, &inside) {
                     if !inside {
                         *value = f64::NAN;
@@ -511,7 +624,10 @@ impl Computed<'_> {
     fn lay(&self, window: Window, values: &mut Vec<f64>, scratch: &mut Vec<f64>) -> Result<()> {
         if let [sheet] = self.sheets.as_slice() {
             // Most files: nothing needs copying.
-            return sheet.read(window, values);
+            return sheet.read(window, values).map_err(|error| match self.work {
+                Some(_) => error.context(sheet.source.info().path.display()),
+                None => error,
+            });
         }
         let count = window.width * window.height;
         let colours = self.colours.len() * count;
@@ -565,6 +681,16 @@ impl Computed<'_> {
                 *opacity = self.opaque();
             }
         }
+    }
+}
+
+/// Fails for a whole number that may stand for another one.
+fn check_is_exact(value: f64) -> Result<()> {
+    match value.abs() >= Numbers::EXACT {
+        true => Err(Error::new(
+            "it holds whole numbers of 2^53 or more, which can only be copied as they are",
+        )),
+        false => Ok(()),
     }
 }
 
