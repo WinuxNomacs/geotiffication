@@ -68,7 +68,7 @@ impl Keep {
 
     fn name(self) -> &'static str {
         match self {
-            Keep::Whole => "The whole file",
+            Keep::Whole => "Everything",
             Keep::View => "What the map shows",
             Keep::Rectangle => "A drawn rectangle",
             Keep::Outline => "A drawn outline",
@@ -339,6 +339,8 @@ fn number(text: &str) -> Option<f64> {
 pub struct Export {
     /// What it is made from.
     name: String,
+    /// Whether that is several layers.
+    is_joined: bool,
     pub progress: Progress,
     pub job: Job<Exported>,
 }
@@ -360,6 +362,10 @@ pub struct Order {
 }
 
 impl Order {
+    pub fn is_joined(&self) -> bool {
+        self.origin != Origin::One
+    }
+
     pub fn source_name(&self) -> String {
         match &self.sources[..] {
             [source] => {
@@ -420,6 +426,8 @@ pub struct Exporting {
     layer: Option<LayerId>,
     /// Whether to use a layer when there are several. Those that the map shows are used until the user says otherwise.
     wanted: HashMap<LayerId, bool>,
+    /// Files that were made of several layers. They would cover what they are made from, so they are not used by themselves.
+    joined: Vec<PathBuf>,
     /// For one layer, or for several.
     form: Option<(Option<LayerId>, Form)>,
     /// The code of another coordinate system that the user is typing, and why it is of no use.
@@ -518,12 +526,21 @@ impl Exporting {
         })
     }
 
-    pub fn begin(&mut self, name: String, progress: Progress, job: Job<Exported>) {
+    /// `name` is what it is made from.
+    pub fn begin(&mut self, name: String, is_joined: bool, progress: Progress, job: Job<Exported>) {
         self.export = Some(Export {
             name,
+            is_joined,
             progress,
             job,
         });
+    }
+
+    /// This export has written a file.
+    pub fn finish(&mut self, export: &Export, file: &Path) {
+        if export.is_joined {
+            self.joined.push(file.to_owned());
+        }
     }
 
     /// The panel is closed, so nothing has to be known any more.
@@ -650,7 +667,9 @@ impl Exporting {
             .show(ui, |ui| {
                 for raster in rasters {
                     let wanted = self.wanted.get(&raster.layer).copied();
-                    let mut is_wanted = wanted.unwrap_or(raster.is_visible);
+                    let mut is_wanted = wanted.unwrap_or_else(|| {
+                        raster.is_visible && !self.joined.contains(&raster.info.path)
+                    });
                     let text = format!("Use {}", raster.name);
                     if ui.checkbox(&mut is_wanted, text).changed() {
                         self.wanted.insert(raster.layer, is_wanted);

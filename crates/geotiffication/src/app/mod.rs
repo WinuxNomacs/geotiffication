@@ -1068,7 +1068,7 @@ impl App {
         context: &egui::Context,
         ask: impl FnOnce() -> Result<Option<PathBuf>, String> + Send + 'static,
     ) {
-        let name = order.source_name();
+        let (name, is_joined) = (order.source_name(), order.is_joined());
         let progress = Progress::default();
         let reported = progress.clone();
         let job = Job::start(context, move || match ask() {
@@ -1079,7 +1079,7 @@ impl App {
             Ok(None) => Exported::Nothing,
             Err(message) => Exported::Failed(message),
         });
-        self.exporting.begin(name, progress, job);
+        self.exporting.begin(name, is_joined, progress, job);
     }
 
     fn choose_polygons(&mut self, context: &egui::Context, frame: Option<&eframe::Frame>) {
@@ -1121,6 +1121,7 @@ impl App {
                     self.exporting.export = Some(export);
                 }
                 Some(Some(Exported::Done(file))) => {
+                    self.exporting.finish(&export, &file);
                     (self.messages).push(format!("Exported {}.", file.display()));
                     self.waiting.push_back(file);
                 }

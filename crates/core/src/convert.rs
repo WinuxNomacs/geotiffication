@@ -184,7 +184,10 @@ fn foretell(
         let middle = (outlook.width as f64 / 2.0, outlook.height as f64 / 2.0);
         let place = Affine(transform).apply(middle);
         outlook.accuracy = (sources.iter())
-            .filter_map(|source| accuracy(new, source.info().crs.as_ref()?, place).ok())
+            .filter_map(|source| source.info().crs.as_ref())
+            // Nothing is converted when they are the same.
+            .filter(|own| !matches!(Conversion::between(own, new), Ok(None)))
+            .filter_map(|own| accuracy(new, own, place).ok())
             // The least accurate of them. Not knowing is worse than any number.
             .max_by(|one, other| {
                 let metres = |it: &Accuracy| it.metres.unwrap_or(f64::INFINITY);

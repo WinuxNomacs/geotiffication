@@ -1521,12 +1521,16 @@ fn layers_are_merged_as_they_cover_each_other_on_the_map() {
     let (folder, mut window) = open_two_for_export();
     choose(&mut window, "Use:", "Several layers, merged");
     window.get_by_label_contains("30 x 20 pixels of 10, 1 band");
+    assert!(
+        window
+            .query_by_label_contains("Converting the coordinates")
+            .is_none()
+    );
     let result = folder.path().join("one.tif");
     export(&mut window, &result);
     assert_eq!(three_pixels(&result, 1), [20.0, 10.0, 20.0]);
 
-    // The result has become the top layer. It is left out, and the others change places.
-    click(&mut window, "Use one");
+    // The result has become the top layer, and is not used by itself. The others change places.
     let below = app(&mut window).map.layers()[2].id();
     app(&mut window).map.move_to(below, 1);
     window.run_steps(2);
@@ -1535,9 +1539,7 @@ fn layers_are_merged_as_they_cover_each_other_on_the_map() {
     export(&mut window, &result);
     assert_eq!(three_pixels(&result, 1), [10.0, 10.0, 10.0]);
 
-    for name in ["Use other", "Use above"] {
-        click(&mut window, name);
-    }
+    click(&mut window, "Use above");
     wait(&mut window, "what will be made", is_quiet);
     window.get_by_label("Choose at least two layers");
     assert!(app(&mut window).export_order().is_none());
