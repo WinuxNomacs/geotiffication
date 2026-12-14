@@ -372,6 +372,50 @@ fn overviews_leave_out_pixels_without_data() {
 }
 
 #[test]
+fn a_mean_that_happens_to_be_the_nodata_value_is_moved_beside_it() {
+    let (_folder, path) = folder_with(|path| {
+        let values: Vec<i16> = (0..64 * 64).map(|index| index as i16).collect();
+        test_files::write_numbers(path, (64, 64), &values);
+    });
+    test_files::set_nodata(&path, -9999.0);
+    test_files::build_overviews(&path, "AVERAGE", &[2], false);
+    let mut editing = start(&path);
+    // Two columns that are one in the overview.
+    let column = |x: f64| outline(&[(x, 0.0), (x + 1.0, 0.0), (x + 1.0, 64.0), (x, 64.0)]);
+    edit(&mut editing, &set(column(10.0), &[-10_000.0]));
+    edit(&mut editing, &set(column(11.0), &[-9998.0]));
+    save(&mut editing);
+    let overview = test_files::overview(&path, 1, 1);
+    for row in overview.as_chunks::<32>().0 {
+        assert!([-10_000.0, -9998.0].contains(&row[5]), "{}", row[5]);
+    }
+    assert_overviews_are_right(&path, "AVERAGE", &[2], 1.0);
+}
+
+#[test]
+fn overviews_without_masks_leave_out_what_the_mask_of_the_raster_hides() {
+    let (_folder, path) = folder_with(|path| {
+        let place = (500_000.0, 4_983_000.0);
+        test_files::write_bytes(path, (640, 64, 3), place, 10.0, |x, y, _| (x + y) as u8);
+    });
+    test_files::build_overviews(&path, "AVERAGE", &[2, 4], true);
+    let mut editing = start(&path);
+    // Three of the four columns of one pixel of the second overview, and half of one of the first.
+    let hidden = placed(&[(321.0, 0.0), (324.0, 0.0), (324.0, 64.0), (321.0, 64.0)]);
+    let edited = edit(&mut editing, &remove(hidden));
+    assert_eq!(edited.marking, Some(NewMarking::Mask));
+    save(&mut editing);
+    let pixels = saved(&path, 1);
+    let overview = test_files::overview(&path, 1, 2);
+    for row in 0..16 {
+        let seen = (0..4).map(|line| pixels[(4 * row + line) * 640 + 320]);
+        let mean = seen.sum::<f64>() / 4.0;
+        let found = overview[row * 160 + 80];
+        assert!((found - mean).abs() <= 1.0, "{row}: {found} and not {mean}");
+    }
+}
+
+#[test]
 fn classes_are_not_mixed_in_overviews() {
     let (_folder, path) = folder_with(|path| {
         test_files::write_classes(path);
@@ -740,6 +784,13 @@ fn a_file_that_cannot_mark_missing_data_gets_a_value_that_is_not_in_use() {
         save(&mut editing);
         assert_eq!(Raster::open(&path).unwrap().info().bands[0].nodata, None);
     }
+
+    // A value that is only in an overview would hide pixels there.
+    let (_folder, path) = bytes(|x, y, _| (x + y) as u8);
+    test_files::spoil_overviews(&path, 255.0);
+    // 0 is in the first pixel, and 254 in none.
+    let marking = edit(&mut start(&path), &remove(spot())).marking;
+    assert_eq!(marking, Some(NewMarking::Nodata(254.0)));
 
     let numbers = |write: fn(&Path)| {
         let (folder, path) = folder_with(write);

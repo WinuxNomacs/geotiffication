@@ -777,4 +777,58 @@ mod tests {
         assert!(matches!(small, Ok(Some(Way::Patch))));
         assert!(large.err().unwrap().to_string().contains("4 GB"));
     }
+
+    #[test]
+    fn a_copy_that_is_not_what_it_should_be_is_noticed() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("sample.tif");
+        test_files::write_bytes(&path, (1300, 900, 1), (0.0, 0.0), 1.0, |x, y, _| {
+            (x + y) as u8
+        });
+        test_files::build_overviews(&path, "AVERAGE", &[2], false);
+        let go_on = &mut |_| ControlFlow::Continue(());
+        let mut editing = Editing::new(&Raster::open(&path).unwrap()).unwrap();
+        let edit = Edit {
+            spot: Spot::Pixel { column: 3, row: 4 },
+            bands: Vec::new(),
+            change: Change::Values(vec![200.0]),
+        };
+        editing.edit(&edit, go_on).unwrap();
+        let spoiled = |spoil: &dyn Fn(&Path)| {
+            let copy = editing
+                .prepare_save(&mut |_| ControlFlow::Continue(()))
+                .unwrap();
+            assert!(
+                editing
+                    .check(&copy.new, &mut |_| ControlFlow::Continue(()))
+                    .is_ok()
+            );
+            spoil(copy.new.path());
+            let outcome = editing.check(&copy.new, &mut |_| ControlFlow::Continue(()));
+            outcome.unwrap_err().to_string()
+        };
+        // Where the edit is, where there is none, and in an overview.
+        for (level, at) in [(0, (3, 4)), (0, (1200, 800)), (1, (600, 400))] {
+            let error = spoiled(&|copy| {
+                let copy = Raster::open_to_change(copy).unwrap();
+                let pixel = Window {
+                    x: at.0,
+                    y: at.1,
+                    width: 1,
+                    height: 1,
+                };
+                with_layer(&copy, Layer::Band(1), level, |band| {
+                    write_raw(band, pixel, &[99])
+                })
+                .unwrap();
+                copy.close().unwrap();
+            });
+            assert!(error.contains("differs in its pixels"), "{error}");
+        }
+        let error = spoiled(&|copy| test_files::describe(copy, &[("a", "b")]));
+        assert!(error.contains("differs in its metadata"), "{error}");
+        let error =
+            spoiled(&|copy| test_files::lie_at(copy, 32631, &[5.0, 1.0, 0.0, 0.0, 0.0, -1.0]));
+        assert!(error.contains("differs in its position"), "{error}");
+    }
 }

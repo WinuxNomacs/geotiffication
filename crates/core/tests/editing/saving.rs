@@ -32,7 +32,8 @@ fn write_colours(path: &Path, kind: &str, options: &[&str]) {
     let plain = path.with_extension("plain");
     let place = (500_000.0, 4_983_000.0);
     test_files::write_bytes(&plain, (1100, 600, 3), place, 10.0, |x, y, band| {
-        (60 + x / 10 + y / 10 + band * 10) as u8
+        // With some noise, which JPEG changes a little each time it stores it.
+        (60 + x / 10 + y / 10 + band * 10 + (x * (band * 7 + 3) + y * (band * 5 + 1)) % 23) as u8
     });
     test_files::write_as(&plain, kind, options, path);
     fs::remove_file(plain).unwrap();
@@ -85,20 +86,23 @@ fn a_cloud_optimized_file_stays_one() {
     for compression in ["DEFLATE", "LZW", "NONE", "ZSTD"] {
         let option = format!("COMPRESS={compression}");
         let (_folder, path) = folder_with(|path| write_colours(path, "COG", &[&option]));
+        let before = saved(&path, 2);
         let mut editing = start(&path);
         let saving = editing.saving().unwrap();
         assert!(saving.can_replace && !saving.is_lossy && !saving.loses_layout);
         edit(&mut editing, &set(placed(&SQUARE), &[7.0]));
         let expected = unsaved(&editing, 2);
         save(&mut editing);
-        assert!(saved(&path, 2) == expected, "{compression}");
+        assert!(
+            saved(&path, 2) == expected && expected != before,
+            "{compression}"
+        );
         assert_eq!(test_files::storage(&path, "LAYOUT").as_deref(), Some("COG"));
         let kept = test_files::storage(&path, "COMPRESSION");
         assert_eq!(kept.as_deref().unwrap_or("NONE"), compression);
         assert!(editing.undo());
         save(&mut editing);
-        assert!(saved(&path, 2) != expected);
-        assert_eq!(saved(&path, 2)[40 * 1100 + 50], 89.0);
+        assert!(saved(&path, 2) == before);
     }
 }
 
@@ -107,7 +111,13 @@ fn a_jpeg_file_changes_only_in_the_blocks_with_edits() {
     for (kind, options) in [
         (
             "GTiff",
-            &["COMPRESS=JPEG", "TILED=YES", "PHOTOMETRIC=YCBCR"][..],
+            // So good that storing the same pixels once more changes some.
+            &[
+                "COMPRESS=JPEG",
+                "TILED=YES",
+                "PHOTOMETRIC=YCBCR",
+                "JPEG_QUALITY=98",
+            ][..],
         ),
         ("GTiff", &["COMPRESS=JPEG", "TILED=YES", "INTERLEAVE=BAND"]),
         ("COG", &["COMPRESS=JPEG", "BLOCKSIZE=256"]),
@@ -378,6 +388,60 @@ fn what_lies_beside_a_file_stays_with_it() {
     for (index, value) in saved(&plain, 1).into_iter().enumerate() {
         assert_eq!(value == 251.0, in_square(index, 300));
     }
+}
+
+#[test]
+fn a_mask_that_another_program_has_changed_counts_as_a_change() {
+    let (folder, path) = folder_with(|path| write_colours(path, "GTiff", &["TILED=YES"]));
+    test_files::hide_left_half(&path, true);
+    let mut editing = start(&path);
+    edit(&mut editing, &set(placed(&SQUARE), &[9.0]));
+    let mask = folder.path().join("sample.tif.msk");
+    let mut bytes = fs::read(&mask).unwrap();
+    bytes.push(0);
+    fs::write(&mask, &bytes).unwrap();
+    assert!(save_failure(&editing).contains("another program has changed the file"));
+    assert!(fs::read(&mask).unwrap() == bytes);
+}
+
+#[test]
+fn overviews_beside_a_file_are_not_taken_for_old_ones() {
+    let (_folder, path) = folder_with(|path| write_colours(path, "GTiff", &["TILED=YES"]));
+    test_files::build_overviews(&path, "AVERAGE", &[2], true);
+    let mut editing = start(&path);
+    let mut description = editing.description().clone();
+    description.bands[0].unit = "m".into();
+    // The file is written after its overviews, which stay as they are.
+    editing.describe(description, false, &mut go_on).unwrap();
+    save(&mut editing);
+    let raster = Raster::open(&path).unwrap();
+    assert!(raster.info().bands[0].overviews == 1 && !raster.has_old_overviews());
+}
+
+#[test]
+fn a_file_can_have_a_name_that_means_something_else_in_xml() {
+    let (folder, path) = heights();
+    let named = folder.path().join("fish & chips; é &lt;.tif");
+    fs::rename(&path, &named).unwrap();
+    test_files::build_overviews(&named, "AVERAGE", &[2], false);
+    let mut editing = start(&named);
+    edit(&mut editing, &set(placed(&SQUARE), &[9.0]));
+    let expected = unsaved(&editing, 1);
+    assert_eq!(expected[40 * WIDTH + 50], 9.0);
+    let view = editing.view().unwrap();
+    let shown = Raster::open_edited(&view).unwrap();
+    let whole = Window {
+        x: 0,
+        y: 0,
+        width: WIDTH,
+        height: HEIGHT,
+    };
+    // Half as large, which comes from the overview in the file but for the edit.
+    let half = shown.read(1, whole, WIDTH / 2, HEIGHT / 2).unwrap();
+    drop(shown);
+    save(&mut editing);
+    assert!(half == test_files::overview(&named, 1, 1));
+    assert!(saved(&named, 1) == expected);
 }
 
 #[test]

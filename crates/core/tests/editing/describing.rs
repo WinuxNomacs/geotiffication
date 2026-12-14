@@ -204,3 +204,17 @@ fn a_description_that_no_file_can_hold_is_refused() {
         assert!(!editing.can_undo() && !editing.has_unsaved());
     }
 }
+
+#[test]
+fn a_file_that_points_on_the_ground_place_keeps_their_coordinate_system() {
+    let (folder, path) = folder_with(|path| write_wide(path, &[], 1));
+    let tied = folder.path().join("tied.tif");
+    test_files::tie_to_points(&path, &tied);
+    let mut editing = start(&tied);
+    let mut description = editing.description().clone();
+    description.crs = Some(Crs::from_epsg(2056).unwrap());
+    let outcome = editing.describe(description, false, &mut go_on);
+    let error = outcome.unwrap_err().to_string();
+    assert!(error.contains("points on the ground"), "{error}");
+    assert!(describe(&mut editing, |now| now.nodata = Some(3.0), false));
+}

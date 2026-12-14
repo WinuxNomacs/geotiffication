@@ -983,6 +983,38 @@ pub fn write_as(source: &Path, kind: &str, options: &[&str], path: &Path) {
         .unwrap();
 }
 
+/// Writes a copy of a raster that four points on the ground place, rather than a position.
+pub fn tie_to_points(source: &Path, path: &Path) {
+    let points = [
+        "0 0 500000 4983000",
+        "100 0 501000 4983010",
+        "0 100 500010 4982000",
+        "100 100 501000 4982000",
+    ];
+    let mut options = vec!["-a_srs", "EPSG:32631"];
+    for point in points {
+        options.push("-gcp");
+        options.extend(point.split(' '));
+    }
+    let options = gdal::cpl::CslStringList::from_iter(options);
+    let name = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
+    let source = Dataset::open(source).unwrap();
+    // SAFETY: everything passed outlives the calls, and what they return is freed once.
+    unsafe {
+        let options = gdal_sys::GDALTranslateOptionsNew(options.as_ptr(), std::ptr::null_mut());
+        assert!(!options.is_null());
+        let result = gdal_sys::GDALTranslate(
+            name.as_ptr(),
+            source.c_dataset(),
+            options,
+            std::ptr::null_mut(),
+        );
+        gdal_sys::GDALTranslateOptionsFree(options);
+        assert!(!result.is_null());
+        gdal_sys::GDALClose(result);
+    }
+}
+
 /// Whether each pixel of the first band is seen, by its nodata value, a mask or an opacity band.
 pub fn visible(path: &Path) -> Vec<bool> {
     let dataset = Dataset::open(path).unwrap();
