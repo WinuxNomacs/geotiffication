@@ -8,7 +8,7 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Up next**
 
-1. Analysis ([plan](#analysis)): part 1 is done, next is part 2, the calculator
+1. Analysis ([plan](#analysis)): parts 1 and 2 are done, next is part 3, terrain and contours
 
 **Then, up to the first release**
 
@@ -29,6 +29,11 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Done**
 
+- Analysis, part 2 (2026-12-14): the calculator, tables of new values, and removing small patches, in the panel "Analyse" and as the
+  commands `calculate`, `reclassify` and `sieve`. Code in `crates/core/src` (`formula.rs`, `reclassify.rs`, `patches.rs`, `task.rs`,
+  `compute.rs`), `crates/geotiffy/src/compute.rs` and `crates/geotiffy/src/app` (`computing.rs`, `making.rs`, which "Export" uses
+  too), tests beside them, in `crates/core/tests/computing.rs`, `crates/geotiffy/tests/command_line.rs` and
+  `crates/geotiffy/src/app/tests.rs`, results [below](#results-of-analysis-part-2).
 - Analysis, part 1 (2026-12-14): histogram, profile, and counted values with their areas, in the panels "Analyse" and "Chart" and in
   the commands `stats` and `profile`. Code in `crates/core/src` (`counting.rs`, `profile.rs`, `areas.rs`, `table.rs`),
   `crates/geotiffy/src/app` (`analysing.rs`, `chart.rs`, `panels.rs`) and `crates/geotiffy/src` (`stats.rs`, `profile.rs`), tests
@@ -216,6 +221,31 @@ UI.
 - The window shows what the values stand for, with the scale and the offset of the band. The commands `stats` and `validate` speak of
   what the file stores, as before.
 - Layers in one profile share the axis. Their units show beside the pointer when they are not the same.
+
+### Results of analysis, part 2
+
+2026-12-14:
+
+- 504 random formulas were worked out by the program and by numpy: 476 gave the same, 24 were refused because numpy has no value
+  there either, or one too large, and 4 differ in one pixel each. All 4 use `atan2`, where the sign of a zero may decide (not looked
+  into further). Files with other pixels match `gdalwarp` within 0.1, since GDAL rounds places to an eighth of a pixel. Removed
+  patches match a slow and simple search in the tests.
+- Time and memory on Windows, 20 threads, with 20,000 x 20,000 pixels in Deflate tiles. Other programs were running:
+
+  | Task | Time | Most memory |
+  |---|---|---|
+  | `convert` to 64-bit fractions, to compare | 43 s | 768 MB |
+  | `calculate "A-B"` | 43 s | 875 MB |
+  | `calculate "if(A>B+1.1,sqrt(A)*sin(B),ifmissing(A,0)^2)"` | 45 s | 874 MB |
+  | `reclassify` heights into 3 classes | 19 s | 821 MB |
+  | `sieve` classes with 5% specks | 55 s | 1.1 GB |
+  | `sieve` close to the limit of 80 million patches | 56 s | 3.0 GB |
+  | `sieve` beyond the limit: refused | 7 s | 589 MB |
+
+- GDAL's sieve takes memory for every patch and fails badly when there is none left, so the patches are counted first.
+- In the window a formula calls layers by their names. Two with the same name become "dem" and "dem (2)". A layer that the formula
+  does not use is not opened, so a damaged one spoils nothing.
+- The panel "Chart" closes with tools that have none.
 
 ### Checked before planning
 
