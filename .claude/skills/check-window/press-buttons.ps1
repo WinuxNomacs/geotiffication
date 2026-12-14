@@ -85,13 +85,13 @@ try {
   [Shot]::Move($h,$at.X,$at.Y); Start-Sleep -Milliseconds 300; [Shot]::Save($h,"$Out\profile.png")
   Choose 'Tool:' 'Count values'; Press 'Count'; Start-Sleep 1; [Shot]::Save($h,"$Out\counted.png")
   Choose 'Tool:' 'Calculate'; Press 'Functions'; [Shot]::Save($h,"$Out\functions.png"); Press 'sqrt(a)'; Press 'Use the values of hills'
-  Press 'Area, pixels and storage'; Start-Sleep 1; [Shot]::Save($h,"$Out\calculate.png"); Press 'Area, pixels and storage'
+  ClickOn (Find 'Area, pixels and storage'); Start-Sleep 1; [Shot]::Save($h,"$Out\calculate.png"); ClickOn (Find 'Area, pixels and storage')
   Remove-Item "$Out\roots.tif" -ErrorAction SilentlyContinue; Press 'Write to a file'; Start-Sleep -Seconds 2
   if(-not [Shot]::SaveAs('Write to a GeoTIFF file', (Join-Path (Resolve-Path $Out) 'roots'))){ throw 'no dialog to write with' }
   Start-Sleep -Seconds 2; "roots.tif exists: $(Test-Path "$Out\roots.tif")"; [Shot]::Save($h,"$Out\calculated.png")
   Choose 'Tool:' 'Reclassify'; Press 'Add a row'; Press 'Add a row'; [Shot]::Save($h,"$Out\reclassify.png")
   Choose 'Tool:' 'Remove small patches'; Start-Sleep 1; [Shot]::Save($h,"$Out\patches.png")
-  Press 'Close the panel Analyse'; Press 'Close the panel Chart'
+  Press 'Close the panel Analyse'
   Press 'Measure area'; Click 900 500; Click 1300 500; Click 1300 800; [Shot]::Move($h,900,800); Start-Sleep -Milliseconds 400
   [Shot]::Save($h,"$Out\area.png"); Press 'Measure area'
   Remove-Item "$Out\saved.png" -ErrorAction SilentlyContinue

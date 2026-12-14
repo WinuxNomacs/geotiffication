@@ -40,7 +40,8 @@ pub enum Action {
     Write(Maker),
     /// Opens the panel to look into the values of a layer.
     ShowAnalysis(LayerId),
-    ShowChart,
+    /// Opens the panel for charts, or closes it where a tool has none.
+    ShowChart(bool),
     /// Has the next clicks on the map draw the line of a profile.
     DrawProfile,
     /// Asks where to write a table. The name is only suggested, and the sources are never replaced.

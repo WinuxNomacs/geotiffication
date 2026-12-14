@@ -742,7 +742,7 @@ impl App {
                 self.panels[ANALYSE].is_open = true;
                 self.panels[CHART].is_open |= self.analysing.has_chart();
             }
-            Action::ShowChart => self.panels[CHART].is_open = true,
+            Action::ShowChart(is_open) => self.panels[CHART].is_open = is_open,
             Action::DrawProfile => {
                 self.measuring = None;
                 self.exporting.making.stop_drawing();

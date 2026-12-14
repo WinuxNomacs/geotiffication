@@ -2192,3 +2192,19 @@ fn calculating_neither_replaces_a_shown_file_nor_leaves_half_of_one() {
         assert_eq!(names(&folder), before);
     }
 }
+
+#[test]
+fn the_panel_for_charts_is_open_while_a_tool_has_one() {
+    let (_folder, path) = file(|path| test_files::write(path, "ZSTD"));
+    let mut window = open(&[&path]);
+    let has_chart = |window: &Window| {
+        let close = window.query_by_label("Close the panel Chart");
+        close.is_some()
+    };
+    analyse(&mut window, "map");
+    assert!(has_chart(&window));
+    choose(&mut window, "Tool:", "Calculate");
+    assert!(!has_chart(&window));
+    choose(&mut window, "Tool:", "Profile along a line");
+    assert!(has_chart(&window));
+}

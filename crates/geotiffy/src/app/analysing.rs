@@ -387,9 +387,7 @@ impl Analysing {
         });
         if self.tool != before {
             self.computing.making.rest();
-        }
-        if self.tool != before && self.has_chart() {
-            actions.push(Action::ShowChart);
+            actions.push(Action::ShowChart(self.has_chart()));
         }
         if self.tool != before && self.tool == Tool::Profile && self.drawing.is_none() {
             actions.push(Action::DrawProfile);
