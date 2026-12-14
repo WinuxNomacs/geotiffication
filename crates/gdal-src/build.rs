@@ -1,5 +1,5 @@
-//! Builds PROJ and GDAL from their official release archives, as static libraries. GDAL gets the GeoTIFF driver only, and
-//! PROJ the datum grids.
+//! Builds PROJ and GDAL from their official release archives, as static libraries. GDAL gets the few formats that the
+//! program opens and a newer libpng, and PROJ the datum grids.
 
 use std::path::{Path, PathBuf};
 use std::{env, fs};
@@ -25,13 +25,16 @@ fn main() {
     let out = PathBuf::from(required_env("OUT_DIR"));
     let _ = fs::remove_dir_all(&out);
     fs::create_dir_all(&out).expect("cannot create the build folder");
-    for archive in [downloads::gdal(), downloads::proj()] {
+    for archive in [downloads::gdal(), downloads::proj(), downloads::png()] {
         let bytes = read(workspace, &archive);
         tar::Archive::new(flate2::read::GzDecoder::new(bytes.as_slice()))
             .unpack(&out)
             .unwrap_or_else(|error| panic!("cannot unpack {}: {error}", archive.path));
     }
     let gdal = out.join(format!("gdal-{}", downloads::GDAL_VERSION));
+
+    renew_png(&out, &gdal);
+    stop_at_damage(&gdal);
 
     let system = required_env("CARGO_CFG_TARGET_OS");
     let msvc = required_env("CARGO_CFG_TARGET_ENV") == "msvc";
@@ -55,7 +58,12 @@ fn main() {
         ("GDAL_USE_INTERNAL_LIBS", "ON"),
         ("GDAL_BUILD_OPTIONAL_DRIVERS", "OFF"),
         ("OGR_BUILD_OPTIONAL_DRIVERS", "OFF"),
+        // `raster.rs` in the core library lists them too.
         ("GDAL_ENABLE_DRIVER_GTIFF", "ON"),
+        ("GDAL_ENABLE_DRIVER_PNG", "ON"),
+        ("GDAL_ENABLE_DRIVER_JPEG", "ON"),
+        ("GDAL_ENABLE_DRIVER_HFA", "ON"),
+        ("GDAL_ENABLE_DRIVER_AAIGRID", "ON"),
         // Never load code from a folder on the user's machine.
         ("GDAL_AUTOLOAD_PLUGINS", "OFF"),
         ("GDAL_USE_ZSTD", "ON"),
@@ -108,6 +116,58 @@ fn main() {
             println!("cargo:rustc-link-lib={system_library}");
         }
     }
+}
+
+/// Makes the reader of ASCII grids give up at the first line that it cannot read. GDAL's goes on with the next one, which
+/// starts again at the damage, so that each further line takes twice as long: a file cut short hangs the program.
+fn stop_at_damage(gdal: &Path) {
+    let path = gdal.join("frmts/aaigrid/aaigriddataset.cpp");
+    let code = fs::read_to_string(&path).expect("cannot read GDAL's reader of ASCII grids");
+    let call = "                IReadBlock(nBlockXOff, iPrevLine - 1, nullptr);";
+    assert_eq!(
+        code.matches(call).count(),
+        1,
+        "GDAL's reader of ASCII grids has changed: see whether it still needs this"
+    );
+    let checked = "                if (IReadBlock(nBlockXOff, iPrevLine - 1, nullptr) != CE_None)\n\
+                   \x20                   return CE_Failure;";
+    fs::write(&path, code.replace(call, checked)).expect("cannot change the reader of ASCII grids");
+}
+
+/// Puts the files of a newer libpng in the place of those that GDAL brings.
+fn renew_png(out: &Path, gdal: &Path) {
+    let new = out.join(format!("libpng-{}", downloads::PNG_VERSION));
+    let old = gdal.join("frmts/png/libpng");
+    let mut renewed = 0;
+    for entry in fs::read_dir(&old).expect("GDAL has a folder for libpng") {
+        let path = entry.expect("cannot read a folder").path();
+        let is_code = path.extension().is_some_and(|it| it == "c" || it == "h");
+        let name = path.file_name().expect("a file has a name");
+        // GDAL's own, and the settings that follow below.
+        if !is_code || name == "gdal_libpng_symbol_rename.h" || name == "pnglibconf.h" {
+            continue;
+        }
+        fs::copy(new.join(name), &path)
+            .unwrap_or_else(|error| panic!("cannot copy {}: {error}", name.display()));
+        renewed += 1;
+    }
+    assert!(renewed > 0, "GDAL has no libpng in {}", old.display());
+
+    let settings = fs::read_to_string(new.join("scripts/pnglibconf.h.prebuilt"))
+        .expect("cannot read the settings of libpng");
+    let end = settings
+        .rfind("#endif")
+        .expect("the settings end with #endif");
+    // What GDAL adds to them.
+    let settings = format!(
+        "{}#undef PNG_READ_INT_FUNCTIONS_SUPPORTED\n\
+         #ifdef RENAME_INTERNAL_PNG_SYMBOLS\n\
+         #include \"gdal_libpng_symbol_rename.h\"\n\
+         #endif\n{}",
+        &settings[..end],
+        &settings[end..]
+    );
+    fs::write(old.join("pnglibconf.h"), settings).expect("cannot write the settings of libpng");
 }
 
 /// Builds PROJ with the datum grids inside, and returns the folder it is installed in. The grids are TIFF files, which it
