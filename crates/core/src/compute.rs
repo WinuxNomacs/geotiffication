@@ -913,7 +913,7 @@ fn write_mask(dataset: &Dataset, window: Window, shown: &mut [u8]) -> Result<()>
     })
 }
 
-fn succeeded(outcome: CPLErr::Type) -> Result<()> {
+pub(crate) fn succeeded(outcome: CPLErr::Type) -> Result<()> {
     match outcome {
         CPLErr::CE_None => Ok(()),
         _ => Err(engine::last_error()),

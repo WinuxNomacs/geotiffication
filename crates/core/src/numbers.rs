@@ -109,6 +109,48 @@ impl Numbers {
         (nearest, nearest == value)
     }
 
+    /// The values in memory as the file stores them.
+    pub(crate) fn values(self, stored: &[u8], values: &mut Vec<f64>) {
+        fn all<const BYTES: usize>(
+            stored: &[u8],
+            values: &mut Vec<f64>,
+            value: impl Fn([u8; BYTES]) -> f64,
+        ) {
+            let (stored, rest) = stored.as_chunks::<BYTES>();
+            assert!(rest.is_empty());
+            values.extend(stored.iter().map(|&bytes| value(bytes)));
+        }
+        values.clear();
+        match self {
+            Numbers::UInt8 => all(stored, values, |it: [u8; 1]| f64::from(it[0])),
+            Numbers::Int8 => all(stored, values, |it| f64::from(i8::from_ne_bytes(it))),
+            Numbers::UInt16 => all(stored, values, |it| f64::from(u16::from_ne_bytes(it))),
+            Numbers::Int16 => all(stored, values, |it| f64::from(i16::from_ne_bytes(it))),
+            Numbers::UInt32 => all(stored, values, |it| f64::from(u32::from_ne_bytes(it))),
+            Numbers::Int32 => all(stored, values, |it| f64::from(i32::from_ne_bytes(it))),
+            Numbers::Float32 => all(stored, values, |it| f64::from(f32::from_ne_bytes(it))),
+            Numbers::Float64 => all(stored, values, f64::from_ne_bytes),
+            Numbers::UInt64 => all(stored, values, |it| u64::from_ne_bytes(it) as f64),
+            Numbers::Int64 => all(stored, values, |it| i64::from_ne_bytes(it) as f64),
+        }
+    }
+
+    /// Writes a value the way the file stores it. It must be one that the kind can hold.
+    pub(crate) fn store(self, value: f64, stored: &mut [u8]) {
+        match self {
+            Numbers::UInt8 => stored.copy_from_slice(&(value as u8).to_ne_bytes()),
+            Numbers::Int8 => stored.copy_from_slice(&(value as i8).to_ne_bytes()),
+            Numbers::UInt16 => stored.copy_from_slice(&(value as u16).to_ne_bytes()),
+            Numbers::Int16 => stored.copy_from_slice(&(value as i16).to_ne_bytes()),
+            Numbers::UInt32 => stored.copy_from_slice(&(value as u32).to_ne_bytes()),
+            Numbers::Int32 => stored.copy_from_slice(&(value as i32).to_ne_bytes()),
+            Numbers::Float32 => stored.copy_from_slice(&(value as f32).to_ne_bytes()),
+            Numbers::Float64 => stored.copy_from_slice(&value.to_ne_bytes()),
+            Numbers::UInt64 => stored.copy_from_slice(&(value as u64).to_ne_bytes()),
+            Numbers::Int64 => stored.copy_from_slice(&(value as i64).to_ne_bytes()),
+        }
+    }
+
     /// The nearest value other than this one.
     pub(crate) fn beside(self, value: f64) -> f64 {
         let (_, highest) = self.limits();
@@ -144,6 +186,25 @@ mod tests {
         assert!(Numbers::Float32.holds_nodata(f64::NAN));
         assert!(Numbers::Float32.holds_nodata(-3.402_823_466_385_288_6e38));
         assert!(!Numbers::Float32.holds_nodata(f64::MIN));
+    }
+
+    #[test]
+    fn a_value_is_read_as_it_was_stored() {
+        let rare = [Numbers::Int8, Numbers::Int64, Numbers::UInt64];
+        for numbers in Numbers::COMMON.into_iter().chain(rare) {
+            let (lowest, highest) = numbers.limits();
+            let expected = [lowest, highest, 7.0];
+            let mut stored = vec![0; 3 * numbers.bytes()];
+            for (&value, stored) in expected
+                .iter()
+                .zip(stored.chunks_exact_mut(numbers.bytes()))
+            {
+                numbers.store(value, stored);
+            }
+            let mut values = vec![1.0];
+            numbers.values(&stored, &mut values);
+            assert_eq!(values, expected, "{numbers:?}");
+        }
     }
 
     #[test]

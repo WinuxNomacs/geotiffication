@@ -8,7 +8,7 @@ use tempfile::TempDir;
 use crate::error::{Error, Result};
 
 /// Files GDAL keeps beside a GeoTIFF, by what they add to its name. They describe the pixels of that one file.
-const COMPANIONS: [&str; 3] = [".aux.xml", ".msk", ".ovr"];
+pub(crate) const COMPANIONS: [&str; 4] = [".aux.xml", ".msk", ".msk.ovr", ".ovr"];
 
 /// The files that a Shapefile consists of beside the `.shp`, by what they have in place of that ending. Not every one is
 /// always there: the last ones are made by other programs, and describe the lines of the file they lie beside.
@@ -99,16 +99,18 @@ impl NewFile {
     /// Gives the file its name. It must be complete and closed.
     pub(crate) fn finish(self) -> Result<()> {
         // On the disk first, then renamed: otherwise a power cut could leave the new name on an empty file.
-        let others = beside(&self.unfinished, self.others).filter(|file| file.exists());
+        let sides = || {
+            let of = |file: &Path| beside(file, self.others).chain(companions(file));
+            of(&self.unfinished).zip(of(&self.result))
+        };
+        let others = sides().map(|(new, _)| new).filter(|file| file.exists());
         for file in iter::once(self.unfinished.clone()).chain(others) {
             (OpenOptions::new().read(true).write(true).open(file))
                 .and_then(|file| file.sync_all())
                 .map_err(cannot)?;
         }
         refuse_existing(&self.result, self.others, self.overwrite)?;
-        if self.others.is_empty() {
-            fs::rename(&self.unfinished, &self.result).map_err(cannot)?;
-        } else if let Err(failure) = self.swap_in() {
+        if let Err(failure) = self.swap_in(sides()) {
             let error = cannot(failure.error);
             if failure.is_undone {
                 return Err(error);
@@ -118,18 +120,6 @@ impl NewFile {
                 "{error}. Some of the old files could not be put back: they are in {}",
                 kept.display()
             )));
-        }
-        for companion in COMPANIONS {
-            let (new, old) = (
-                with_suffix(&self.unfinished, companion),
-                with_suffix(&self.result, companion),
-            );
-            if new.exists() {
-                fs::rename(&new, &old).map_err(cannot)?;
-            } else if old.exists() {
-                // It described the file just replaced.
-                fs::remove_file(&old).map_err(cannot)?;
-            }
         }
         #[cfg(unix)]
         if let Some(parent) = self.result.parent() {
@@ -141,16 +131,57 @@ impl NewFile {
         Ok(())
     }
 
-    /// Puts all files in the places of the old ones, which are kept until the last one has its name. The main file comes
-    /// last, since a program that finds it looks for the others.
-    fn swap_in(&self) -> std::result::Result<(), Unswapped> {
+    /// Gives the old file and those that belong to it a second name beside the first, and returns that. They keep it when
+    /// the new file takes their place.
+    pub(crate) fn keep_old(&self) -> Result<PathBuf> {
+        let stem = self.result.file_stem().unwrap_or_default();
+        let ending = self.result.extension();
+        let names = (1..).map(|number| {
+            let mut name = stem.to_owned();
+            name.push(match number {
+                1 => ".old".to_owned(),
+                _ => format!(".old-{number}"),
+            });
+            if let Some(ending) = ending {
+                name.push(".");
+                name.push(ending);
+            }
+            self.result.with_file_name(name)
+        });
+        let is_free = |name: &PathBuf| {
+            let mut all = iter::once(name.clone()).chain(companions(name));
+            all.all(|file| fs::symlink_metadata(file).is_err())
+        };
+        let name = (names.take(1000).find(is_free))
+            .ok_or_else(|| Error::new("there are too many old files beside it"))?;
+        let mut made = Vec::new();
+        let files = iter::once(self.result.clone()).chain(companions(&self.result));
+        let kept = (files.zip(iter::once(name.clone()).chain(companions(&name))))
+            .filter(|(from, _)| from.exists())
+            .try_for_each(|(from, to)| {
+                // Where the disk knows no second names, a copy does the same.
+                fs::hard_link(&from, &to).or_else(|_| fs::copy(&from, &to).map(|_| ()))?;
+                made.push(to);
+                Ok(())
+            });
+        kept.map_err(|error: std::io::Error| {
+            for file in made {
+                let _ = fs::remove_file(file);
+            }
+            cannot(error).context("the old file cannot be kept")
+        })?;
+        Ok(name)
+    }
+
+    /// Puts the files that belong to the main one in the places of the old ones, which are kept until all have their names.
+    /// The main file comes last, since a program that finds it looks for the others. It replaces the old one in one step.
+    fn swap_in(
+        &self,
+        sides: impl Iterator<Item = (PathBuf, PathBuf)>,
+    ) -> std::result::Result<(), Unswapped> {
         let mut old = Vec::new();
         let mut new = Vec::new();
-        let swapped = (beside(&self.unfinished, self.others)
-            .zip(beside(&self.result, self.others)))
-        .chain([(self.unfinished.clone(), self.result.clone())])
-        .enumerate()
-        .try_for_each(|(index, (from, to))| {
+        let swapped = sides.enumerate().try_for_each(|(index, (from, to))| {
             if to.exists() {
                 let aside = self.folder.path().join(format!("old-{index}"));
                 fs::rename(&to, &aside)?;
@@ -162,6 +193,7 @@ impl NewFile {
             }
             Ok(())
         });
+        let swapped = swapped.and_then(|()| fs::rename(&self.unfinished, &self.result));
         swapped.map_err(|error| {
             for file in new {
                 let _ = fs::remove_file(file);
@@ -183,8 +215,14 @@ struct Unswapped {
     is_undone: bool,
 }
 
+/// The files that GDAL would keep beside this one.
+fn companions(file: &Path) -> impl Iterator<Item = PathBuf> + use<> {
+    let file = file.to_owned();
+    (COMPANIONS.iter()).map(move |suffix| with_suffix(&file, suffix))
+}
+
 /// Files that belong to one, with these endings in place of its own.
-fn beside(file: &Path, endings: &'static [&'static str]) -> impl Iterator<Item = PathBuf> {
+fn beside(file: &Path, endings: &'static [&'static str]) -> impl Iterator<Item = PathBuf> + use<> {
     let file = file.to_owned();
     endings
         .iter()
@@ -198,8 +236,7 @@ fn refuse_existing(result: &Path, others: &'static [&'static str], overwrite: bo
     if result.exists() {
         return Err(Error::new("it exists already"));
     }
-    let companions = COMPANIONS.map(|companion| with_suffix(result, companion));
-    for file in companions.into_iter().chain(beside(result, others)) {
+    for file in companions(result).chain(beside(result, others)) {
         if file.exists() {
             return Err(Error::new(format!(
                 "{} exists already, and would be taken for a part of it",

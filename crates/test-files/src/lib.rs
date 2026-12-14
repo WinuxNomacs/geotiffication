@@ -3,7 +3,8 @@
 use std::path::Path;
 
 use gdal::raster::{
-    Buffer, ColorEntry, ColorTable, GdalType, PaletteInterpretation, RasterCreationOptions,
+    Buffer, ColorEntry, ColorTable, GdalType, PaletteInterpretation, RasterBand,
+    RasterCreationOptions,
 };
 use gdal::spatial_ref::SpatialRef;
 use gdal::vector::{FieldDefn, LayerAccess, LayerOptions, OGRwkbGeometryType};
@@ -734,6 +735,23 @@ pub fn meaning(path: &Path, band: usize) -> (f64, f64) {
     (band.scale().unwrap_or(1.0), band.offset().unwrap_or(0.0))
 }
 
+/// Builds overviews with GDAL, inside the file or beside it.
+pub fn build_overviews(path: &Path, method: &str, factors: &[i32], beside: bool) {
+    let mut dataset = Dataset::open_ex(
+        path,
+        DatasetOptions {
+            open_flags: match beside {
+                true => GdalOpenFlags::GDAL_OF_READONLY,
+                false => GdalOpenFlags::GDAL_OF_UPDATE,
+            },
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    dataset.build_overviews(method, factors, &[]).unwrap();
+    dataset.close().unwrap();
+}
+
 /// Replaces what the overviews of the first band hold, which are in the file or beside it.
 pub fn spoil_overviews(path: &Path, value: f64) {
     let dataset = Dataset::open_ex(
@@ -762,6 +780,82 @@ pub fn smallest_overview(path: &Path) -> Vec<f64> {
     let size = overview.size();
     let pixels = overview.read_as::<f64>((0, 0), size, size, None).unwrap();
     pixels.data().to_vec()
+}
+
+/// An overview of a band, both counted from 1, or of the mask, which is band 0. Overview 0 is the raster itself.
+pub fn overview(path: &Path, band: usize, number: usize) -> Vec<f64> {
+    fn pixels(band: &RasterBand, number: usize) -> Vec<f64> {
+        if number > 0 {
+            return pixels(&band.overview(number - 1).unwrap(), 0);
+        }
+        let size = band.size();
+        let pixels = band.read_as::<f64>((0, 0), size, size, None).unwrap();
+        pixels.data().to_vec()
+    }
+    let dataset = Dataset::open(path).unwrap();
+    let source = dataset.rasterband(band.max(1)).unwrap();
+    match band {
+        0 => pixels(&source.open_mask_band().unwrap(), number),
+        _ => pixels(&source, number),
+    }
+}
+
+/// What a file says about how it is stored, such as `LAYOUT`.
+pub fn storage(path: &Path, key: &str) -> Option<String> {
+    let dataset = Dataset::open(path).unwrap();
+    dataset.metadata_item(key, "IMAGE_STRUCTURE")
+}
+
+/// How many images a file holds, and the first pixel of the last one.
+pub fn images(path: &Path) -> (usize, f64) {
+    let dataset = Dataset::open(path).unwrap();
+    let names: Vec<String> = (dataset.metadata_domain("SUBDATASETS").unwrap_or_default())
+        .into_iter()
+        .filter_map(|entry| Some(entry.split_once("_NAME=")?.1.to_owned()))
+        .collect();
+    let last = Dataset::open(names.last().unwrap()).unwrap();
+    let pixel = (last.rasterband(1).unwrap())
+        .read_as::<f64>((0, 0), (1, 1), (1, 1), None)
+        .unwrap();
+    (names.len(), pixel.data()[0])
+}
+
+/// Puts an image after those that a file holds already.
+pub fn append(path: &Path, image: &Path) {
+    let driver = DriverManager::get_driver_by_name("GTiff").unwrap();
+    let options = RasterCreationOptions::from_iter(["APPEND_SUBDATASET=YES"]);
+    Dataset::open(image)
+        .unwrap()
+        .create_copy(&driver, path, &options)
+        .unwrap()
+        .close()
+        .unwrap();
+}
+
+/// Has GDAL count the values of the first band and keep the result with the file.
+pub fn keep_statistics(path: &Path) {
+    let dataset = Dataset::open_ex(
+        path,
+        DatasetOptions {
+            open_flags: GdalOpenFlags::GDAL_OF_UPDATE,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let band = dataset.rasterband(1).unwrap();
+    band.get_statistics(true, false).unwrap();
+    dataset.close().unwrap();
+}
+
+/// What a file says about the values of its first band, by the names of the entries.
+pub fn kept_statistics(path: &Path) -> Vec<String> {
+    let dataset = Dataset::open(path).unwrap();
+    let entries = (dataset.rasterband(1).unwrap())
+        .metadata_domain("")
+        .unwrap_or_default();
+    (entries.into_iter())
+        .filter(|entry| entry.starts_with("STATISTICS_"))
+        .collect()
 }
 
 /// Names the value that marks pixels without data.
