@@ -219,11 +219,7 @@ impl Raster {
     ) -> Result<Option<Vec<f64>>> {
         let mut opacity = None;
         if let Some(band) = self.info.opacity_band {
-            let highest = match self.info.bands[band - 1].data_type.as_str() {
-                "Byte" => 255.0,
-                "UInt16" => 65_535.0,
-                _ => 1.0,
-            };
+            let highest = self.opaque();
             let mut values = self.read(band, window, width, height)?;
             for value in &mut values {
                 *value = (*value / highest).clamp(0.0, 1.0);
@@ -239,6 +235,19 @@ impl Raster {
             }
         }
         Ok(opacity)
+    }
+
+    /// What its opacity band holds where nothing shines through.
+    pub(crate) fn opaque(&self) -> f64 {
+        let band = self
+            .info
+            .opacity_band
+            .map(|band| &self.info.bands[band - 1]);
+        match band.map(|band| band.data_type.as_str()) {
+            Some("Byte") => 255.0,
+            Some("UInt16") => 65_535.0,
+            _ => 1.0,
+        }
     }
 
     /// The band that says how opaque pixels are, unless there is no other.

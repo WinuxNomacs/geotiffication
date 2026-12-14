@@ -5,6 +5,7 @@
 mod accuracy;
 mod areas;
 mod classes;
+mod colouring;
 mod compute;
 mod convert;
 mod counting;
@@ -40,6 +41,7 @@ mod style;
 mod style_file;
 mod table;
 mod task;
+mod terrain;
 mod translate;
 
 pub use accuracy::{Accuracy, MissingGrid, accuracy};
@@ -78,6 +80,7 @@ pub use style::{Channel, Colours, Range, Rule, Style, Within};
 pub use style_file::STYLE_SUFFIX;
 pub use table::Table;
 pub use task::{Task, compute, preview_computed};
+pub use terrain::Terrain;
 
 #[cfg(test)]
 mod tests {

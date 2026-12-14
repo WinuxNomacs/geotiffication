@@ -513,34 +513,35 @@ pub fn measure_in_feet(path: &Path) {
     dataset.close().unwrap();
 }
 
-/// What GDAL's own hillshade makes of the first band: 1 to 255, and 0 in the outermost pixels. `options` are those of
-/// `gdaldem hillshade`.
-pub fn hillshade(path: &Path, options: &[&str]) -> Vec<u8> {
+/// What `gdaldem` makes of the first band, such as a `hillshade` or a `slope`, with its own options. By default it leaves out
+/// the outermost pixels.
+pub fn gdaldem(path: &Path, what: &str, options: &[&str]) -> Vec<f64> {
     let source = Dataset::open(path).unwrap();
     let folder = tempfile::tempdir().unwrap();
-    let file = folder.path().join("shade.tif");
+    let file = folder.path().join("result.tif");
     let name = std::ffi::CString::new(file.to_str().unwrap()).unwrap();
+    let what = std::ffi::CString::new(what).unwrap();
     let options = gdal::cpl::CslStringList::from_iter(options.iter().copied());
     // SAFETY: everything passed outlives the calls, and what they return is freed once.
     unsafe {
         let options = gdal_sys::GDALDEMProcessingOptionsNew(options.as_ptr(), std::ptr::null_mut());
         assert!(!options.is_null());
-        let shade = gdal_sys::GDALDEMProcessing(
+        let result = gdal_sys::GDALDEMProcessing(
             name.as_ptr(),
             source.c_dataset(),
-            c"hillshade".as_ptr(),
+            what.as_ptr(),
             std::ptr::null(),
             options,
             std::ptr::null_mut(),
         );
         gdal_sys::GDALDEMProcessingOptionsFree(options);
-        assert!(!shade.is_null());
-        gdal_sys::GDALClose(shade);
+        assert!(!result.is_null());
+        gdal_sys::GDALClose(result);
     }
-    let shade = Dataset::open(&file).unwrap();
-    let size = shade.raster_size();
-    let band = shade.rasterband(1).unwrap();
-    let pixels = band.read_as::<u8>((0, 0), size, size, None).unwrap();
+    let result = Dataset::open(&file).unwrap();
+    let size = result.raster_size();
+    let band = result.rasterband(1).unwrap();
+    let pixels = band.read_as::<f64>((0, 0), size, size, None).unwrap();
     pixels.data().to_vec()
 }
 

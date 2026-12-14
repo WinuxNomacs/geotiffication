@@ -1,6 +1,6 @@
 //! Light and shadow on heights, so that their relief can be seen.
 
-use gdal::spatial_ref::AxisMappingStrategy;
+use gdal::spatial_ref::{AxisMappingStrategy, SpatialRef};
 
 use crate::crs::Conversion;
 use crate::placed::Affine;
@@ -30,6 +30,19 @@ impl Light {
             && (1.0..=90.0).contains(&self.height)
             && self.exaggeration.is_finite()
             && self.exaggeration >= 0.0
+    }
+
+    /// How much of the light a slope gets, from 0 to 1. It rises this much for each metre to the east and to the north.
+    pub(crate) fn on(&self, (east, north): (f64, f64)) -> f64 {
+        let (sin, cos) = self.direction.to_radians().sin_cos();
+        let (up, along) = self.height.to_radians().sin_cos();
+        let (east, north) = (east * self.exaggeration, north * self.exaggeration);
+        let steep = (1.0 + east * east + north * north).sqrt();
+        let light = (up - east * sin * along - north * cos * along) / steep;
+        match light.is_finite() {
+            true => light.max(0.0),
+            false => up,
+        }
     }
 
     /// How bright level ground is.
@@ -72,10 +85,32 @@ impl Ground {
     /// Without a coordinate system a unit counts as a metre, and without a position a pixel does.
     pub(crate) fn of(raster: &Raster) -> Ground {
         let transform = raster.transform().unwrap_or(Affine::UNPLACED.0);
+        let crs = raster.dataset().spatial_ref().ok();
+        let info = raster.info();
+        Ground::under(crs.as_ref(), transform, (info.width, info.height))
+    }
+
+    /// The same for pixels that are not those of a file.
+    pub(crate) fn under(
+        crs: Option<&SpatialRef>,
+        transform: [f64; 6],
+        size: (usize, usize),
+    ) -> Ground {
+        let scales = crs.and_then(|crs| scales(crs, &transform, size));
         Ground {
             transform,
-            scales: scales(raster, &transform).unwrap_or_else(|| vec![(1.0, 1.0)]),
-            rows: raster.info().height,
+            scales: scales.unwrap_or_else(|| vec![(1.0, 1.0)]),
+            rows: size.1,
+        }
+    }
+
+    /// For a place this many rows down, and for squares that are so many pixels wide and high.
+    pub(crate) fn steps(&self, row: f64, (columns, rows): (f64, f64)) -> Steps {
+        let [_, across, x_down, _, y_across, down] = self.transform;
+        let (right, upwards) = self.scale(row);
+        Steps {
+            right: (across * columns * right, y_across * columns * upwards),
+            below: (x_down * rows * right, down * rows * upwards),
         }
     }
 
@@ -91,13 +126,37 @@ impl Ground {
     }
 }
 
+/// How far it is from one square to the next on the right and to the next one below, in metres to the east and to the north.
+#[derive(Clone, Copy)]
+pub(crate) struct Steps {
+    right: (f64, f64),
+    below: (f64, f64),
+}
+
+impl Steps {
+    /// How much the ground rises for each metre to the east and to the north, from its rise to the next square on the right
+    /// and to the next one below.
+    pub(crate) fn slope(&self, (to_right, to_below): (f64, f64)) -> (f64, f64) {
+        let ((a, b), (c, d)) = (self.right, self.below);
+        let size = a * d - b * c;
+        (
+            (to_right * d - to_below * b) / size,
+            (to_below * a - to_right * c) / size,
+        )
+    }
+}
+
 /// In metres on the earth, since a map in degrees or in Mercator's projection stretches it differently in every row.
-fn scales(raster: &Raster, transform: &[f64; 6]) -> Option<Vec<(f64, f64)>> {
-    let earth = match Surface::of(raster)? {
+fn scales(
+    crs: &SpatialRef,
+    transform: &[f64; 6],
+    (width, height): (usize, usize),
+) -> Option<Vec<(f64, f64)>> {
+    let earth = match Surface::under(crs)? {
         Surface::Flat { unit } => return Some(vec![(unit, unit)]),
         Surface::Earth(earth) => earth,
     };
-    let (width, height) = (raster.info().width as f64, raster.info().height as f64);
+    let (width, height) = (width as f64, height as f64);
     let [x, across, x_down, y, y_across, down] = *transform;
     // Long enough that rounding does not matter, which it does for the width of a pixel of some millimetres.
     let side = (across.hypot(y_across) * width).max(x_down.hypot(down) * height) / 1000.0;
@@ -146,7 +205,11 @@ pub(crate) struct Earth {
 impl Surface {
     /// `None` without a coordinate system, or with one that is incomplete.
     pub(crate) fn of(raster: &Raster) -> Option<Surface> {
-        let mut reference = raster.dataset().spatial_ref().ok()?;
+        Surface::under(&raster.dataset().spatial_ref().ok()?)
+    }
+
+    fn under(crs: &SpatialRef) -> Option<Surface> {
+        let mut reference = crs.clone();
         reference.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
         let (is_geographic, is_projected) = (reference.is_geographic(), reference.is_projected());
         if !is_geographic && !is_projected {
@@ -217,7 +280,7 @@ pub(crate) fn height_unit(raster: &Raster, band: usize) -> f64 {
 }
 
 /// How long one of this unit is. An unknown one counts as a metre.
-fn metres(unit: &str) -> f64 {
+pub(crate) fn metres(unit: &str) -> f64 {
     match unit.trim().to_lowercase().as_str() {
         "ft" | "foot" | "feet" | "international foot" => 0.3048,
         "us-ft" | "ftus" | "us survey foot" | "us survey feet" => 1200.0 / 3937.0,
@@ -241,63 +304,70 @@ pub(crate) struct Heights<'a> {
 }
 
 impl Heights<'_> {
-    /// How much of the light each pixel gets, from 0 to 1, by the slope that Horn (1981) gives a square of 3 x 3 pixels.
-    ///
-    /// A neighbour that is missing lies in line with the pixel and the neighbour opposite to it.
+    /// How much of the light each pixel gets, from 0 to 1.
     pub(crate) fn brightness(&self, light: &Light, ground: &Ground) -> Vec<f64> {
-        let (sin, cos) = light.direction.to_radians().sin_cos();
-        let (up, along) = light.height.to_radians().sin_cos();
-        let from = (sin * along, cos * along);
-        let [_, across, x_down, _, y_across, down] = ground.transform;
         let columns = self.window.width as f64 / self.width as f64;
         let rows = self.window.height as f64 / self.height as f64;
-        let higher = light.exaggeration * self.unit;
-
         let mut brightness = Vec::with_capacity(self.values.len());
         for row in 0..self.height {
             let middle = self.window.y as f64 + (row as f64 + 0.5) * rows;
-            let (right, upwards) = ground.scale(middle);
-            // One pixel to the right and one down, in metres.
-            let (a, b) = (across * columns * right, y_across * columns * upwards);
-            let (c, d) = (x_down * rows * right, down * rows * upwards);
-            let size = a * d - b * c;
+            let steps = ground.steps(middle, (columns, rows));
             for column in 0..self.width {
-                let (to_right, to_bottom) = self.rises(column, row);
-                let east = (to_right * d - to_bottom * b) / size * higher;
-                let north = (to_bottom * a - to_right * c) / size * higher;
-                let steep = (1.0 + east * east + north * north).sqrt();
-                let light = (up - east * from.0 - north * from.1) / steep;
-                brightness.push(match light.is_finite() {
-                    true => light.max(0.0),
-                    false => up,
-                });
+                let rises = self.square(column, row).map(|square| square.rises());
+                let (to_right, to_below) = rises.unwrap_or_default();
+                brightness
+                    .push(light.on(steps.slope((to_right * self.unit, to_below * self.unit))));
             }
         }
         brightness
     }
 
-    /// How much the ground rises to the next pixel on the right, and to the next one below.
-    fn rises(&self, column: usize, row: usize) -> (f64, f64) {
+    /// The pixel and those around it. `None` when the pixel itself is missing.
+    ///
+    /// Where a neighbour is missing, the ground goes on evenly: one at a side lies in line with the pixel and the neighbour
+    /// opposite to it, and one at a corner where the two sides beside it lead.
+    pub(crate) fn square(&self, column: usize, row: usize) -> Option<Square> {
         let index = row * self.width + column;
-        let centre = self.values[index];
         if (self.is_missing)(index) {
-            return (0.0, 0.0);
+            return None;
         }
-        let value = |right: isize, below: isize| {
-            let column = column.checked_add_signed(right)?;
-            let row = row.checked_add_signed(below)?;
+        let centre = self.values[index];
+        let found = |place: usize| {
+            let column = (column + place % 3).checked_sub(1)?;
+            let row = (row + place / 3).checked_sub(1)?;
             let index = row * self.width + column;
             let is_there = column < self.width && row < self.height && !(self.is_missing)(index);
             is_there.then(|| self.values[index])
         };
-        let at = |right: isize, below: isize| {
-            value(right, below).unwrap_or_else(|| {
-                value(-right, -below).map_or(centre, |opposite| 2.0 * centre - opposite)
+        let side = |place: usize| {
+            found(place).unwrap_or_else(|| {
+                found(8 - place).map_or(centre, |opposite| 2.0 * centre - opposite)
             })
         };
-        let [a, b, c] = [-1, 0, 1].map(|right| at(right, -1));
-        let (d, f) = (at(-1, 0), at(1, 0));
-        let [g, h, i] = [-1, 0, 1].map(|right| at(right, 1));
+        let [above, left, right, below] = [1, 3, 5, 7].map(side);
+        let corner =
+            |place: usize, one: f64, other: f64| found(place).unwrap_or(one + other - centre);
+        Some(Square([
+            corner(0, above, left),
+            above,
+            corner(2, above, right),
+            left,
+            centre,
+            right,
+            corner(6, below, left),
+            below,
+            corner(8, below, right),
+        ]))
+    }
+}
+
+/// A pixel in the middle of its eight neighbours, row by row.
+pub(crate) struct Square(pub(crate) [f64; 9]);
+
+impl Square {
+    /// How much the ground rises to the next pixel on the right, and to the next one below, as Horn (1981) finds it.
+    pub(crate) fn rises(&self) -> (f64, f64) {
+        let [a, b, c, d, _, f, g, h, i] = self.0;
         (
             ((c - a) + 2.0 * (f - d) + (i - g)) / 8.0,
             ((g - a) + 2.0 * (h - b) + (i - c)) / 8.0,
