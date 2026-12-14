@@ -2,16 +2,19 @@ mod analysing;
 mod background;
 mod canvas;
 mod chart;
+mod computing;
 mod exporting;
 mod identify;
 mod jobs;
 mod layers;
 mod legend;
+mod making;
 mod measuring;
 mod open_dialog;
 mod panels;
 mod reader;
 mod saving;
+mod sources;
 mod status;
 mod styling;
 #[cfg(test)]
@@ -28,18 +31,20 @@ use std::time::Duration;
 
 use eframe::egui::{self, Key, Rect, Ui};
 use geotiffy_core::{
-    Area, Channel, Crs, LayerData, LayerId, Map, RasterLayer, Ruler, STYLE_SUFFIX, Style, Table,
-    TemporaryOverviews, Within,
+    Area, Channel, Crs, LayerData, LayerId, Map, RasterLayer, Reclassification, Row, Ruler,
+    STYLE_SUFFIX, Style, Table, TemporaryOverviews, Within,
 };
 
-use analysing::{Analysing, Candidate};
-use exporting::{Exported, Exporting, Polygons};
+use analysing::Analysing;
+use exporting::Exporting;
 use identify::{Asked, Identified};
 use jobs::{Build, Built, Job, Opened, Position, Progress};
 use layers::{Action, CrsChoice};
+use making::{Around, Made, Maker, Making, Polygons};
 use measuring::{Measured, Measuring};
 use panels::Panel;
 use reader::{Reader, Source, Version};
+use sources::candidates;
 use styling::Styling;
 use tiles::{Division, Tiles};
 use view::{History, View};
@@ -113,8 +118,9 @@ struct App {
     styling: Styling,
     exporting: Exporting,
     analysing: Analysing,
-    /// The layer to take polygons for.
-    choosing_polygons: Option<Job<ChosenPolygons>>,
+    /// The panel to take polygons for.
+    choosing_polygons: Option<(Maker, Job<ChosenPolygons>)>,
+    loading_table: Option<Job<LoadedTable>>,
     /// The layer whose ranges are being found, and those that are next, with the part of the map that was seen.
     finding: Option<(LayerId, Job<Result<Style, String>>)>,
     to_find: VecDeque<(LayerId, Option<Area>)>,
@@ -155,6 +161,9 @@ const CHART: usize = 5;
 
 /// `None` when no file was chosen.
 type ChosenPolygons = Result<Option<Polygons>, String>;
+
+/// `None` when no file was chosen.
+type LoadedTable = Result<Option<Vec<Row>>, String>;
 
 /// `None` when no file was chosen.
 type Fetched = Result<Option<Style>, String>;
@@ -219,9 +228,10 @@ impl App {
             ],
             panels_open: [false; PANELS],
             styling: Styling::default(),
-            exporting: Exporting::default(),
-            analysing: Analysing::default(),
+            exporting: Exporting::new(),
+            analysing: Analysing::new(),
             choosing_polygons: None,
+            loading_table: None,
             finding: None,
             to_find: VecDeque::new(),
             renaming: None,
@@ -260,7 +270,10 @@ impl App {
         let mut panels = std::mem::replace(&mut self.panels, [""; PANELS].map(Panel::new));
         self.panels_open = panels.each_ref().map(|panel| panel.is_open);
         if !self.panels_open[EXPORT] {
-            self.exporting.rest();
+            self.exporting.making.rest();
+        }
+        if !self.panels_open[ANALYSE] {
+            self.analysing.computing.making.rest();
         }
         if !self.is_analysing() {
             self.analysing.rest();
@@ -303,21 +316,30 @@ impl App {
                 return self.styling.show(ui, &self.map, &finding, actions);
             }
             EXPORT => {
-                let around = exporting::Around {
-                    map: &self.map,
+                let rasters = candidates(&self.map, &self.shown);
+                let around = Around {
+                    map: self.map.crs.as_ref(),
                     view: self.view.map(|view| view.area(self.canvas)),
-                    version: &|layer| self.shown.get(&layer).map_or(0, |it| it.version.file),
                 };
-                let was_drawing = self.exporting.is_drawing();
-                self.exporting.show(ui, &around, actions);
-                if !was_drawing && self.exporting.is_drawing() {
+                let was_drawing = self.exporting.making.is_drawing();
+                self.exporting.show(ui, &rasters, around, actions);
+                if !was_drawing && self.exporting.making.is_drawing() {
                     self.analysing.stop_drawing();
                 }
                 return;
             }
             ANALYSE => {
                 let rasters = candidates(&self.map, &self.shown);
-                return self.analysing.show(ui, &rasters, actions);
+                let around = Around {
+                    map: self.map.crs.as_ref(),
+                    view: self.view.map(|view| view.area(self.canvas)),
+                };
+                let was_drawing = self.analysing.computing.making.is_drawing();
+                self.analysing.show(ui, &rasters, around, actions);
+                if !was_drawing && self.analysing.computing.making.is_drawing() {
+                    self.exporting.making.stop_drawing();
+                }
+                return;
             }
             CHART => {
                 let rasters = candidates(&self.map, &self.shown);
@@ -419,7 +441,7 @@ impl App {
         self.receive_overviews(context);
         self.receive_styles();
         self.receive_ranges(context);
-        self.receive_export(context);
+        self.receive_made(context);
         self.analysing.receive_counted(context);
         if self.is_analysing() {
             let rasters = candidates(&self.map, &self.shown);
@@ -554,8 +576,10 @@ impl App {
                     if let Some(measuring) = &mut self.measuring {
                         measuring.move_to(old, &crs);
                     }
-                    if let Some(drawing) = &mut self.exporting.drawing {
-                        drawing.move_to(old, &crs);
+                    for maker in Maker::ALL {
+                        if let Some(drawing) = &mut self.making(maker).drawing {
+                            drawing.move_to(old, &crs);
+                        }
                     }
                     if let Some(line) = &mut self.analysing.drawing {
                         line.move_to(old, &crs);
@@ -712,7 +736,7 @@ impl App {
                 self.exporting.choose(layer);
                 self.panels[EXPORT].is_open = true;
             }
-            Action::Export => self.export(context, frame),
+            Action::Write(maker) => self.ask_where_to_write(maker, context, frame),
             Action::ShowAnalysis(layer) => {
                 self.analysing.choose(layer);
                 self.panels[ANALYSE].is_open = true;
@@ -721,7 +745,7 @@ impl App {
             Action::ShowChart => self.panels[CHART].is_open = true,
             Action::DrawProfile => {
                 self.measuring = None;
-                self.exporting.stop_drawing();
+                self.exporting.making.stop_drawing();
                 self.analysing.draw();
             }
             Action::SaveTable {
@@ -729,12 +753,8 @@ impl App {
                 name,
                 sources,
             } => self.save_table(*table, &name, sources, context, frame),
-            Action::StopExport => {
-                if let Some(export) = &self.exporting.export {
-                    export.progress.stop();
-                }
-            }
-            Action::ChoosePolygons => self.choose_polygons(context, frame),
+            Action::ChoosePolygons(maker) => self.choose_polygons(maker, context, frame),
+            Action::LoadTable => self.load_table(context, frame),
             Action::ChangeStyle(layer, style) => self.change_style(layer, *style),
             Action::LookAgain(layer) => self.find_ranges(layer),
             Action::UseStyle(layer, style) => self.use_style(layer, *style),
@@ -1146,23 +1166,39 @@ impl App {
         self.saving = Some(Saving { job, is_writing });
     }
 
-    fn export(&mut self, context: &egui::Context, frame: Option<&eframe::Frame>) {
-        let Some(order) = self.export_order() else {
+    fn making(&mut self, maker: Maker) -> &mut Making {
+        match maker {
+            Maker::Export => &mut self.exporting.making,
+            Maker::Analysis => &mut self.analysing.computing.making,
+        }
+    }
+
+    fn ask_where_to_write(
+        &mut self,
+        maker: Maker,
+        context: &egui::Context,
+        frame: Option<&eframe::Frame>,
+    ) {
+        let Some(order) = self.order_for(maker) else {
             return;
         };
         let mut dialog = rfd::FileDialog::new()
-            .set_title("Export to a GeoTIFF file")
+            .set_title(match maker {
+                Maker::Export => "Export to a GeoTIFF file",
+                Maker::Analysis => "Write to a GeoTIFF file",
+            })
             .set_file_name(order.suggested_name())
             .add_filter("GeoTIFF files", &["tif", "tiff"]);
         if let Some(frame) = frame {
             dialog = dialog.set_parent(frame);
         }
-        self.write_export(order, context, || open_dialog::ask_where_to_save(dialog));
+        let ask = || open_dialog::ask_where_to_save(dialog);
+        self.write(maker, order, context, ask);
     }
 
     /// What the panel describes. `None` while something in it does not fit together.
-    fn export_order(&self) -> Option<exporting::Order> {
-        let mut order = self.exporting.order()?;
+    fn order_for(&mut self, maker: Maker) -> Option<making::Order> {
+        let mut order = self.making(maker).order()?;
         let layers = self.map.layers().iter().filter_map(|layer| {
             let shown = self.shown.get(&layer.id())?;
             Some((layer.name.clone(), shown.file.clone()))
@@ -1172,27 +1208,30 @@ impl App {
     }
 
     /// `ask` finds out where to write, in the thread that does the work.
-    fn write_export(
+    fn write(
         &mut self,
-        order: exporting::Order,
+        maker: Maker,
+        order: making::Order,
         context: &egui::Context,
         ask: impl FnOnce() -> Result<Option<PathBuf>, String> + Send + 'static,
     ) {
-        let (name, is_joined) = (order.source_name(), order.is_joined());
-        let progress = Progress::default();
-        let reported = progress.clone();
-        let job = Job::start(context, move || match ask() {
+        let work = move |order: making::Order, progress: &Progress| match ask() {
             Ok(Some(chosen)) => {
                 let (file, overwrite) = saving::tif_name(chosen);
-                order.run(&file, overwrite, &reported)
+                order.run(&file, overwrite, progress)
             }
-            Ok(None) => Exported::Nothing,
-            Err(message) => Exported::Failed(message),
-        });
-        self.exporting.begin(name, is_joined, progress, job);
+            Ok(None) => Made::Nothing,
+            Err(message) => Made::Failed(message),
+        };
+        self.making(maker).write(order, context, work);
     }
 
-    fn choose_polygons(&mut self, context: &egui::Context, frame: Option<&eframe::Frame>) {
+    fn choose_polygons(
+        &mut self,
+        maker: Maker,
+        context: &egui::Context,
+        frame: Option<&eframe::Frame>,
+    ) {
         if self.choosing_polygons.is_some() {
             return;
         }
@@ -1207,40 +1246,90 @@ impl App {
             Some(file) => Polygons::load(file).map(Some),
             None => Ok(None),
         });
-        self.choosing_polygons = Some(job);
+        self.choosing_polygons = Some((maker, job));
     }
 
-    fn receive_export(&mut self, context: &egui::Context) {
-        if let Some(job) = self.choosing_polygons.take() {
+    fn load_table(&mut self, context: &egui::Context, frame: Option<&eframe::Frame>) {
+        if self.loading_table.is_some() {
+            return;
+        }
+        let mut dialog = rfd::FileDialog::new()
+            .set_title("Load a table of new values")
+            .add_filter("Tables", &["csv", "tsv", "txt"])
+            .add_filter("All files", &["*"]);
+        if let Some(frame) = frame {
+            dialog = dialog.set_parent(frame);
+        }
+        self.read_table(context, || open_dialog::ask(dialog));
+    }
+
+    /// `ask` finds out which file, in the thread that reads it.
+    fn read_table(
+        &mut self,
+        context: &egui::Context,
+        ask: impl FnOnce() -> Result<Vec<PathBuf>, String> + Send + 'static,
+    ) {
+        let job = Job::start(context, move || match ask()?.first() {
+            Some(file) => Reclassification::load(file)
+                .map(Some)
+                .map_err(|error| error.to_string()),
+            None => Ok(None),
+        });
+        self.loading_table = Some(job);
+    }
+
+    fn receive_made(&mut self, context: &egui::Context) {
+        if let Some((maker, job)) = self.choosing_polygons.take() {
             match job.result() {
-                None => self.choosing_polygons = Some(job),
+                None => self.choosing_polygons = Some((maker, job)),
                 Some(Some(Ok(polygons))) => {
                     if let Some(polygons) = polygons {
-                        self.exporting.use_polygons(polygons);
+                        self.making(maker).use_polygons(polygons);
                     }
                 }
                 Some(Some(Err(message))) => self.messages.push(message),
                 Some(None) => (self.messages).push("Reading polygons stopped unexpectedly".into()),
             }
         }
-        if let Some(export) = self.exporting.export.take() {
-            match export.job.result() {
+        if let Some(job) = self.loading_table.take() {
+            match job.result() {
+                None => self.loading_table = Some(job),
+                Some(Some(Ok(rows))) => {
+                    if let Some(rows) = rows {
+                        self.analysing.computing.use_rows(&rows);
+                    }
+                }
+                Some(Some(Err(message))) => self.messages.push(message),
+                Some(None) => (self.messages).push("Reading a table stopped unexpectedly".into()),
+            }
+        }
+        for maker in Maker::ALL {
+            self.making(maker).foretell(context);
+            let Some(writing) = self.making(maker).writing.take() else {
+                continue;
+            };
+            let (wrote, the_work) = match maker {
+                Maker::Export => ("Exported", "The export"),
+                Maker::Analysis => ("Wrote", "Writing the file"),
+            };
+            match writing.job.result() {
                 None => {
                     // So that the bar moves.
                     context.request_repaint_after(Duration::from_millis(100));
-                    self.exporting.export = Some(export);
+                    self.making(maker).writing = Some(writing);
                 }
-                Some(Some(Exported::Done(file))) => {
-                    self.exporting.finish(&export, &file);
-                    (self.messages).push(format!("Exported {}.", file.display()));
+                Some(Some(Made::Done(file))) => {
+                    if writing.is_joined {
+                        self.exporting.remember_joined(file.clone());
+                    }
+                    (self.messages).push(format!("{wrote} {}.", file.display()));
                     self.waiting.push_back(file);
                 }
-                Some(Some(Exported::Nothing)) => {}
-                Some(Some(Exported::Failed(message))) => self.messages.push(message),
-                Some(None) => (self.messages).push("The export stopped unexpectedly".into()),
+                Some(Some(Made::Nothing)) => {}
+                Some(Some(Made::Failed(message))) => self.messages.push(message),
+                Some(None) => (self.messages).push(format!("{the_work} stopped unexpectedly")),
             }
         }
-        self.exporting.foretell(context);
     }
 
     fn ask_for_files(&mut self, context: &egui::Context, frame: Option<&eframe::Frame>) {
@@ -1267,9 +1356,7 @@ impl App {
         if let Some(build) = &self.building {
             build.progress.stop();
         }
-        if let Some(export) = &self.exporting.export {
-            export.progress.stop();
-        }
+        self.exporting.making.stop();
         self.analysing.stop();
         self.reader.stop(Duration::from_secs(3));
         for saving in self
@@ -1286,10 +1373,12 @@ impl App {
             build.job.wait(Duration::from_secs(5));
         }
         // One that still asks where to write has nothing to delete.
-        if let Some(export) = self.exporting.export.take()
-            && export.progress.done() > 0.0
-        {
-            export.job.wait(Duration::from_secs(5));
+        for maker in Maker::ALL {
+            if let Some(writing) = self.making(maker).writing.take()
+                && writing.progress.done() > 0.0
+            {
+                writing.job.wait(Duration::from_secs(5));
+            }
         }
         self.reloading.clear();
         self.shown.clear();
@@ -1304,29 +1393,6 @@ impl eframe::App for App {
     fn on_exit(&mut self) {
         self.close();
     }
-}
-
-/// The layers with a raster, from the top down.
-fn candidates<'a>(map: &'a Map, shown: &HashMap<LayerId, Shown>) -> Vec<Candidate<'a>> {
-    let layers = map.layers().iter().filter_map(|layer| {
-        let (LayerData::Raster(raster), Some(shown)) = (&layer.data, shown.get(&layer.id())) else {
-            return None;
-        };
-        Some(Candidate {
-            source: analysing::Source {
-                layer: layer.id(),
-                file: shown.file.clone(),
-                overviews: shown.temporary.clone(),
-                version: shown.version.file,
-            },
-            name: &layer.name,
-            is_visible: layer.is_visible,
-            is_placed: shown.position.is_ok(),
-            info: &raster.info,
-            style: &raster.style,
-        })
-    });
-    layers.collect()
 }
 
 fn style_dialog(frame: Option<&eframe::Frame>) -> rfd::FileDialog {

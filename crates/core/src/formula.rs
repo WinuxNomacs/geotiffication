@@ -236,12 +236,26 @@ impl Formula {
         &self.text
     }
 
+    /// The places of the files that it uses among those with these names, each once. Nothing has to be opened to find out.
+    pub fn uses(&self, files: &[&str]) -> Read<Vec<usize>> {
+        let mut used = Vec::new();
+        for name in &self.names {
+            let file = self.file(name, files)?;
+            if !used.contains(&file) {
+                used.push(file);
+            }
+        }
+        Ok(used)
+    }
+
     /// Finds out which bands the names stand for. A single letter is a file by its order, and anything else the name of one.
     pub(crate) fn bind(&self, files: &[Named]) -> Result<Program> {
         let mut inputs: Vec<(usize, usize)> = Vec::new();
         let mut of_names = Vec::new();
+        let called: Vec<&str> = files.iter().map(|file| file.name).collect();
         for name in &self.names {
-            let input = self.find(name, files)?;
+            let file = self.file(name, &called)?;
+            let input = (file, self.band(name, files[file].raster)?);
             let place = inputs.iter().position(|known| *known == input);
             of_names.push(place.unwrap_or_else(|| {
                 inputs.push(input);
@@ -257,39 +271,47 @@ impl Formula {
         Ok(Program { steps, inputs })
     }
 
-    /// The place of the file, and the band of it.
-    fn find(&self, name: &Name, files: &[Named]) -> Result<(usize, usize)> {
-        let wrong =
-            |message: String| Error::from(Mistake::new(&self.text, name.place.clone(), message));
+    fn wrong(&self, name: &Name, message: String) -> Mistake {
+        Mistake::new(&self.text, name.place.clone(), message)
+    }
+
+    /// The place of the file that a name stands for.
+    fn file(&self, name: &Name, files: &[&str]) -> Read<usize> {
         let shown = printable(&name.text);
-        let file = match letter(&name.text).filter(|_| !name.is_quoted) {
-            Some(index) if index < files.len() => index,
+        match letter(&name.text).filter(|_| !name.is_quoted) {
+            Some(index) if index < files.len() => Ok(index),
             Some(_) => {
                 let count = match files.len() {
                     1 => "there is only one file, A".to_owned(),
                     count => format!("there are only {count} files"),
                 };
-                return Err(wrong(format!("no file is called {shown}: {count}")));
+                Err(self.wrong(name, format!("no file is called {shown}: {count}")))
             }
             None => {
-                let mut called = (files.iter().enumerate()).filter(|(_, it)| it.name == name.text);
+                let mut called = (files.iter().enumerate()).filter(|(_, it)| **it == name.text);
                 match (called.next(), called.next()) {
-                    (Some((index, _)), None) => index,
+                    (Some((index, _)), None) => Ok(index),
                     (Some(_), Some(_)) => {
-                        return Err(wrong(format!("more than one file is called {shown}")));
+                        Err(self.wrong(name, format!("more than one file is called {shown}")))
                     }
-                    (None, _) => return Err(wrong(format!("no file is called {shown}"))),
+                    (None, _) => Err(self.wrong(name, format!("no file is called {shown}"))),
                 }
             }
-        };
-        let raster = files[file].raster;
+        }
+    }
+
+    fn band(&self, name: &Name, raster: &Raster) -> Read<usize> {
+        let shown = printable(&name.text);
         let band = name.band.unwrap_or(1);
         match raster.info().bands.get(band.wrapping_sub(1)) {
-            None => Err(wrong(format!("{shown} has no band {band}"))),
-            Some(about) if about.is_complex() => Err(wrong(format!(
-                "band {band} of {shown} holds complex numbers, which cannot be computed with"
-            ))),
-            Some(_) => Ok((file, band)),
+            None => Err(self.wrong(name, format!("{shown} has no band {band}"))),
+            Some(about) if about.is_complex() => {
+                let message = format!(
+                    "band {band} of {shown} holds complex numbers, which cannot be computed with"
+                );
+                Err(self.wrong(name, message))
+            }
+            Some(_) => Ok(band),
         }
     }
 }
@@ -906,6 +928,16 @@ mod tests {
         ] {
             assert_eq!(result(formula, &[5.0]), expected, "{formula}");
         }
+    }
+
+    #[test]
+    fn the_files_that_a_formula_uses_are_known_before_they_are_opened() {
+        let files = ["dsm", "photo", "dtm"];
+        let uses = |text: &str| Formula::parse(text).unwrap().uses(&files);
+        assert_eq!(uses("\"dtm@1\" - \"dsm\" + dtm@2").unwrap(), [2, 0]);
+        assert_eq!(uses("B * 2").unwrap(), [1]);
+        let problem = uses("dsm - \"dem@1\"").unwrap_err().to_string();
+        assert_eq!(problem, "at character 7: no file is called dem");
     }
 
     #[test]

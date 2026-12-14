@@ -9,7 +9,7 @@ use geotiffy_core::LayerId;
 use super::measuring::{Kind, Measuring};
 use super::tiles::{Division, Seen};
 use super::view::View;
-use super::{App, EXPORT, background, measuring};
+use super::{ANALYSE, App, EXPORT, background, measuring};
 
 impl App {
     pub(super) fn show_map(&mut self, ui: &mut Ui, frame: Option<&eframe::Frame>) {
@@ -76,10 +76,17 @@ impl App {
         let context = ui.ctx();
         let painter = ui.painter().with_clip_rect(window);
         self.pointer = map.hover_pos().map(|pointer| view.to_map(window, pointer));
-        let is_exporting = self.panels_open[EXPORT] && self.exporting.is_drawing();
         let drawn = match self.analysing.is_drawing() {
             true => Some(&mut self.analysing.drawing),
-            false => is_exporting.then_some(&mut self.exporting.drawing),
+            false => {
+                let makings = [
+                    (EXPORT, &mut self.exporting.making),
+                    (ANALYSE, &mut self.analysing.computing.making),
+                ];
+                (makings.into_iter())
+                    .find(|(panel, making)| self.panels_open[*panel] && making.is_drawing())
+                    .map(|(_, making)| &mut making.drawing)
+            }
         };
         if let Some(drawn) = drawn
             && let Some(drawing) = drawn
@@ -114,19 +121,19 @@ impl App {
         let ruler = self.ruler.as_ref().map(|(_, ruler)| ruler);
         self.measured = (self.measuring.as_ref().zip(ruler))
             .map(|(measuring, ruler)| measuring.measured(ruler, self.pointer));
-        if let (Some(drawing), Some(ruler)) = (&self.exporting.drawing, ruler)
-            && self.panels_open[EXPORT]
-        {
-            let measured = drawing.measured(ruler, self.pointer);
-            let text = measuring::text(drawing.kind, &measured);
-            drawing.draw(&painter, window, view, self.pointer, &text);
-        }
-        if let (Some(line), Some(ruler)) = (self.analysing.line(), ruler)
-            && self.is_analysing()
-        {
-            let measured = line.measured(ruler, self.pointer);
-            let text = measuring::text(line.kind, &measured);
-            line.draw(&painter, window, view, self.pointer, &text);
+        for (drawing, is_open) in [
+            (
+                self.exporting.making.drawing.as_ref(),
+                self.panels_open[EXPORT],
+            ),
+            (self.analysing.area(), self.panels_open[ANALYSE]),
+            (self.analysing.line(), self.is_analysing()),
+        ] {
+            if let (Some(drawing), Some(ruler), true) = (drawing, ruler, is_open) {
+                let measured = drawing.measured(ruler, self.pointer);
+                let text = measuring::text(drawing.kind, &measured);
+                drawing.draw(&painter, window, view, self.pointer, &text);
+            }
         }
         if let Some(place) = self.analysing.marked {
             let at = view.to_window(window, place);
@@ -307,7 +314,7 @@ impl App {
                 .on_hover_text(hint);
             if button.clicked() {
                 self.measuring = (!is_chosen).then(|| Measuring::new(kind));
-                self.exporting.stop_drawing();
+                self.exporting.making.stop_drawing();
                 self.analysing.stop_drawing();
             }
         }
@@ -320,7 +327,8 @@ impl App {
         let is_writing = |saving: &super::Saving| saving.is_writing.load(Ordering::Relaxed);
         if self.moving.is_some()
             || self.saving.as_ref().is_some_and(is_writing)
-            || self.exporting.export.is_some()
+            || self.exporting.making.writing.is_some()
+            || self.analysing.computing.making.writing.is_some()
         {
             ui.spinner();
         }

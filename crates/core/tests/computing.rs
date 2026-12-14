@@ -160,6 +160,57 @@ fn a_difference_is_taken_pixel_by_pixel_and_missing_where_one_is() {
     }
 }
 
+/// So many that several processors share the work.
+#[test]
+fn every_pixel_of_a_large_file_gets_its_own_result() {
+    let (_folder, at) = folder();
+    let (file, width, height) = (at("large.tif"), 500, 400);
+    let numbers: Vec<f64> = (0..width * height).map(|it| it as f64).collect();
+    test_files::write_numbers(&file, (width, height), &numbers);
+    let expected: Vec<f64> = numbers.iter().map(|it| it * 2.0).collect();
+    assert!(values(&computed(&formula("A * 2"), &[&file]).1) == expected);
+    let rows: Vec<Row> = (0..200)
+        .map(|it| {
+            row(
+                f64::from(it) * 1000.0,
+                f64::from(it + 1) * 1000.0,
+                f64::from(it),
+            )
+        })
+        .collect();
+    let expected: Vec<f64> = numbers.iter().map(|it| (it / 1000.0).floor()).collect();
+    assert!(values(&computed(&table(&rows, false), &[&file]).1) == expected);
+}
+
+#[test]
+fn division_by_zero_gives_no_data_also_in_whole_numbers() {
+    let (_folder, at) = folder();
+    let file = at("counts.tif");
+    test_files::write_numbers(&file, (3, 1), &[0_u8, 2, 4]);
+    let options = ConvertOptions {
+        numbers: Some(Numbers::UInt8),
+        ..Default::default()
+    };
+    let (_result, raster) = attempt(&formula("8 / A"), &[&file], &options).unwrap();
+    let values = values(&raster);
+    assert!(values[0].is_nan(), "{values:?}");
+    assert_eq!(values[1..], [4.0, 2.0]);
+}
+
+#[test]
+fn what_a_file_says_about_its_old_values_is_not_said_of_the_new_ones() {
+    let (_folder, at) = folder();
+    let file = at("heights.tif");
+    write_hills(&file, 0.0);
+    test_files::describe(
+        &file,
+        &[("TIFFTAG_IMAGEDESCRIPTION", "heights above the sea")],
+    );
+    let (_result, raster) = computed(&formula("A * 2"), &[&file]);
+    let said = test_files::description(&raster.info().path, "TIFFTAG_IMAGEDESCRIPTION");
+    assert_eq!(said, None);
+}
+
 #[test]
 fn a_formula_works_on_what_the_values_stand_for() {
     let (_folder, at) = folder();
@@ -382,6 +433,18 @@ fn numbers_that_cannot_be_computed_with_are_refused() {
     test_files::write_complex(&complex);
     let error = refusal(&formula("A"), &[&complex], &Default::default());
     assert!(error.contains("complex"), "{error}");
+}
+
+#[test]
+fn complex_numbers_are_refused_with_the_place_in_the_formula() {
+    let (_folder, at) = folder();
+    let file = at("radar.tif");
+    test_files::write_complex(&file);
+    let error = refusal(&formula("2 * radar"), &[&file], &Default::default());
+    assert!(
+        error.contains("at character 5: band 1 of radar holds complex numbers"),
+        "{error}"
+    );
 }
 
 #[test]

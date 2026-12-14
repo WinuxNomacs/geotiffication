@@ -63,7 +63,8 @@ fn is_quiet(app: &App) -> bool {
         && app.saving_files.is_empty()
         && app.fetching_styles.is_empty()
         && app.choosing_polygons.is_none()
-        && app.exporting.is_idle()
+        && app.loading_table.is_none()
+        && app.exporting.making.is_idle()
         && app.analysing.is_idle()
         && !app.identified.as_ref().is_some_and(Identified::is_waiting)
 }
@@ -1209,13 +1210,20 @@ fn open_export(path: &Path) -> Window {
 
 /// Presses the button of the panel, with the file that the user would choose in the dialog.
 fn export(window: &mut Window, result: &Path) {
-    let button = window.get_by_label("Export to a file");
+    make(window, Maker::Export, result);
+}
+
+fn make(window: &mut Window, maker: Maker, result: &Path) {
+    let button = window.get_by_label(match maker {
+        Maker::Export => "Export to a file",
+        Maker::Analysis => "Write to a file",
+    });
     assert!(!button.accesskit_node().is_disabled());
     let context = window.ctx.clone();
-    let order = app(window).export_order().unwrap();
+    let order = app(window).order_for(maker).unwrap();
     let result = result.to_owned();
-    app(window).write_export(order, &context, move || Ok(Some(result)));
-    wait(window, "the export", is_quiet);
+    app(window).write(maker, order, &context, move || Ok(Some(result)));
+    wait(window, "the new file", is_quiet);
 }
 
 fn write_in(window: &mut Window, label: &str, text: &str) {
@@ -1298,9 +1306,9 @@ fn a_rectangle_drawn_on_the_map_is_exported() {
     click_map(&mut window, 0.0, 0.0);
     assert!(app(&mut window).identified.is_some());
     click(&mut window, "Draw again");
-    assert!(app(&mut window).exporting.is_drawing());
+    assert!(app(&mut window).exporting.making.is_drawing());
     click(&mut window, "Measure length");
-    assert!(!app(&mut window).exporting.is_drawing());
+    assert!(!app(&mut window).exporting.making.is_drawing());
     wait(&mut window, "what will be made", is_quiet);
 }
 
@@ -1389,7 +1397,7 @@ fn the_polygons_of_a_file_are_exported() {
     fs::write(&areas, text).unwrap();
     let context = window.ctx.clone();
     let job = Job::start(&context, move || Polygons::load(&areas).map(Some));
-    app(&mut window).choosing_polygons = Some(job);
+    app(&mut window).choosing_polygons = Some((Maker::Export, job));
     wait(&mut window, "the polygons", is_quiet);
     window.get_by_label("areas.geojson");
     window.get_by_label_contains(" pixels of 10, 1 band");
@@ -1431,6 +1439,25 @@ fn bands_can_be_left_out_and_put_in_another_order() {
             .collect()
     };
     assert_eq!(descriptions(&after), descriptions(&before[1..]));
+}
+
+#[test]
+fn a_file_that_gets_other_bands_is_exported_with_them() {
+    let (folder, path) = file(|path| test_files::write(path, "ZSTD"));
+    let mut window = open_export(&path);
+    let photo = folder.path().join("photo.tif");
+    test_files::write_multispectral(&photo);
+    let layer = app(&mut window).map.layers()[0].id();
+    app(&mut window).reader.set_source(layer, None);
+    wait(&mut window, "the file to be closed", |app| {
+        app.reader.closer().close(layer, Duration::ZERO)
+    });
+    fs::rename(&photo, &path).unwrap();
+    click(&mut window, "More for map");
+    click(&mut window, "Reload");
+    wait(&mut window, "what will be made", is_quiet);
+    window.get_by_label("Bands: 5 of 5");
+    window.get_by_label_contains(", 5 bands.");
 }
 
 #[test]
@@ -1540,7 +1567,7 @@ fn layers_are_merged_as_they_cover_each_other_on_the_map() {
     click(&mut window, "Use above");
     wait(&mut window, "what will be made", is_quiet);
     window.get_by_label("Choose at least two layers");
-    assert!(app(&mut window).export_order().is_none());
+    assert!(app(&mut window).order_for(Maker::Export).is_none());
 }
 
 #[test]
@@ -1597,11 +1624,12 @@ fn an_export_that_is_stopped_or_cut_off_by_closing_leaves_no_trace() {
     let before = names(&folder);
     for is_closing in [false, true] {
         let context = window.ctx.clone();
-        let order = app(&mut window).export_order().unwrap();
+        let order = app(&mut window).order_for(Maker::Export).unwrap();
         let result = folder.path().join("result.tif");
-        app(&mut window).write_export(order, &context, move || Ok(Some(result)));
+        app(&mut window).write(Maker::Export, order, &context, move || Ok(Some(result)));
         wait(&mut window, "the first pixels", |app| {
-            (app.exporting.export.as_ref()).is_some_and(|export| export.progress.done() > 0.0)
+            (app.exporting.making.writing.as_ref())
+                .is_some_and(|writing| writing.progress.done() > 0.0)
         });
         match is_closing {
             true => app(&mut window).close(),
@@ -1748,10 +1776,10 @@ fn one_tool_at_a_time_takes_the_clicks_on_the_map() {
     click(&mut window, "More for map");
     click(&mut window, "Export");
     choose(&mut window, "Keep:", "A drawn rectangle");
-    assert!(app(&mut window).exporting.is_drawing());
+    assert!(app(&mut window).exporting.making.is_drawing());
     assert!(!app(&mut window).analysing.is_drawing());
     click(&mut window, "Draw a line");
-    assert!(!app(&mut window).exporting.is_drawing());
+    assert!(!app(&mut window).exporting.making.is_drawing());
     // With its panels closed the line is given up, and clicks ask for values again.
     for panel in ["Analyse", "Chart", "Export"] {
         click(&mut window, &format!("Close the panel {panel}"));
@@ -1838,5 +1866,329 @@ fn a_chart_can_float_and_dock_anywhere() {
             before.width() > 150.0 && before.height() > 60.0,
             "{place}: {before}"
         );
+    }
+}
+
+/// Opens the panel with one of the tools that make a new file.
+fn use_tool(window: &mut Window, layer: &str, tool: &str) {
+    analyse(window, layer);
+    choose(window, "Tool:", tool);
+}
+
+/// Types at the cursor of the formula, which is at its end at first.
+fn type_formula(window: &mut Window, text: &str) {
+    let field = window.get_by_role(egui::Role::MultilineTextInput);
+    field.focus();
+    window.step();
+    window
+        .get_by_role(egui::Role::MultilineTextInput)
+        .type_text(text);
+    window.run_steps(2);
+    wait(window, "what will be made", is_quiet);
+}
+
+fn can_write(window: &Window) -> bool {
+    let button = window.get_by_label("Write to a file");
+    !button.accesskit_node().is_disabled()
+}
+
+/// The stored values of the first band.
+fn stored(path: &Path) -> Vec<f64> {
+    let raster = geotiffy_core::Raster::open(path).unwrap();
+    let (width, height) = (raster.info().width, raster.info().height);
+    let whole = geotiffy_core::Window {
+        x: 0,
+        y: 0,
+        width,
+        height,
+    };
+    raster.read(1, whole, width, height).unwrap()
+}
+
+#[test]
+fn a_formula_over_two_layers_becomes_a_layer() {
+    // 20 above with a hole in the fourth column, 10 below.
+    let (folder, mut window) = open_two_for_export();
+    use_tool(&mut window, "above", "Calculate");
+    window.get_by_label_contains("Type a formula, such as");
+    assert!(!can_write(&window));
+    click(&mut window, "Use the values of above");
+    type_formula(&mut window, " * 2 - ");
+    click(&mut window, "Use the values of below");
+    wait(&mut window, "what will be made", is_quiet);
+    let text = "\"above@1\" * 2 - \"below@1\"";
+    assert_eq!(app(&mut window).analysing.computing.formula(), text);
+    window.get_by_label("30 x 20 pixels of 10, 1 band. 2.4 KB before compression.");
+    let result = folder.path().join("twice.tif");
+    make(&mut window, Maker::Analysis, &result);
+    assert_eq!(layers(&mut window), ["twice", "above", "below"]);
+    window.get_by_label_contains("Wrote ");
+    let values = three_pixels(&result, 1);
+    assert_eq!((values[0], values[2]), (30.0, 30.0));
+    assert!(values[1].is_nan(), "{values:?}");
+    // The new layer comes first, and the formula still means the same ones.
+    let again = folder.path().join("again.tif");
+    make(&mut window, Maker::Analysis, &again);
+    assert_eq!(three_pixels(&again, 1)[0], 30.0);
+}
+
+#[test]
+fn a_mistake_in_a_formula_is_explained_and_nothing_can_be_written() {
+    let (_folder, mut window) = open_two_for_export();
+    use_tool(&mut window, "above", "Calculate");
+    type_formula(&mut window, "above + 2");
+    assert!(can_write(&window));
+    type_formula(&mut window, " +");
+    window.get_by_label_contains("The formula is wrong at character");
+    assert!(!can_write(&window));
+    type_formula(&mut window, " higher");
+    window.get_by_label("The formula is wrong at character 13: no file is called higher.");
+    assert!(!can_write(&window));
+    type_formula(&mut window, "@1 * 0");
+    assert!(!can_write(&window));
+}
+
+#[test]
+fn a_band_that_is_not_there_is_pointed_out() {
+    let (_folder, mut window) = open_two_for_export();
+    use_tool(&mut window, "above", "Calculate");
+    type_formula(&mut window, "above@3");
+    window.get_by_label("the formula is wrong at character 1: above has no band 3");
+    assert!(!can_write(&window));
+}
+
+#[test]
+fn buttons_put_functions_around_the_cursor() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("photo.tif");
+    test_files::write_multispectral(&path);
+    let mut window = open(&[&path]);
+    use_tool(&mut window, "photo", "Calculate");
+    click(&mut window, "Functions");
+    click(&mut window, "max(a, b, ...)");
+    click(&mut window, "Use the values of photo");
+    window.get_by_label_contains("Band 4").click();
+    window.run_steps(4);
+    type_formula(&mut window, ", 2");
+    wait(&mut window, "what will be made", is_quiet);
+    let text = "max(\"photo@4\", 2)";
+    assert_eq!(app(&mut window).analysing.computing.formula(), text);
+    assert!(can_write(&window));
+}
+
+#[test]
+fn layers_with_the_same_name_can_be_told_apart_in_a_formula() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut files = Vec::new();
+    for (index, value) in [7_u8, 5].into_iter().enumerate() {
+        let place = folder.path().join(index.to_string());
+        fs::create_dir(&place).unwrap();
+        files.push(place.join("dem.tif"));
+        test_files::write_numbers(&files[index], (3, 1), &[value; 3]);
+    }
+    let mut window = open(&[&files[0], &files[1]]);
+    // The second file is on top.
+    app(&mut window).panels[ANALYSE].is_open = true;
+    window.run_steps(2);
+    choose(&mut window, "Tool:", "Calculate");
+    click(&mut window, "Use the values of dem (2)");
+    type_formula(&mut window, " - ");
+    click(&mut window, "Use the values of dem");
+    wait(&mut window, "what will be made", is_quiet);
+    let result = folder.path().join("difference.tif");
+    make(&mut window, Maker::Analysis, &result);
+    assert_eq!(stored(&result), [2.0; 3]);
+}
+
+#[test]
+fn a_layer_that_cannot_be_read_does_not_spoil_a_formula_without_it() {
+    let (folder, mut window) = open_two_for_export();
+    use_tool(&mut window, "above", "Calculate");
+    let above = app(&mut window).map.layers()[0].id();
+    app(&mut window).reader.set_source(above, None);
+    wait(&mut window, "the file to be closed", |app| {
+        app.reader.closer().close(above, Duration::ZERO)
+    });
+    fs::remove_file(folder.path().join("above.tif")).unwrap();
+    type_formula(&mut window, "below * 3");
+    let result = folder.path().join("thrice.tif");
+    make(&mut window, Maker::Analysis, &result);
+    assert_eq!(three_pixels(&result, 1), [30.0; 3]);
+    // And one that needs it says why it cannot be done.
+    type_formula(&mut window, " + above");
+    window.get_by_label_contains("above.tif");
+    assert!(!can_write(&window));
+}
+
+#[test]
+fn typed_rows_give_values_new_ones() {
+    let (folder, path) = file(|path| test_files::write_numbers(path, (4, 1), &[5_i16, 10, 15, 99]));
+    let mut window = open(&[&path]);
+    use_tool(&mut window, "map", "Reclassify");
+    window.get_by_label("Row 1 is empty.");
+    assert!(!can_write(&window));
+    write_in(&mut window, "Up to in row 1", "10");
+    write_in(&mut window, "New value in row 1", "1");
+    click(&mut window, "Add a row");
+    // It begins where the last one ends.
+    write_in(&mut window, "Up to in row 2", "2O");
+    window.get_by_label("\"2O\" in row 2 is not a number.");
+    assert!(!can_write(&window));
+    write_in(&mut window, "Up to in row 2", "20");
+    write_in(&mut window, "New value in row 2", "2");
+    let result = folder.path().join("others.tif");
+    make(&mut window, Maker::Analysis, &result);
+    assert_eq!(stored(&result), [1.0, 2.0, 2.0, 99.0]);
+
+    choose(&mut window, "Others:", "Become no data");
+    click(&mut window, "Remove row 2");
+    wait(&mut window, "what will be made", is_quiet);
+    // The result is on top now, and the layer stays chosen.
+    let result = folder.path().join("classes.tif");
+    make(&mut window, Maker::Analysis, &result);
+    assert_eq!(stored(&result)[0], 1.0);
+    assert!(info(&result).has_mask);
+}
+
+#[test]
+fn the_rows_of_a_file_or_of_the_classes_of_a_layer_fill_the_table() {
+    let (folder, path) = file(|path| {
+        test_files::write(path, "ZSTD");
+        test_files::describe_band(path);
+    });
+    let mut window = open(&[&path]);
+    use_tool(&mut window, "map", "Reclassify");
+    let table = folder.path().join("table.csv");
+    fs::write(&table, "from,to,new\n-20,0,1\n0,,2\n").unwrap();
+    let context = window.ctx.clone();
+    let chosen = table.clone();
+    app(&mut window).read_table(&context, move || Ok(vec![chosen]));
+    wait(&mut window, "the table", is_quiet);
+    let rows = app(&mut window).analysing.computing.rows().to_vec();
+    assert_eq!(rows, [["-20", "0", "1"], ["0", "", "2"]]);
+    assert!(can_write(&window));
+
+    // One that makes no sense leaves the table as it is.
+    fs::write(&table, "from,to,new\n-20,zero,1\n").unwrap();
+    let context = window.ctx.clone();
+    app(&mut window).read_table(&context, move || Ok(vec![table]));
+    wait(&mut window, "the answer", is_quiet);
+    window.get_by_label_contains("cannot use the table in");
+    assert_eq!(app(&mut window).analysing.computing.rows(), rows);
+
+    let button = window.get_by_label("Take the classes of the layer");
+    assert!(button.accesskit_node().is_disabled());
+    click(&mut window, "More for map");
+    click(&mut window, "Style");
+    choose(&mut window, "Show as:", "Classes");
+    type_number(&mut window, "Classes:", "2");
+    click(&mut window, "Take the classes of the layer");
+    wait(&mut window, "what will be made", is_quiet);
+    // The middle of 0 to 572.5, in tenths above -20.
+    let rows = app(&mut window).analysing.computing.rows().to_vec();
+    assert_eq!(rows, [["", "8.625", "1"], ["8.625", "", "2"]]);
+}
+
+#[test]
+fn small_patches_are_removed_from_a_layer() {
+    let mut codes = [3_u8; 36];
+    // A patch of two pixels, and one that touches it by a corner.
+    (codes[7], codes[8], codes[15]) = (9, 9, 9);
+    let (folder, path) = file(|path| test_files::write_numbers(path, (6, 6), &codes));
+    let mut window = open(&[&path]);
+    use_tool(&mut window, "map", "Remove small patches");
+    write_in(&mut window, "Keep from:", "two");
+    window.get_by_label("The size from which on patches stay has to be a whole number.");
+    assert!(!can_write(&window));
+    write_in(&mut window, "Keep from:", "3");
+    click(&mut window, "Corners connect pixels too");
+    wait(&mut window, "what will be made", is_quiet);
+    let result = folder.path().join("connected.tif");
+    make(&mut window, Maker::Analysis, &result);
+    assert_eq!(stored(&result), codes.map(f64::from));
+    click(&mut window, "Corners connect pixels too");
+    wait(&mut window, "what will be made", is_quiet);
+    let result = folder.path().join("cleaned.tif");
+    make(&mut window, Maker::Analysis, &result);
+    assert_eq!(stored(&result), [3.0; 36]);
+}
+
+#[test]
+fn a_drawn_area_is_kept_of_what_is_calculated() {
+    let (folder, path) = file(|path| test_files::write(path, "ZSTD"));
+    let mut window = open(&[&path]);
+    use_tool(&mut window, "map", "Calculate");
+    type_formula(&mut window, "map * 2");
+    click(&mut window, "Area, pixels and storage");
+    choose(&mut window, "Keep:", "A drawn rectangle");
+    assert!(app(&mut window).analysing.area().is_some());
+    window.get_by_label("Draw it on the map first");
+    let one = click_map(&mut window, 60.0, 50.0);
+    let other = click_map(&mut window, -40.0, -30.0);
+    wait(&mut window, "what will be made", is_quiet);
+    let result = folder.path().join("result.tif");
+    make(&mut window, Maker::Analysis, &result);
+    let place = info(&result).placement.unwrap();
+    assert!((place.west - other.0).abs() <= 10.0 && (place.east - one.0).abs() <= 10.0);
+    assert!((place.south - one.1).abs() <= 10.0 && (place.north - other.1).abs() <= 10.0);
+
+    // Clicks belong to one drawing at a time, and to none once another tool is chosen.
+    click(&mut window, "Draw again");
+    assert!(app(&mut window).analysing.computing.making.is_drawing());
+    click(&mut window, "More for map");
+    click(&mut window, "Export");
+    let is_drawing = |window: &mut Window| {
+        let app = app(window);
+        let makings = [&app.exporting.making, &app.analysing.computing.making];
+        makings.map(Making::is_drawing)
+    };
+    // Both panels have such a list now.
+    click(&mut window, "Close the panel Analyse");
+    assert_eq!(is_drawing(&mut window), [false, false]);
+    choose(&mut window, "Keep:", "A drawn rectangle");
+    click(&mut window, "More for map");
+    click(&mut window, "Analyse");
+    assert_eq!(is_drawing(&mut window), [true, false]);
+    click(&mut window, "Draw again");
+    assert_eq!(is_drawing(&mut window), [false, true]);
+    click(&mut window, "Close the panel Export");
+    click(&mut window, "Measure length");
+    assert_eq!(is_drawing(&mut window), [false, false]);
+    click(&mut window, "Draw again");
+    choose(&mut window, "Tool:", "Histogram");
+    assert!(!app(&mut window).analysing.computing.making.is_drawing());
+}
+
+#[test]
+fn calculating_neither_replaces_a_shown_file_nor_leaves_half_of_one() {
+    let (folder, path) = file(test_files::write_survey);
+    let mut window = open(&[&path]);
+    let before = fs::read(&path).unwrap();
+    use_tool(&mut window, "map", "Calculate");
+    type_formula(&mut window, "map + 1");
+    make(&mut window, Maker::Analysis, &path);
+    window.get_by_label_contains("is shown as the layer map");
+    assert!(fs::read(&path).unwrap() == before);
+    click(&mut window, "Close");
+    let before = names(&folder);
+    for is_closing in [false, true] {
+        let context = window.ctx.clone();
+        let order = app(&mut window).order_for(Maker::Analysis).unwrap();
+        let result = folder.path().join("result.tif");
+        app(&mut window).write(Maker::Analysis, order, &context, move || Ok(Some(result)));
+        wait(&mut window, "the first pixels", |app| {
+            (app.analysing.computing.making.writing.as_ref())
+                .is_some_and(|writing| writing.progress.done() > 0.0)
+        });
+        match is_closing {
+            true => app(&mut window).close(),
+            false => {
+                window.get_by_label("Calculating from map.tif");
+                click(&mut window, "Stop writing");
+                wait(&mut window, "the end", is_quiet);
+                assert!(app(&mut window).messages.is_empty());
+            }
+        }
+        assert_eq!(names(&folder), before);
     }
 }

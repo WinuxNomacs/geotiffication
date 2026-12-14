@@ -93,14 +93,28 @@ impl Reclassification {
         Ok(Reclassification { rows, keeps_others })
     }
 
-    /// Numbers the classes of a style from 1 on.
-    pub fn rows_of(classes: &Classes) -> Vec<Row> {
-        let limits = classes.limits();
+    /// Numbers the classes of a style from 1 on. A style is about the numbers in the file, and a table about what they stand
+    /// for, so it takes the scale and the offset of the band.
+    pub fn rows_of(classes: &Classes, (scale, offset): (f64, f64)) -> Vec<Row> {
+        let limits: Vec<f64> = (classes.limits().iter())
+            .map(|limit| limit * scale + offset)
+            .collect();
         (0..=limits.len())
             .map(|index| Row {
                 from: index.checked_sub(1).map(|below| limits[below]),
                 to: limits.get(index).copied(),
                 new: Some((index + 1) as f64),
+            })
+            // Such a class holds nothing, but such a row is about one value.
+            .filter(|row| row.from.is_none() || row.from != row.to)
+            .map(|row| match scale < 0.0 {
+                // The lowest number stands for the highest value.
+                true => Row {
+                    from: row.to,
+                    to: row.from,
+                    ..row
+                },
+                false => row,
             })
             .collect()
     }
@@ -277,11 +291,8 @@ pub(crate) struct Lookup {
 }
 
 impl Lookup {
-    /// The new value. It is not a number where there is none.
+    /// The new value. It is not a number where there is none, and where the old one is none.
     pub(crate) fn find(&self, value: f64) -> f64 {
-        if value.is_nan() {
-            return value;
-        }
         let single =
             (self.singles).binary_search_by(|(single, _)| single.total_cmp(&(value + 0.0)));
         if let Ok(index) = single {
@@ -310,6 +321,58 @@ mod tests {
 
     fn lookup(rows: &[Row], keeps_others: bool) -> Lookup {
         (Reclassification::new(rows.to_vec(), keeps_others).unwrap()).lookup(false)
+    }
+
+    #[test]
+    fn a_file_that_is_too_large_for_a_table_is_not_read() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("table.csv");
+        // It would be a table but for its size.
+        let text = format!("1,2{}", "\n".repeat(MOST_BYTES as usize));
+        std::fs::write(&file, text).unwrap();
+        let error = Reclassification::load(&file).unwrap_err().to_string();
+        assert!(error.contains("the file is too large"), "{error}");
+        std::fs::write(&file, "1,2\n").unwrap();
+        assert_eq!(Reclassification::load(&file).unwrap(), [row(1.0, 1.0, 2.0)]);
+    }
+
+    #[test]
+    fn a_missing_value_stays_missing() {
+        let rows = [row(None, 10.0, 1.0), row(20.0, 20.0, 2.0)];
+        assert!(lookup(&rows, true).find(f64::NAN).is_nan());
+    }
+
+    #[test]
+    fn the_classes_of_a_style_are_numbered_in_what_the_values_stand_for() {
+        use crate::classes::Split;
+        use crate::ramps::Ramp;
+        use crate::style::{Channel, Rule};
+
+        let channel = Channel::new(1, Rule::Extremes);
+        let mut classes = Classes::new(channel, Split::Typed, 1, Ramp::Viridis);
+        classes.set_count(3);
+        classes.set_limit(1, 5.0);
+        assert_eq!(classes.limits(), [0.0, 5.0]);
+        let rows = Reclassification::rows_of(&classes, (0.5, 10.0));
+        let expected = [
+            row(None, 10.0, 1.0),
+            row(10.0, 12.5, 2.0),
+            row(12.5, None, 3.0),
+        ];
+        assert_eq!(rows, expected);
+        // Turned around, as depths are.
+        let rows = Reclassification::rows_of(&classes, (-1.0, 0.0));
+        let expected = [
+            row(0.0, None, 1.0),
+            row(-5.0, 0.0, 2.0),
+            row(None, -5.0, 3.0),
+        ];
+        assert_eq!(rows, expected);
+        Reclassification::new(rows, false).unwrap();
+        // Nothing lies in the second class.
+        classes.set_limit(1, 0.0);
+        let rows = Reclassification::rows_of(&classes, (1.0, 0.0));
+        assert_eq!(rows, [row(None, 0.0, 1.0), row(0.0, None, 3.0)]);
     }
 
     #[test]
