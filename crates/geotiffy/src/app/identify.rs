@@ -1,14 +1,9 @@
 //! The values of the layers at a place on the map.
 
-use std::path::PathBuf;
-use std::sync::Arc;
-
 use eframe::egui::{self, Color32, Painter, Rect, Stroke, Ui};
-use geotiffy_core::{
-    BandValue, Crs, LayerData, LayerId, Map, Pixel, PlacedRaster, TemporaryOverviews,
-    convert_points,
-};
+use geotiffy_core::{BandValue, Crs, LayerData, LayerId, Map, Pixel, PlacedRaster, convert_points};
 
+use super::files::LayerFile;
 use super::jobs::Job;
 use super::layers::warning;
 use super::status::{degrees_text, number_text};
@@ -17,8 +12,7 @@ use super::view::View;
 /// A layer to be asked.
 pub struct Asked {
     pub layer: LayerId,
-    pub file: PathBuf,
-    pub overviews: Option<Arc<TemporaryOverviews>>,
+    pub file: LayerFile,
 }
 
 pub type Answer = (LayerId, Result<Option<Pixel>, String>);
@@ -131,7 +125,7 @@ impl Identified {
 }
 
 fn ask(asked: &Asked, place: (f64, f64), map: Option<&Crs>) -> Result<Option<Pixel>, String> {
-    let raster = super::open_raster(&asked.file, asked.overviews.as_deref())?;
+    let (_in_use, raster) = asked.file.open()?;
     PlacedRaster::new(raster, map)
         .and_then(|raster| raster.identify(place))
         .map_err(|error| format!("It cannot be read here: {error}"))

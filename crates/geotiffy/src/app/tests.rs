@@ -481,7 +481,7 @@ fn values_that_cannot_be_read_say_why_beside_those_that_can() {
     test_files::write(&at("gone.tif"), "ZSTD");
     let mut window = open(&[&at("good.tif"), &at("gone.tif")]);
     let gone = app(&mut window).map.layers()[0].id();
-    app(&mut window).shown.get_mut(&gone).unwrap().file = at("nothing.tif");
+    app(&mut window).shown.get_mut(&gone).unwrap().file = LayerFile::new(at("nothing.tif"));
     click_map(&mut window, 0.0, 0.0);
     wait(&mut window, "the values", is_quiet);
     window.get_by_label_contains("cannot open");
@@ -625,7 +625,7 @@ fn the_map_is_saved_as_it_is_seen() {
     assert!(saving::save(&order, &at("heights.tif"), true).is_err());
     fs::rename(at("world.tif"), at("moved.tif")).unwrap_or_default();
     let mut order = order;
-    order.layers[0].file = at("gone.tif");
+    order.layers[0].file = LayerFile::new(at("gone.tif"));
     assert!(saving::save(&order, &at("other.png"), false).is_err());
     assert!(!at("other.png").exists());
 }
@@ -688,7 +688,7 @@ fn type_into(window: &mut Window, field: usize, text: &str) {
 fn colour(window: &mut Window) -> [u8; 4] {
     let order = app(window).order(1.0).unwrap();
     let part = order.layers.last().unwrap();
-    let raster = open_raster(&part.file, None).unwrap();
+    let raster = part.file.open_to_draw().unwrap();
     let raster = geotiffy_core::PlacedRaster::new(raster, order.map.as_ref()).unwrap();
     let (width, height) = (order.width, order.height);
     let drawing = raster.draw(&part.style, order.area, width, height).unwrap();
@@ -859,7 +859,7 @@ fn a_range_that_cannot_be_found_leaves_the_old_one_and_says_why() {
     click(&mut window, "Style");
     let before = range(&mut window, 0);
     let shown = app(&mut window).shown.values_mut().next().unwrap();
-    shown.file = path.with_file_name("gone.tif");
+    shown.file = LayerFile::new(path.with_file_name("gone.tif"));
     choose(&mut window, "Range:", "Lowest to highest");
     assert_eq!(range(&mut window, 0), before);
     window.get_by_label_contains("cannot open");
@@ -1076,7 +1076,7 @@ fn values_that_cannot_be_found_say_why() {
     let (_folder, path) = file(|path| test_files::write(path, "ZSTD"));
     let mut window = open_styled(&path);
     let shown = app(&mut window).shown.values_mut().next().unwrap();
-    shown.file = path.with_file_name("gone.tif");
+    shown.file = LayerFile::new(path.with_file_name("gone.tif"));
     choose(&mut window, "Show as:", "Unique values");
     window.get_by_label_contains("cannot open");
 }
@@ -2388,7 +2388,7 @@ fn save_sums(window: &mut Window, result: &Path) -> String {
     assert!(
         sources
             .iter()
-            .all(|file| rasters.iter().any(|it| it.source.file == *file))
+            .all(|file| rasters.iter().any(|it| it.source.file.path() == *file))
     );
     let chosen = result.to_owned();
     app(window).write_table(*table, sources, &context, move || Ok(Some(chosen)));

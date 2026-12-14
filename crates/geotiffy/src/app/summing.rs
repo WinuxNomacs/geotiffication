@@ -10,11 +10,11 @@ use geotiffy_core::{
     Volumes, ZoneName, Zoned, Zones,
 };
 
+use super::files::InUse;
 use super::jobs::{Job, Progress};
 use super::layers::{Action, PolygonsFor, note, warning};
 use super::making::{Polygons, field};
 use super::measuring::{Kind as Drawing, Measuring, area_text};
-use super::open_raster;
 use super::sources::{Candidate, Pick, Source, conversion};
 use super::status::number_text;
 use super::styling::{band_name, choice};
@@ -210,9 +210,9 @@ impl Subject<'_, '_> {
         band.and_then(|band| band.unit.as_deref())
     }
 
-    fn opener(&self) -> impl FnOnce() -> Result<Raster, String> + Send + use<> {
+    fn opener(&self) -> impl FnOnce() -> Result<(InUse, Raster), String> + Send + use<> {
         let source = self.raster.source.clone();
-        move || open_raster(&source.file, source.overviews.as_deref())
+        move || source.file.open()
     }
 }
 
@@ -326,7 +326,7 @@ impl Summing {
             about.names = Some((subject.raster.layer(), band));
             let open = subject.opener();
             self.start(ui.ctx(), about, move |progress| {
-                let raster = open()?;
+                let (_in_use, raster) = open()?;
                 let counted = raster.count_values(band, &mut |done| progress.report(done));
                 let conversion = conversion(raster.info(), band);
                 let counted = unless_stopped(counted)?;
@@ -508,17 +508,20 @@ impl Summing {
                 about.names = Some((other.raster.layer(), other.band));
                 let (open_zones, of_zones) = (other.opener(), other.band);
                 self.start(ui.ctx(), about, move |progress| {
+                    let (_in_use, zones) = open_zones()?;
                     let zones = Zones::Values {
-                        raster: &open_zones()?,
+                        raster: &zones,
                         band: of_zones,
                     };
-                    let zoned = open()?.zones(band, &zones, &mut |done| progress.report(done));
+                    let (_in_use, raster) = open()?;
+                    let zoned = raster.zones(band, &zones, &mut |done| progress.report(done));
                     Ok(unless_stopped(zoned)?.map(Found::Zones))
                 });
             } else if let Some(shapes) = self.shapes(self.zones, map) {
                 self.start(ui.ctx(), about, move |progress| {
                     let zones = Zones::Outlines(&shapes.outlines()?);
-                    let zoned = open()?.zones(band, &zones, &mut |done| progress.report(done));
+                    let (_in_use, raster) = open()?;
+                    let zoned = raster.zones(band, &zones, &mut |done| progress.report(done));
                     Ok(unless_stopped(zoned)?.map(Found::Zones))
                 });
             }
@@ -587,9 +590,12 @@ impl Summing {
             let other = other.map(|other| (other.opener(), other.band));
             self.start(ui.ctx(), about, move |progress| {
                 let outlines = shapes.map(Shapes::outlines).transpose()?;
-                let other = match other {
-                    Some((open, band)) => Some((open()?, band)),
-                    None => None,
+                let (_in_use, other) = match other {
+                    Some((open, band)) => {
+                        let (in_use, raster) = open()?;
+                        (Some(in_use), Some((raster, band)))
+                    }
+                    None => (None, None),
                 };
                 let base = match (against, &other) {
                     (Against::Rim(rim), _) => Base::Rim(rim),
@@ -599,7 +605,8 @@ impl Summing {
                     },
                     _ => Base::Level(level),
                 };
-                let found = open()?.volumes(band, outlines.as_ref(), &base, &mut |done| {
+                let (_in_use, raster) = open()?;
+                let found = raster.volumes(band, outlines.as_ref(), &base, &mut |done| {
                     progress.report(done)
                 });
                 Ok(unless_stopped(found)?.map(Found::Volumes))
@@ -651,7 +658,11 @@ impl Summing {
         Some(Action::SaveTable {
             table: Box::new(table),
             name: format!("{}-{}.csv", about.name, about.kind.numbers()),
-            sources: about.sources.iter().map(|it| it.file.clone()).collect(),
+            sources: about
+                .sources
+                .iter()
+                .map(|it| it.file.path().to_owned())
+                .collect(),
         })
     }
 }

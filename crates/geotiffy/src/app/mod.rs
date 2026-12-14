@@ -4,6 +4,7 @@ mod canvas;
 mod chart;
 mod computing;
 mod exporting;
+mod files;
 mod identify;
 mod jobs;
 mod layers;
@@ -33,11 +34,12 @@ use std::time::Duration;
 use eframe::egui::{self, Key, Rect, Ui};
 use geotiffy_core::{
     Area, Channel, Crs, LayerData, LayerId, Map, RasterLayer, Reclassification, Row, Ruler,
-    STYLE_SUFFIX, Style, Table, TemporaryOverviews, Within,
+    STYLE_SUFFIX, Style, Table, Within,
 };
 
 use analysing::Analysing;
 use exporting::Exporting;
+use files::LayerFile;
 use identify::{Asked, Identified};
 use jobs::{Build, Built, Job, Opened, Position, Progress};
 use layers::{Action, CrsChoice, PolygonsFor};
@@ -172,9 +174,7 @@ type Fetched = Result<Option<Style>, String>;
 type Moved = (LayerId, Result<Position, String>);
 
 struct Shown {
-    file: PathBuf,
-    /// Overviews that could not be kept beside the file.
-    temporary: Option<Arc<TemporaryOverviews>>,
+    file: LayerFile,
     overviews: Overviews,
     position: Result<Position, String>,
     has_position: bool,
@@ -488,7 +488,9 @@ impl App {
             && let Some(file) = self.waiting.pop_front()
         {
             let (path, map) = (file.clone(), self.map.crs.clone());
-            let job = Job::start(context, move || jobs::open(&path, None, map.as_ref(), None));
+            let job = Job::start(context, move || {
+                jobs::open(&LayerFile::new(path), map.as_ref(), None)
+            });
             self.opening = Some((file, job));
         }
     }
@@ -504,10 +506,7 @@ impl App {
         });
         for (layer, result) in finished {
             match result.unwrap_or_else(|| Err("Opening it stopped unexpectedly".into())) {
-                Ok(opened) => {
-                    let temporary = (self.shown.get(&layer)).and_then(|it| it.temporary.clone());
-                    self.refresh(layer, opened, temporary, context);
-                }
+                Ok(opened) => self.refresh(layer, opened, context),
                 Err(message) => {
                     if let Some(shown) = self.shown.get_mut(&layer) {
                         shown.problem = Some(message);
@@ -521,9 +520,7 @@ impl App {
         if let Some(build) = self.building.take() {
             match build.job.result() {
                 None => self.building = Some(build),
-                Some(Some(Built::Done { overviews, opened })) => {
-                    self.refresh(build.layer, *opened, overviews, context);
-                }
+                Some(Some(Built::Done(opened))) => self.refresh(build.layer, *opened, context),
                 Some(Some(Built::Stopped)) => {
                     self.go_without(build.layer, "building them was stopped".into());
                 }
@@ -598,13 +595,17 @@ impl App {
     /// Adds a file that has been opened as a layer.
     fn add(&mut self, opened: Opened, context: &egui::Context) {
         let (info, style) = (opened.info.clone(), opened.style.clone());
-        let file = info.path.clone();
-        let name = file.file_stem().unwrap_or_default().to_string_lossy();
+        let mut file = opened.file.clone();
+        if let Some(other) = (self.shown.values()).find(|it| it.file.is_same_file(&file)) {
+            file.share_gate(&other.file);
+        }
+        let name = info.path.file_stem().unwrap_or_default();
+        let name = name.to_string_lossy().into_owned();
         let data = LayerData::Raster(Box::new(RasterLayer { info, style }));
         let layer = self.map.add(name, data);
+        let opened = Opened { file, ..opened };
         let shown = Shown {
-            file,
-            temporary: None,
+            file: opened.file.clone(),
             overviews: Overviews::Fine,
             position: opened.position.clone(),
             has_position: true,
@@ -618,17 +619,13 @@ impl App {
         if opened.needs_overviews {
             self.to_build.push_back((layer, false));
         }
-        self.refresh(layer, opened, None, context);
+        self.refresh(layer, opened, context);
     }
 
     /// Shows a layer as its file has just been found to be.
-    fn refresh(
-        &mut self,
-        layer: LayerId,
-        opened: Opened,
-        temporary: Option<Arc<TemporaryOverviews>>,
-        context: &egui::Context,
-    ) {
+    fn refresh(&mut self, layer: LayerId, opened: Opened, context: &egui::Context) {
+        // What was asked for before knows less.
+        self.reloading.retain(|(other, _)| *other != layer);
         if let Some(identified) = &mut self.identified {
             identified.forget(layer);
         }
@@ -649,7 +646,7 @@ impl App {
             .map_or(0, |band| band.block_size.0);
         shown.has_wide_blocks = blocks > WIDE;
         shown.problem = None;
-        shown.overviews = match (&temporary, &shown.overviews) {
+        shown.overviews = match (opened.file.overviews(), &shown.overviews) {
             _ if is_asked => Overviews::Asked,
             (Some(temporary), _) => Overviews::Temporary(temporary.reason.to_string()),
             _ if opened.has_old_overviews => Overviews::Old,
@@ -657,7 +654,7 @@ impl App {
             (None, Overviews::Missing(reason)) => Overviews::Missing(reason.clone()),
             _ => Overviews::Missing("the file has none".into()),
         };
-        shown.temporary = temporary;
+        shown.file = opened.file;
         if let Some(LayerData::Raster(raster)) = self.map.layer_mut(layer).map(|it| &mut it.data) {
             raster.info = opened.info;
             if let Err(error) = raster.style.check(&raster.info) {
@@ -695,12 +692,13 @@ impl App {
         let source = shown.position.is_ok().then(|| Source {
             version: shown.version,
             file: shown.file.clone(),
-            overviews: shown.temporary.clone(),
             style,
             map: self.map.crs.clone(),
             has_wide_blocks: shown.has_wide_blocks,
         });
-        self.reader.set_source(layer, source);
+        // While the file is being replaced it stays closed. Then the layer is read anew.
+        let gate = shown.file.gate().clone();
+        gate.unless_shut(|| self.reader.set_source(layer, source));
     }
 
     fn act(&mut self, action: Action, context: &egui::Context, frame: Option<&eframe::Frame>) {
@@ -764,8 +762,8 @@ impl App {
             Action::LoadStyle(layer) => self.load_style(layer, context, frame),
             Action::FirstStyle(layer) => {
                 if let Some(shown) = self.shown.get(&layer) {
-                    let (file, overviews) = (shown.file.clone(), shown.temporary.clone());
-                    let find = move || jobs::first_style(&file, overviews.as_deref()).map(Some);
+                    let file = shown.file.clone();
+                    let find = move || jobs::first_style(&file).map(Some);
                     self.fetching_styles
                         .push((layer, Job::start(context, find)));
                 }
@@ -778,10 +776,10 @@ impl App {
         let Some(shown) = self.shown.get(&layer) else {
             return;
         };
-        let (file, temporary) = (shown.file.clone(), shown.temporary.clone());
+        let file = shown.file.clone();
         let (map, style) = (self.map.crs.clone(), self.style(layer).cloned());
         let job = Job::start(context, move || {
-            jobs::open(&file, temporary.as_deref(), map.as_ref(), style.as_ref())
+            jobs::open(&file, map.as_ref(), style.as_ref())
         });
         self.reloading.retain(|(other, _)| *other != layer);
         self.reloading.push((layer, job));
@@ -825,14 +823,11 @@ impl App {
             return;
         }
         let layers: Vec<_> = (self.shown.iter())
-            .map(|(layer, shown)| (*layer, shown.file.clone(), shown.temporary.clone()))
+            .map(|(layer, shown)| (*layer, shown.file.clone()))
             .collect();
         let map = crs.clone();
         let place =
-            move |(layer, file, overviews): (LayerId, PathBuf, Option<Arc<TemporaryOverviews>>)| {
-                let position = jobs::place(&file, overviews.as_deref(), Some(&map));
-                (layer, position)
-            };
+            move |(layer, file): (LayerId, LayerFile)| (layer, jobs::place(&file, Some(&map)));
         let job = Job::start(context, move || layers.into_iter().map(place).collect());
         self.moving = Some((crs, job));
     }
@@ -923,7 +918,7 @@ impl App {
             return;
         };
         shown.style_problem = None;
-        let raster = shown.file.clone();
+        let raster = shown.file.path().to_owned();
         let job = Job::start(context, move || {
             let file = Style::beside(&raster);
             match style.save(&file, &[&raster], true) {
@@ -950,7 +945,7 @@ impl App {
         else {
             return;
         };
-        let raster = shown.file.clone();
+        let raster = shown.file.path().to_owned();
         let name = raster.file_stem().unwrap_or_default().to_string_lossy();
         let dialog = style_dialog(frame)
             .set_title("Save the style")
@@ -1073,13 +1068,12 @@ impl App {
             else {
                 continue;
             };
-            let (file, overviews) = (shown.file.clone(), shown.temporary.clone());
-            let map = self.map.crs.clone();
+            let (file, map) = (shown.file.clone(), self.map.crs.clone());
             // Without its place on the map, which not every layer has, when that does not matter.
             let is_seen = |channel: &Channel| channel.within == Within::View;
             let view = view.filter(|_| style.channels().iter().any(is_seen));
             let job = Job::start(context, move || {
-                jobs::find_ranges(&file, overviews.as_deref(), map.as_ref(), &style, view)
+                jobs::find_ranges(&file, map.as_ref(), &style, view)
             });
             self.finding = Some((layer, job));
         }
@@ -1110,7 +1104,6 @@ impl App {
         let layers = self.visible().map(|(layer, shown)| Asked {
             layer: layer.id(),
             file: shown.file.clone(),
-            overviews: shown.temporary.clone(),
         });
         let layers = layers.collect();
         let degrees = (self.ruler.as_ref()).and_then(|(_, ruler)| ruler.longitude_latitude(place));
@@ -1129,7 +1122,6 @@ impl App {
             .filter_map(|(layer, shown)| {
                 Some(saving::Part {
                     file: shown.file.clone(),
-                    overviews: shown.temporary.clone(),
                     style: self.style(layer.id())?.clone(),
                     opacity: layer.opacity,
                 })
@@ -1205,7 +1197,7 @@ impl App {
         let mut order = self.making(maker).order()?;
         let layers = self.map.layers().iter().filter_map(|layer| {
             let shown = self.shown.get(&layer.id())?;
-            Some((layer.name.clone(), shown.file.clone()))
+            Some((layer.name.clone(), shown.file.path().to_owned()))
         });
         order.layers = layers.collect();
         Some(order)
@@ -1411,15 +1403,4 @@ fn style_dialog(frame: Option<&eframe::Frame>) -> rfd::FileDialog {
         Some(frame) => dialog.set_parent(frame),
         None => dialog,
     }
-}
-
-fn open_raster(
-    file: &Path,
-    overviews: Option<&TemporaryOverviews>,
-) -> Result<geotiffy_core::Raster, String> {
-    match overviews {
-        Some(overviews) => geotiffy_core::Raster::open_with(file, overviews),
-        None => geotiffy_core::Raster::open(file),
-    }
-    .map_err(|error| error.to_string())
 }

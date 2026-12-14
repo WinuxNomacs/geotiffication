@@ -8,11 +8,11 @@ use geotiffy_core::{Crs, Finish, Histogram, LayerId, PlacedRaster, Profile, Prof
 
 use super::chart::{self, Line, MOST_LINES};
 use super::computing::{Chosen, Computing};
+use super::files::InUse;
 use super::jobs::Job;
 use super::layers::{Action, note, warning};
 use super::making::Around;
 use super::measuring::{Kind, Measuring, length_text};
-use super::open_raster;
 use super::sources::{Candidate, Pick, Source, conversion};
 use super::styling::{band_name, choice};
 use super::summing::{self, Subject, Summing};
@@ -117,7 +117,7 @@ impl Question {
                 band,
                 finish,
             } => {
-                let raster = open_raster(&source.file, source.overviews.as_deref())?;
+                let (_in_use, raster) = source.file.open()?;
                 let conversion = conversion(raster.info(), band);
                 (raster.quick_histogram(band, &finish))
                     .map(|it| Answer::Histogram(it.map(|it| it.converted(conversion))))
@@ -125,15 +125,16 @@ impl Question {
             }
             Question::Profile { line, map, sources } => {
                 let open = |source: &Source| {
-                    let raster = open_raster(&source.file, source.overviews.as_deref())?;
-                    PlacedRaster::new(raster, map.as_ref()).map_err(|error| error.to_string())
+                    let (in_use, raster) = source.file.open()?;
+                    let raster = PlacedRaster::new(raster, map.as_ref());
+                    Ok((raster.map_err(|error| error.to_string())?, in_use))
                 };
                 let rasters: Vec<_> = (sources.iter())
                     .map(|(source, band)| (source.layer, *band, open(source)))
                     .collect();
                 let sizes = (rasters.iter())
                     .filter_map(|(_, _, raster)| raster.as_ref().ok())
-                    .map(PlacedRaster::pixel_size);
+                    .map(|(raster, _)| raster.pixel_size());
                 let finest = sizes.fold(f64::INFINITY, f64::min);
                 // When none can be opened, each says why.
                 let step = if finest.is_finite() { finest } else { f64::MAX };
@@ -142,12 +143,14 @@ impl Question {
                     .or_else(|_| Ruler::new(None))
                     .and_then(|ruler| Profile::along(&line, &ruler, step))
                     .map_err(|error| error.to_string())?;
-                let read = |(layer, band, raster): (_, _, Result<PlacedRaster, String>)| {
-                    let values = raster.and_then(|raster| {
-                        (raster.values_along(&profile, band)).map_err(|error| error.to_string())
-                    });
-                    (layer, values)
-                };
+                let read =
+                    |(layer, band, raster): (_, _, Result<(PlacedRaster, InUse), String>)| {
+                        let values = raster.and_then(|opened| {
+                            let values = opened.0.values_along(&profile, band);
+                            values.map_err(|error| error.to_string())
+                        });
+                        (layer, values)
+                    };
                 let values = rasters.into_iter().map(read).collect();
                 Ok(Answer::Profile(profile, values))
             }
@@ -516,9 +519,10 @@ impl Analysing {
             }
         };
         let sources = match question {
-            Question::Histogram { source, .. } => vec![source.file.clone()],
+            Question::Histogram { source, .. } => vec![source.file.path().to_owned()],
             Question::Profile { sources, .. } => {
-                sources.iter().map(|(it, _)| it.file.clone()).collect()
+                let files = sources.iter().map(|(it, _)| it.file.path().to_owned());
+                files.collect()
             }
         };
         Some(Action::SaveTable {

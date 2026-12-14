@@ -3,14 +3,15 @@
 use std::collections::HashSet;
 use std::collections::hash_map::{Entry, HashMap};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
-use geotiffy_core::{Area, Crs, LayerId, Picture, PlacedRaster, Style, TemporaryOverviews};
+use geotiffy_core::{Area, Crs, LayerId, Picture, PlacedRaster, Style};
+
+use super::files::LayerFile;
 
 /// The side of a tile, in pixels.
 pub const TILE: usize = 512;
@@ -49,8 +50,7 @@ pub struct Version {
 /// How to read and draw a layer.
 pub struct Source {
     pub version: Version,
-    pub file: PathBuf,
-    pub overviews: Option<Arc<TemporaryOverviews>>,
+    pub file: LayerFile,
     pub style: Style,
     pub map: Option<Crs>,
     /// The file is stored in wide blocks, such as whole rows. Each is decoded whole, so neighbours are drawn together.
@@ -198,6 +198,8 @@ struct Open {
     /// As in [`Version`].
     file: u64,
     raster: PlacedRaster,
+    /// Goes after the raster, since temporary files go with it.
+    _opened: LayerFile,
 }
 
 type Draw =
@@ -351,11 +353,15 @@ fn draw(
 ) -> Result<Vec<Picture>, String> {
     let layer = tiles[0].key.layer;
     if let Entry::Vacant(place) = open.entry(layer) {
-        let raster = super::open_raster(&source.file, source.overviews.as_deref())?;
+        let raster = source.file.open_to_draw()?;
         let raster =
             PlacedRaster::new(raster, source.map.as_ref()).map_err(|error| error.to_string())?;
         let file = source.version.file;
-        place.insert(Open { file, raster });
+        place.insert(Open {
+            file,
+            raster,
+            _opened: source.file.clone(),
+        });
     }
     let raster = &open[&layer].raster;
     let area = tiles
@@ -414,8 +420,7 @@ mod tests {
         let source = Source {
             version: Version { file: 1, style: 1 },
             style: raster.first_style().unwrap(),
-            file,
-            overviews: None,
+            file: LayerFile::new(file),
             map: None,
             has_wide_blocks: false,
         };
@@ -451,8 +456,7 @@ mod tests {
         let source = Arc::new(Source {
             version: Version { file: 1, style: 1 },
             style: raster.first_style().unwrap(),
-            file,
-            overviews: None,
+            file: LayerFile::new(file),
             map: None,
             has_wide_blocks: true,
         });
