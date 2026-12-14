@@ -10,7 +10,7 @@ class I(c.Structure): _fields_=[("w",c.c_int),("h",c.c_int),("xo",c.c_int),("f",
 X.XGetImage.argtypes=[V,L,c.c_int,c.c_int,c.c_uint,c.c_uint,L,c.c_int]; X.XGetImage.restype=c.POINTER(I)
 def walk(w):
     n=c.c_char_p(); X.XFetchName(d,w,c.byref(n))
-    if n.value==b"geotiffication": return w
+    if n.value==b"geotiffy": return w
     r,p,k,m=L(),L(),c.POINTER(L)(),c.c_uint()
     X.XQueryTree(d,w,c.byref(r),c.byref(p),c.byref(k),c.byref(m))
     for i in range(m.value):

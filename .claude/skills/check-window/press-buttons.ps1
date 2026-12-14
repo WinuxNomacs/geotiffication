@@ -38,9 +38,9 @@ public static class Shot {
 '@
 [Shot]::SetProcessDPIAware() | Out-Null
 $A=[Windows.Automation.AutomationElement]; $T=[Windows.Automation.TreeScope]
-$p=Start-Process (Join-Path $PWD 'target\release\geotiffication.exe') -ArgumentList "`"$File`"" -PassThru; $null=$p.Handle
+$p=Start-Process (Join-Path $PWD 'target\release\geotiffy.exe') -ArgumentList "`"$File`"" -PassThru; $null=$p.Handle
 $clock=[Diagnostics.Stopwatch]::StartNew()
-while($p.MainWindowTitle -ne 'geotiffication' -and $clock.ElapsedMilliseconds -lt 15000){Start-Sleep -Milliseconds 25;$p.Refresh()}
+while($p.MainWindowTitle -ne 'geotiffy' -and $clock.ElapsedMilliseconds -lt 15000){Start-Sleep -Milliseconds 25;$p.Refresh()}
 "window after $($clock.ElapsedMilliseconds) ms"
 $h=$p.MainWindowHandle; $w=$A::FromHandle($h)
 function Find($n){ $c=New-Object Windows.Automation.PropertyCondition($A::NameProperty,$n); for($i=0;$i -lt 40;$i++){ $e=$w.FindFirst($T::Descendants,$c); if($e){return $e}; Start-Sleep -Milliseconds 100 }; throw "not found: $n" }

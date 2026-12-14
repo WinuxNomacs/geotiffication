@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use eframe::egui::{self, Ui};
-use geotiffication_core::{
+use geotiffy_core::{
     Area, Compression, ConvertOptions, Crs, Cut, Fit, Joining, LayerData, LayerId, Layout, Map,
     Numbers, Outlook, Range, Raster, RasterInfo, Resampling, Shape, convert, join, preview,
     preview_joined,
@@ -413,7 +413,7 @@ impl Order {
     }
 }
 
-fn open_all(files: &[PathBuf]) -> geotiffication_core::Result<Vec<Raster>> {
+fn open_all(files: &[PathBuf]) -> geotiffy_core::Result<Vec<Raster>> {
     files.iter().map(Raster::open).collect()
 }
 

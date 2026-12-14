@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use eframe::egui::{self, Color32, Painter, Pos2, Rect, Stroke, TextureHandle, pos2};
-use geotiffication_core::{Area, LayerId};
+use geotiffy_core::{Area, LayerId};
 
 use super::reader::{Drawn, TILE, TileKey, Version, Wanted};
 use super::view::View;
@@ -376,7 +376,7 @@ mod tests {
     /// Otherwise nothing would change while the user drags a slider, and a slow thread could bring back an old style.
     #[test]
     fn a_tile_is_replaced_by_one_in_a_newer_style_only() {
-        use geotiffication_core::{LayerData, Map, Picture, Raster, RasterLayer};
+        use geotiffy_core::{LayerData, Map, Picture, Raster, RasterLayer};
 
         let folder = tempfile::tempdir().unwrap();
         let file = folder.path().join("map.tif");

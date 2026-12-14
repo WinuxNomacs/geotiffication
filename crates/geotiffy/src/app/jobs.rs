@@ -10,7 +10,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
-use geotiffication_core::{
+use geotiffy_core::{
     Area, Crs, LayerId, OnProgress, PlacedRaster, Raster, RasterInfo, Style, TemporaryOverviews,
 };
 
@@ -266,7 +266,7 @@ fn build(
     layer: LayerId,
     closer: &Closer,
     on_progress: OnProgress,
-) -> geotiffication_core::Result<Option<TemporaryOverviews>> {
+) -> geotiffy_core::Result<Option<TemporaryOverviews>> {
     let raster = Raster::open(file)?;
     let new = raster.build_overviews(replace, on_progress)?;
     drop(raster);

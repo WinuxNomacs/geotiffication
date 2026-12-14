@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use geotiffication_core::{
+use geotiffy_core::{
     Area, Crs, Drawn, PlacedRaster, STYLE_SUFFIX, Style, TemporaryOverviews, draw_map,
 };
 

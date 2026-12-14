@@ -1,4 +1,4 @@
-# geotiffication
+# geotiffy
 
 View, edit and analyse GeoTIFF files, and read PNG, JPEG, ERDAS Imagine and ASCII grid files, from one self-contained program: a native desktop app, a command line for
 automation, and an SDK for Rust and then Python, all on the same engine.
@@ -8,16 +8,16 @@ convert, merge and draw rasters from the command line, and show several on a map
 [upcoming-changes.md](upcoming-changes.md).
 
 ```
-geotiffication elevation.tif                 # shows it in a window
-geotiffication info elevation.tif            # size, bands, coordinate system and position
-geotiffication stats elevation.tif           # lowest, highest and mean value of each band
-geotiffication validate elevation.tif        # finds damaged parts
-geotiffication convert elevation.tif cloud.tif --layout cog
-geotiffication convert elevation.tif part.tif --polygons area.geojson --crs 3857
-geotiffication merge west.tif east.tif both.tif   # later files lie over earlier ones
-geotiffication stack red.tif green.tif blue.tif colour.tif
-geotiffication fill elevation.tif whole.tif --distance 20
-geotiffication picture elevation.tif elevation.png
+geotiffy elevation.tif                 # shows it in a window
+geotiffy info elevation.tif            # size, bands, coordinate system and position
+geotiffy stats elevation.tif           # lowest, highest and mean value of each band
+geotiffy validate elevation.tif        # finds damaged parts
+geotiffy convert elevation.tif cloud.tif --layout cog
+geotiffy convert elevation.tif part.tif --polygons area.geojson --crs 3857
+geotiffy merge west.tif east.tif both.tif   # later files lie over earlier ones
+geotiffy stack red.tif green.tif blue.tif colour.tif
+geotiffy fill elevation.tif whole.tif --distance 20
+geotiffy picture elevation.tif elevation.png
 ```
 
 [docs/command-line.md](docs/command-line.md) describes the commands, their JSON output and the exit codes.

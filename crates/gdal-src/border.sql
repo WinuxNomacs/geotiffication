@@ -1,5 +1,5 @@
 
--- geotiffication: which country's grid is used for NAD27 near the borders of the USA.
+-- geotiffy: which country's grid is used for NAD27 near the borders of the USA.
 --
 -- PROJ chooses a method by the rectangle around its area and the accuracy it is said to have. The rectangle around Canada
 -- reaches down to 40 degrees north and the one around Cuba up to Florida, and both methods are said to be better than

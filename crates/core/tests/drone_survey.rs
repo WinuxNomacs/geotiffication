@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use geotiffication_core::{Raster, Window};
+use geotiffy_core::{Raster, Window};
 
 const SIDE: usize = 512;
 /// Positions in metres and pixel sizes: far below the 5 cm pixels.

@@ -1,7 +1,7 @@
 use std::error::Error;
 use std::path::Path;
 
-use geotiffication_core::Raster;
+use geotiffy_core::Raster;
 
 use crate::progress::Progress;
 

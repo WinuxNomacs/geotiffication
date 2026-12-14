@@ -1,7 +1,7 @@
 //! The panel to choose the style of a layer in.
 
 use eframe::egui::{self, ComboBox, DragValue, Key, RichText, Ui, vec2};
-use geotiffication_core::{
+use geotiffy_core::{
     BandInfo, Channel, Classes, Colours, Finish, LayerData, LayerId, Light, MOST_CLASSES,
     MOST_HIDDEN, Map, Purpose, Ramp, Range, RasterInfo, RasterLayer, Rule, Smoothing, Split, Style,
     UniqueValues, Within,

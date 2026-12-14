@@ -3,7 +3,7 @@ use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use geotiffication_core::{PlacedRaster, Raster, Window};
+use geotiffy_core::{PlacedRaster, Raster, Window};
 use tempfile::TempDir;
 
 fn folder_with(write: impl FnOnce(&Path)) -> (TempDir, PathBuf) {

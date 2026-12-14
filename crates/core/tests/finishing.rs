@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use geotiffication_core::{
+use geotiffy_core::{
     Area, Channel, Colours, Drawing, Light, PlacedRaster, Range, Raster, Rule, Smoothing, Style,
     UniqueValues,
 };
@@ -164,9 +164,9 @@ fn a_saved_style_that_cannot_be_used_says_why() {
     let beside = Style::beside(&path);
     let problem = || raster.saved_style().unwrap().unwrap_err().to_string();
 
-    fs::write(&beside, "{\"geotiffication_style\": 1, \"show\"").unwrap();
+    fs::write(&beside, "{\"geotiffy_style\": 1, \"show\"").unwrap();
     assert!(problem().contains("damaged"), "{}", problem());
-    fs::write(&beside, "{\"geotiffication_style\": 99}").unwrap();
+    fs::write(&beside, "{\"geotiffy_style\": 99}").unwrap();
     assert!(problem().contains("later version"), "{}", problem());
     let huge = fs::File::create(&beside).unwrap();
     huge.set_len(1 << 40)

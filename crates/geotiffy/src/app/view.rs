@@ -1,5 +1,5 @@
 use eframe::egui::{Pos2, Rect, Vec2, pos2};
-use geotiffication_core::{Area, Crs, convert_points};
+use geotiffy_core::{Area, Crs, convert_points};
 
 /// The part of the map in the window: what lies in the middle, and how large it is.
 #[derive(Debug, Clone, Copy, PartialEq)]

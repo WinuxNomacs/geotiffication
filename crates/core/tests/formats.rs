@@ -4,7 +4,7 @@ use std::fs;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
-use geotiffication_core::{ConvertOptions, Raster, Window, convert};
+use geotiffy_core::{ConvertOptions, Raster, Window, convert};
 use tempfile::TempDir;
 
 /// The name GDAL has for each kind, ours, the ending of its file, and the options to write it with.

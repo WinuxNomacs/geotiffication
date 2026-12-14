@@ -1475,13 +1475,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "geotiffication"
+name = "geotiffy"
 version = "0.1.0"
 dependencies = [
  "clap",
  "eframe",
  "egui_kittest",
- "geotiffication-core",
+ "geotiffy-core",
  "libc",
  "log",
  "rfd",
@@ -1492,7 +1492,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "geotiffication-core"
+name = "geotiffy-core"
 version = "0.1.0"
 dependencies = [
  "flate2",

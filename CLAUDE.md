@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-geotiffication: one cross-platform program to view, edit and analyse GeoTIFF files, as a native desktop app, a CLI
+geotiffy: one cross-platform program to view, edit and analyse GeoTIFF files, as a native desktop app, a CLI
 and an SDK (Rust, then Python). Windows and Linux come first, then macOS.
 
 Stack: Rust, with GDAL and PROJ linked statically, and egui for the app.
@@ -30,8 +30,8 @@ without a time limit, so that it is not cut off.
 Linux builds and tests run in a container of the oldest supported system, from PowerShell or bash at the repo root:
 
 ```
-docker build -t geotiffication-build:el9 docker/build-el9
-docker run --rm -v "${PWD}:/src:ro" -v geotiffication-cargo-el9:/cache geotiffication-build:el9 cargo nextest run --release --locked
+docker build -t geotiffy-build:el9 docker/build-el9
+docker run --rm -v "${PWD}:/src:ro" -v geotiffy-cargo-el9:/cache geotiffy-build:el9 cargo nextest run --release --locked
 ```
 
 After a change to the app, use the `check-window` skill: the tests draw without a real window and miss driver crashes.
@@ -40,7 +40,7 @@ After a change to the app, use the `check-window` skill: the tests draw without 
 
 - `crates/core`: the engine. No GDAL types in its public API. Long work reports through `job.rs`, and every file is
   written through `new_file.rs`.
-- `crates/geotiffication`: the program: command line (`main.rs` and a file for each command) and window (`app/`).
+- `crates/geotiffy`: the program: command line (`main.rs` and a file for each command) and window (`app/`).
 - `docs/command-line.md`: the commands. Scripts depend on its JSON names and exit codes, so change them with care.
 - `crates/gdal-src`: builds the official releases of GDAL and PROJ, with datum grids and a newer libpng inside, and replaces the
   crates.io package of that name. To update one, change its version and checksum in `downloads.rs`. `border.rs` changes two grids and

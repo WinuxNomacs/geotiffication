@@ -2,7 +2,7 @@
 //!
 //! The expected positions come from pyproj 3.8.0 (PROJ 9.8.1) with the files of PROJ-data 1.25.0.
 
-use geotiffication_core::{Crs, accuracy, transform_point};
+use geotiffy_core::{Crs, accuracy, transform_point};
 
 const WGS_84: u32 = 4326;
 const NAD27: u32 = 4267;
@@ -16,7 +16,7 @@ fn assert_near(name: &str, (x, y): (f64, f64), expected: (f64, f64)) {
     assert!(off < 0.01, "{name}: {off} m off, at {x}, {y}");
 }
 
-fn accuracy_at(from: u32, to: u32, place: (f64, f64)) -> geotiffication_core::Accuracy {
+fn accuracy_at(from: u32, to: u32, place: (f64, f64)) -> geotiffy_core::Accuracy {
     let crs = |code| Crs::from_epsg(code).unwrap();
     accuracy(&crs(from), &crs(to), place).unwrap()
 }

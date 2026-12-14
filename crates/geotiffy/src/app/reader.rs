@@ -10,7 +10,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
-use geotiffication_core::{Area, Crs, LayerId, Picture, PlacedRaster, Style, TemporaryOverviews};
+use geotiffy_core::{Area, Crs, LayerId, Picture, PlacedRaster, Style, TemporaryOverviews};
 
 /// The side of a tile, in pixels.
 pub const TILE: usize = 512;
@@ -389,7 +389,7 @@ fn draw(
 
 #[cfg(test)]
 mod tests {
-    use geotiffication_core::{LayerData, Map, Raster, RasterLayer};
+    use geotiffy_core::{LayerData, Map, Raster, RasterLayer};
 
     use super::*;
 

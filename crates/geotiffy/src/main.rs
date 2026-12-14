@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use geotiffication_core::{Joining, Raster};
+use geotiffy_core::{Joining, Raster};
 
 /// View, edit and analyse GeoTIFF files. Also reads PNG, JPEG, ERDAS Imagine and ASCII grid files.
 ///
@@ -101,7 +101,7 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(error)
             if error
-                .downcast_ref::<geotiffication_core::Error>()
+                .downcast_ref::<geotiffy_core::Error>()
                 .is_some_and(|error| error.is_cancelled()) =>
         {
             eprintln!("stopped");
@@ -124,7 +124,7 @@ fn version() -> String {
     format!(
         "{} (GDAL {})",
         env!("CARGO_PKG_VERSION"),
-        geotiffication_core::engine_version()
+        geotiffy_core::engine_version()
     )
 }
 
@@ -133,7 +133,7 @@ mod tests {
     use super::*;
 
     fn parse(arguments: &[&str]) -> Result<Arguments, clap::Error> {
-        Arguments::try_parse_from(["geotiffication"].iter().chain(arguments))
+        Arguments::try_parse_from(["geotiffy"].iter().chain(arguments))
     }
 
     #[test]

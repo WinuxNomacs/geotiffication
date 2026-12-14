@@ -97,12 +97,10 @@ fn parse(text: &[u8]) -> Result<Style> {
         Error::new(format!("it is damaged: {}", printable(&error.to_string())))
     };
     let header: Header = serde_json::from_slice(text).map_err(damaged)?;
-    match header.geotiffication_style {
-        None => return Err(Error::new("it is not a style made by geotiffication")),
+    match header.geotiffy_style {
+        None => return Err(Error::new("it is not a style made by geotiffy")),
         Some(version) if version > VERSION => {
-            return Err(Error::new(
-                "it was made by a later version of geotiffication",
-            ));
+            return Err(Error::new("it was made by a later version of geotiffy"));
         }
         Some(_) => {}
     }
@@ -115,13 +113,16 @@ fn parse(text: &[u8]) -> Result<Style> {
 /// Read first, since a later version may say the rest in another way.
 #[derive(Deserialize)]
 struct Header {
-    geotiffication_style: Option<u32>,
+    #[serde(alias = "geotiffication_style")]
+    geotiffy_style: Option<u32>,
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Document {
-    geotiffication_style: u32,
+    /// The other name is from before the program was renamed.
+    #[serde(alias = "geotiffication_style")]
+    geotiffy_style: u32,
     show: Show,
     #[serde(default)]
     finish: Finishing,
@@ -317,7 +318,7 @@ impl Document {
             Colours::Palette { band, .. } => Show::Palette { band: *band },
         };
         Document {
-            geotiffication_style: VERSION,
+            geotiffy_style: VERSION,
             show,
             finish: Finishing::of(&style.finish),
         }
@@ -614,21 +615,36 @@ mod tests {
     #[test]
     fn a_file_that_is_no_style_says_what_is_wrong() {
         assert!(problem("").starts_with("it is damaged"));
-        assert!(problem("{\"geotiffication_style\": 1, \"sh").starts_with("it is damaged"));
+        assert!(problem("{\"geotiffy_style\": 1, \"sh").starts_with("it is damaged"));
         assert!(problem("[[[[").starts_with("it is damaged"));
         assert!(problem("{\"type\": \"FeatureCollection\"}").contains("not a style"));
         // Whatever it holds, it is not called damaged.
-        let later = problem("{\"geotiffication_style\": 2, \"show\": {\"hologram\": 1}}");
+        let later = problem("{\"geotiffy_style\": 2, \"show\": {\"hologram\": 1}}");
         assert!(later.contains("later version"), "{later}");
-        let unknown = format!("{{\"geotiffication_style\": 1, \"shade\": 1, {RELIEF}}}");
+        let unknown = format!("{{\"geotiffy_style\": 1, \"shade\": 1, {RELIEF}}}");
         assert!(problem(&unknown).contains("shade"));
         assert!(parse(&vec![b'['; 100_000]).is_err());
     }
 
     #[test]
+    fn a_style_from_before_the_program_was_renamed_can_still_be_read() {
+        let named = |mark: &str, version: u32| {
+            parse(format!("{{\"{mark}\": {version}, {RELIEF}}}").as_bytes())
+        };
+        let old = named("geotiffication_style", 1).unwrap();
+        let new = named("geotiffy_style", 1).unwrap();
+        assert_eq!(old.colours, new.colours);
+        assert_eq!(old.finish, new.finish);
+        let later = named("geotiffication_style", 2).unwrap_err().to_string();
+        assert!(later.contains("later version"), "{later}");
+        let written = serde_json::to_string(&Document::of(&old)).unwrap();
+        assert!(written.starts_with("{\"geotiffy_style\":1,"), "{written}");
+    }
+
+    #[test]
     fn numbers_that_make_no_sense_are_refused() {
         let style = |show: &str| {
-            let text = format!("{{\"geotiffication_style\": 1, \"show\": {show}}}");
+            let text = format!("{{\"geotiffy_style\": 1, \"show\": {show}}}");
             parse(text.as_bytes())
         };
         let band = |rest: &str| {
@@ -679,8 +695,7 @@ mod tests {
 
         let light = "{\"relief\": {\"band\": 1, \"light\": {\"direction\": 0, \"height\": 0, \"exaggeration\": 1}}}";
         assert!(style(light).is_err());
-        let finish =
-            format!("{{\"geotiffication_style\": 1, {RELIEF}, \"finish\": {{\"gamma\": 0}}}}");
+        let finish = format!("{{\"geotiffy_style\": 1, {RELIEF}, \"finish\": {{\"gamma\": 0}}}}");
         assert!(problem(&finish).contains("make no sense"));
     }
 }

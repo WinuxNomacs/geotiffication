@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use eframe::egui::{self, Color32, DragAndDrop, Id, RichText, Ui};
-use geotiffication_core::{Crs, LayerData, LayerId, Map, RasterInfo, Style};
+use geotiffy_core::{Crs, LayerData, LayerId, Map, RasterInfo, Style};
 
 use super::jobs::Build;
 use super::panels::name;

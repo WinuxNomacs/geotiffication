@@ -4,7 +4,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use eframe::egui::{self, Id, Key, Rect, RichText, Ui, vec2};
-use geotiffication_core::LayerId;
+use geotiffy_core::LayerId;
 
 use super::measuring::{Kind, Measuring};
 use super::tiles::{Division, Seen};

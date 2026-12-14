@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use geotiffication_core::{
+use geotiffy_core::{
     Area, Channel, Classes, Colours, Drawing, PlacedRaster, Ramp, Raster, Rule, Split, Style,
     UniqueValues, Within,
 };

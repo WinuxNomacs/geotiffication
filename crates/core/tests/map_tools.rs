@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use geotiffication_core::{Area, Crs, Drawn, Number, PlacedRaster, Raster, Ruler, draw_map};
+use geotiffy_core::{Area, Crs, Drawn, Number, PlacedRaster, Raster, Ruler, draw_map};
 use tempfile::TempDir;
 use test_files::{HEIGHT, Hiding, WIDTH, value};
 
@@ -127,7 +127,7 @@ fn a_place_is_taken_back_to_the_pixel_that_is_shown_there() {
         assert_eq!(at(&own, beside), None);
     }
     // The middle of pixel 123, 99 in longitude and latitude.
-    let (x, y) = geotiffication_core::transform_point(32631, 4326, 501_235.0, 4_982_005.0).unwrap();
+    let (x, y) = geotiffy_core::transform_point(32631, 4326, 501_235.0, 4_982_005.0).unwrap();
     assert_eq!(at(&placed(&path, Some(4326)), (x, y)), expected(123, 99));
 }
 
@@ -255,7 +255,7 @@ fn a_picture_of_the_map_holds_its_layers_and_is_see_through_elsewhere() {
         style: &styles[1],
         opacity,
     };
-    let pixel = |picture: &geotiffication_core::Picture, x: usize| {
+    let pixel = |picture: &geotiffy_core::Picture, x: usize| {
         let start = (10 * picture.width + x) * 4;
         <[u8; 4]>::try_from(&picture.rgba[start..start + 4]).unwrap()
     };
