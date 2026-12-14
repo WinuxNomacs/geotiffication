@@ -182,14 +182,30 @@ fn damaged_files_do_not_crash() {
                 };
             }
             fs::write(&damaged, &bytes).unwrap();
-            if read_all(&damaged).is_err() {
+            if let Err(damage) = read_all(&damaged) {
                 noticed += 1;
                 if let Ok(raster) = Raster::open(&damaged) {
                     let outcome = convert(&raster, &result, &Default::default(), &mut go_on);
-                    assert!(outcome.is_err() && !result.exists(), "{}", file.display());
+                    assert!(outcome.is_err(), "{}: {damage}", file.display());
+                    assert!(!result.exists());
                 }
             }
         }
         assert!(noticed > 0, "{}", file.display());
     }
+}
+
+/// Large ones keep their pixels in a second file.
+#[test]
+fn an_imagine_file_whose_pixels_are_cut_short_is_an_error_and_not_zeros() {
+    let folder = tempfile::tempdir().unwrap();
+    let [source, large, pixels] =
+        ["source.tif", "large.img", "large.ige"].map(|name| folder.path().join(name));
+    test_files::write_bytes(&source, (300, 200, 1), (500_000.0, 4_983_000.0), 2.0, level);
+    test_files::write_as(&source, "HFA", &["USE_SPILL=YES"], &large);
+    assert_eq!(read_all(&large), Ok(()));
+    let whole = fs::read(&pixels).unwrap();
+    fs::write(&pixels, &whole[..whole.len() / 2]).unwrap();
+    let damage = read_all(&large).unwrap_err();
+    assert!(damage.contains("ends inside a block"), "{damage}");
 }

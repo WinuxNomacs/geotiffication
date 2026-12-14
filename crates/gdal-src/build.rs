@@ -34,7 +34,7 @@ fn main() {
     let gdal = out.join(format!("gdal-{}", downloads::GDAL_VERSION));
 
     renew_png(&out, &gdal);
-    stop_at_damage(&gdal);
+    repair_readers(&gdal);
 
     let system = required_env("CARGO_CFG_TARGET_OS");
     let msvc = required_env("CARGO_CFG_TARGET_ENV") == "msvc";
@@ -118,20 +118,87 @@ fn main() {
     }
 }
 
-/// Makes the reader of ASCII grids give up at the first line that it cannot read. GDAL's goes on with the next one, which
-/// starts again at the damage, so that each further line takes twice as long: a file cut short hangs the program.
-fn stop_at_damage(gdal: &Path) {
-    let path = gdal.join("frmts/aaigrid/aaigriddataset.cpp");
-    let code = fs::read_to_string(&path).expect("cannot read GDAL's reader of ASCII grids");
-    let call = "                IReadBlock(nBlockXOff, iPrevLine - 1, nullptr);";
-    assert_eq!(
-        code.matches(call).count(),
-        1,
-        "GDAL's reader of ASCII grids has changed: see whether it still needs this"
+/// Repairs what GDAL's readers do with damaged files.
+fn repair_readers(gdal: &Path) {
+    // The reader of ASCII grids goes on after a line that it cannot read. The next one starts again at the damage, so that
+    // each further line takes twice as long: a file cut short hangs the program.
+    change(
+        &gdal.join("frmts/aaigrid/aaigriddataset.cpp"),
+        &[(
+            "                IReadBlock(nBlockXOff, iPrevLine - 1, nullptr);",
+            "                if (IReadBlock(nBlockXOff, iPrevLine - 1, nullptr) != CE_None)
+                    return CE_Failure;",
+        )],
     );
-    let checked = "                if (IReadBlock(nBlockXOff, iPrevLine - 1, nullptr) != CE_None)\n\
-                   \x20                   return CE_Failure;";
-    fs::write(&path, code.replace(call, checked)).expect("cannot change the reader of ASCII grids");
+    // When the list of blocks of an ERDAS Imagine file cannot be read, the next block is read all the same, from a place in
+    // the part of the list that was never filled. Now every block is an error then.
+    change(
+        &gdal.join("frmts/hfa/hfa_p.h"),
+        &[(
+            "    CPLErr LoadBlockInfo();",
+            "    bool bBlockInfoIsBad = false;
+    CPLErr ReadBlockInfo();
+    CPLErr LoadBlockInfo();",
+        )],
+    );
+    change(
+        &gdal.join("frmts/hfa/hfaband.cpp"),
+        &[
+            (
+                "CPLErr HFABand::LoadBlockInfo()
+",
+                "CPLErr HFABand::LoadBlockInfo()
+{
+    if (panBlockFlag != nullptr)
+        return CE_None;
+    if (!bBlockInfoIsBad && ReadBlockInfo() == CE_None)
+        return CE_None;
+    bBlockInfoIsBad = true;
+    CPLFree(panBlockStart);
+    CPLFree(panBlockSize);
+    CPLFree(panBlockFlag);
+    panBlockStart = nullptr;
+    panBlockSize = nullptr;
+    panBlockFlag = nullptr;
+    CPLError(CE_Failure, CPLE_AppDefined, \"Cannot read the list of blocks\");
+    return CE_Failure;
+}
+
+CPLErr HFABand::ReadBlockInfo()
+",
+            ),
+            // A block beyond the end of the file is passed off as zeros, which suits only a file that is being written.
+            (
+                "    if (VSIFReadL(pData, static_cast<size_t>(nBlockSize), 1, fpData) != 1)
+    {
+",
+                "    if (VSIFReadL(pData, static_cast<size_t>(nBlockSize), 1, fpData) != 1)
+    {
+        if (psInfo->eAccess != HFA_Update)
+        {
+            CPLError(CE_Failure, CPLE_FileIO, \"The file ends inside a block\");
+            return CE_Failure;
+        }
+",
+            ),
+        ],
+    );
+}
+
+/// Replaces text in a file of GDAL, which must hold each of the old ones once.
+fn change(file: &Path, changes: &[(&str, &str)]) {
+    let name = file.display();
+    let mut code =
+        fs::read_to_string(file).unwrap_or_else(|error| panic!("cannot read {name}: {error}"));
+    for (old, new) in changes {
+        assert_eq!(
+            code.matches(old).count(),
+            1,
+            "{name} has changed: see whether it still needs to be repaired"
+        );
+        code = code.replace(old, new);
+    }
+    fs::write(file, code).unwrap_or_else(|error| panic!("cannot change {name}: {error}"));
 }
 
 /// Puts the files of a newer libpng in the place of those that GDAL brings.
