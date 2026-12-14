@@ -4,7 +4,8 @@
 geotiffy                                 opens an empty window
 geotiffy map.tif                         opens a file in the window
 geotiffy info map.tif [--json]
-geotiffy stats map.tif [--json]
+geotiffy stats map.tif [--histogram STEPS] [--values] [--json]
+geotiffy profile map.tif --line X,Y,X,Y... [--line-crs EPSG] [--band N] [--json | --csv]
 geotiffy validate map.tif [--json]
 geotiffy convert map.tif new.tif [--area ...] [--crs ...] [--numbers ...] [--compression ...] [--overwrite]
 geotiffy merge below.tif above.tif ... new.tif [the options of convert]
@@ -57,7 +58,31 @@ infinity) or are fully transparent do not count.
 
 `bands` holds, for each band: `pixels`, `pixels_with_data`, `lowest`, `highest`, `mean` and `standard_deviation`. The
 last four are `null` when no pixel counts. The standard deviation is that of the pixels themselves (divided by their
-number, as GDAL does).
+number, as GDAL does). Values are those that the file stores, without a scale or an offset that it names.
+
+- `--histogram STEPS` adds `histogram` to each band: `pixels`, the number of them in each of so many equal steps from the lowest
+  value to the highest, and `edges`, one more than there are steps. A value on an edge counts for the step that begins there,
+  and the highest for the last one, as numpy does it. `null` when no pixel counts. 65,536 steps at most.
+- `--values` adds `values` to each band: every `value` that occurs, in rising order, with its number of `pixels` and the
+  `area` that they cover. `area_in_square_metres` is `true` when the file has a coordinate system. The area is then that on the
+  ground, which a map in degrees or in Web Mercator shows larger or smaller. Otherwise it is in square units of the file.
+  More than 100,000 different values are an error: those are better counted in steps.
+
+## profile
+
+The values of a band along a line: one place for each pixel that the line passes, and one for each of its corners.
+
+- `--line X,Y,X,Y...`: its corners, as easting and northing, or longitude and latitude. Coordinates are those of the file, or of
+  the system with the EPSG code in `--line-crs`. The sides are straight on a map in that system.
+- `--band`: counted from 1, which is the default.
+- `--csv`: a table with the columns `distance`, `x`, `y` and `value`, with commas between them.
+
+Each place has the value of the nearest pixel, as a click on the map shows it: with the scale and the offset that the file names.
+Where there is no data, and beside the raster, it is `null`, and empty in a table. A line has 100,000 places at most, so on a
+longer one they lie further apart than the pixels.
+
+In JSON, `points` holds the `distance` from the start, `x`, `y` and `value` of each place. `distance_in_metres` is `true` when the
+file has a coordinate system. The distance is then that on the ground, along the line. `unit` is that of the values, or `null`.
 
 ## validate
 

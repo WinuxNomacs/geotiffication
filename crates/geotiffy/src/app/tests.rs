@@ -1781,6 +1781,24 @@ fn values_are_counted_with_the_ground_that_they_cover() {
 }
 
 #[test]
+fn charts_and_counts_are_in_what_the_values_stand_for() {
+    let (folder, path) = file(|path| {
+        test_files::write_codes(path, 300, 200);
+        test_files::describe_band(path);
+    });
+    let mut window = open(&[&path]);
+    analyse(&mut window, "map");
+    // 10 to 77 stand for tenths above -20.
+    let csv = save_chart(&mut window, &folder.path().join("counts.csv"));
+    let first = csv.lines().nth(1).unwrap();
+    assert_eq!(first, "-19.05,-18.95,30199");
+    choose(&mut window, "Tool:", "Count values");
+    click(&mut window, "Count");
+    wait(&mut window, "the numbers", is_quiet);
+    window.get_by_label("-12.3");
+}
+
+#[test]
 fn values_that_cannot_be_counted_say_why() {
     let (_folder, path) = file(|path| test_files::write(path, "DEFLATE"));
     test_files::damage_pixels(&path);

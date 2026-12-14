@@ -397,6 +397,37 @@ fn numbers_are_written_as_they_were_meant() {
 }
 
 #[test]
+fn counts_can_be_in_what_the_values_stand_for() {
+    let (_folder, path) =
+        file(|path| test_files::write_numbers(path, (4, 1), &[10_u8, 10, 12, 13]));
+    let raster = Raster::open(&path).unwrap();
+    let chart = raster
+        .quick_histogram(1, &Finish::default())
+        .unwrap()
+        .unwrap();
+    let counted = raster.count_values(1, &mut go_on).unwrap();
+    let edges = |scale, offset| {
+        let chart = chart.clone().converted((scale, offset));
+        (chart.edge(0), chart.edge(4), chart.counts)
+    };
+    assert_eq!(edges(2.0, 1.0), (20.0, 28.0, vec![2, 0, 1, 1]));
+    assert_eq!(edges(-2.0, 0.0), (-27.0, -19.0, vec![1, 1, 0, 2]));
+    let values = |scale, offset| {
+        let counted = counted.clone().converted((scale, offset)).values;
+        counted
+            .iter()
+            .map(|it| (it.value, it.pixels))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(values(2.0, 1.0), [(21.0, 2), (25.0, 1), (27.0, 1)]);
+    assert_eq!(values(-2.0, 0.0), [(-26.0, 1), (-24.0, 1), (-20.0, 2)]);
+    for nonsense in [(0.0, 1.0), (f64::NAN, 0.0), (f64::INFINITY, 0.0)] {
+        assert_eq!(chart.clone().converted(nonsense), chart);
+        assert_eq!(counted.clone().converted(nonsense), counted);
+    }
+}
+
+#[test]
 fn a_table_never_replaces_the_raster_or_a_file_without_being_told() {
     let (folder, path) = file(|path| test_files::write_numbers(path, (2, 1), &[1_u8, 2]));
     let raster = Raster::open(&path).unwrap();

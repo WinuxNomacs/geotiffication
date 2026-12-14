@@ -116,8 +116,9 @@ impl Question {
                 finish,
             } => {
                 let raster = open_raster(&source.file, source.overviews.as_deref())?;
+                let conversion = conversion(raster.info(), band);
                 (raster.quick_histogram(band, &finish))
-                    .map(Answer::Histogram)
+                    .map(|it| Answer::Histogram(it.map(|it| it.converted(conversion))))
                     .map_err(|error| format!("It cannot be read: {error}"))
             }
             Question::Profile { line, map, sources } => {
@@ -152,9 +153,16 @@ impl Question {
     }
 }
 
+/// Turns stored values into what they stand for, which is what a click on the map shows.
+fn conversion(info: &RasterInfo, band: usize) -> (f64, f64) {
+    let band = info.bands.get(band - 1);
+    band.map_or((1.0, 0.0), |band| band.conversion)
+}
+
 /// Values being counted.
 struct Counting {
     source: Source,
+    band: usize,
     name: String,
     progress: Progress,
     job: Job<Result<Option<Counted>, String>>,
@@ -163,6 +171,7 @@ struct Counting {
 /// Values that have been counted.
 struct Found {
     source: Source,
+    band: usize,
     name: String,
     counted: Counted,
 }
@@ -342,6 +351,7 @@ impl Analysing {
             Some(Some(Ok(Some(counted)))) => {
                 self.counted = Some(Found {
                     source: counting.source,
+                    band: counting.band,
                     name: counting.name,
                     counted,
                 });
@@ -403,12 +413,6 @@ impl Analysing {
                 }
             });
             self.band = Some((chosen.layer(), band));
-        }
-        if chosen.info.bands[self.chosen_band(chosen) - 1].conversion != (1.0, 0.0) {
-            note(
-                ui,
-                "These are the values that the file stores. A click on the map shows what they stand for.",
-            );
         }
     }
 
@@ -501,7 +505,7 @@ impl Analysing {
             let job = Job::start(ui.ctx(), move || {
                 let raster = open_raster(&asked.file, asked.overviews.as_deref())?;
                 match raster.count_values(band, &mut |done| reported.report(done)) {
-                    Ok(counted) => Ok(Some(counted)),
+                    Ok(counted) => Ok(Some(counted.converted(conversion(raster.info(), band)))),
                     Err(error) if error.is_cancelled() => Ok(None),
                     Err(error) => Err(error.to_string()),
                 }
@@ -509,6 +513,7 @@ impl Analysing {
             (self.counted, self.count_problem) = (None, None);
             self.counting = Some(Counting {
                 source,
+                band,
                 name,
                 progress,
                 job,
@@ -610,8 +615,8 @@ impl Analysing {
                     false => "",
                 };
                 ui.add(egui::Label::new(format!("{about}{estimate}")).truncate());
-                let info = &raster.info.bands[(*band - 1).min(raster.info.bands.len() - 1)];
-                let unit = (info.unit.as_deref()).filter(|_| info.conversion == (1.0, 0.0));
+                let info = raster.info.bands.get(*band - 1);
+                let unit = info.and_then(|info| info.unit.as_deref());
                 let describe = format!("Histogram of {about}");
                 chart::show_histogram(ui, histogram, unit.unwrap_or_default(), &describe);
             }
@@ -652,6 +657,7 @@ impl Analysing {
     pub fn show_results(&self, ui: &mut Ui, rasters: &[Candidate], actions: &mut Vec<Action>) {
         let Some(Found {
             source,
+            band,
             name,
             counted,
         }) = &self.counted
@@ -664,10 +670,14 @@ impl Analysing {
             return;
         }
         let raster = rasters.iter().find(|it| it.layer() == source.layer);
+        let (scale, offset) = raster.map_or((1.0, 0.0), |it| conversion(it.info, *band));
         let names: HashMap<u64, &str> = match raster.map(|raster| &raster.style.colours) {
             Some(Colours::Values(values)) => (values.values().iter())
                 .filter(|value| !value.name.is_empty())
-                .map(|value| (value.value().to_bits(), value.name.as_str()))
+                .map(|value| {
+                    let shown = value.value() * scale + offset;
+                    (shown.to_bits(), value.name.as_str())
+                })
                 .collect(),
             _ => HashMap::new(),
         };

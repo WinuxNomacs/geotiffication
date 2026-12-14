@@ -39,6 +39,21 @@ impl Histogram {
         }
     }
 
+    /// In what the values stand for: each times the first number plus the second one, as [`BandInfo::conversion`] has them.
+    /// Stays as it is when these numbers make no sense.
+    ///
+    /// [`BandInfo::conversion`]: crate::BandInfo::conversion
+    pub fn converted(mut self, (scale, offset): (f64, f64)) -> Self {
+        let [low, high] = [self.range.low(), self.range.high()].map(|it| it * scale + offset);
+        if let Some(range) = Range::new(low.min(high), low.max(high)).filter(|_| scale != 0.0) {
+            self.range = range;
+            if scale < 0.0 {
+                self.counts.reverse();
+            }
+        }
+        self
+    }
+
     /// Where a step begins, or where the last one ends.
     pub fn edge(&self, step: usize) -> f64 {
         let part = step as f64 / self.counts.len() as f64;
@@ -100,6 +115,17 @@ pub struct ValueCount {
 }
 
 impl Counted {
+    /// The same as [`Histogram::converted`].
+    pub fn converted(mut self, (scale, offset): (f64, f64)) -> Self {
+        if scale.is_finite() && offset.is_finite() && scale != 0.0 {
+            (self.values.iter_mut()).for_each(|it| it.value = it.value * scale + offset);
+            if scale < 0.0 {
+                self.values.reverse();
+            }
+        }
+        self
+    }
+
     pub fn table(&self) -> Table {
         let area = match self.in_metres {
             true => "square metres",
