@@ -16,7 +16,7 @@ Building GDAL and PROJ from source needs more than Rust: a C++ compiler, CMake 3
 command on `PATH`. On Windows, use the MSVC Rust toolchain with the Visual Studio Build Tools (C++ workload).
 
 ```
-cargo xtask fetch                            # once: downloads GDAL's source archive
+cargo xtask fetch                            # once, and when downloads.rs changes: GDAL, PROJ and the datum grids
 cargo build --release
 cargo nextest run
 cargo clippy --all-targets -- -D warnings
@@ -24,7 +24,7 @@ cargo fmt --all --check
 cargo deny check
 ```
 
-The first build of each profile compiles GDAL and takes minutes; later ones take seconds. Run it in the background or
+The first build of each profile compiles GDAL and PROJ and takes minutes; later ones take seconds. Run it in the background or
 without a time limit, so that it is not cut off.
 
 Linux builds and tests run in a container of the oldest supported system, from PowerShell or bash at the repo root:
@@ -42,8 +42,9 @@ After a change to the app, use the `check-window` skill: the tests draw without 
   written through `new_file.rs`.
 - `crates/geotiffication`: the program: command line (`main.rs` and a file for each command) and window (`app/`).
 - `docs/command-line.md`: the commands. Scripts depend on its JSON names and exit codes, so change them with care.
-- `crates/gdal-src`: builds GDAL's official release and replaces the crates.io package of that name. To update GDAL,
-  change the version and checksum in its `archive.rs`.
+- `crates/gdal-src`: builds the official releases of GDAL and PROJ, with datum grids inside, and replaces the crates.io
+  package of that name. To update one, change its version and checksum in `downloads.rs`. `border.rs` changes two grids and
+  PROJ's database: after an update of PROJ the build stops once and prints a new checksum for it.
 - `crates/test-files`: writes the synthetic GeoTIFFs the tests use.
 - `crates/xtask`: development commands.
 - `cmake/toolchain.cmake`: settings for every C and C++ library, read through `.cargo/config.toml`.

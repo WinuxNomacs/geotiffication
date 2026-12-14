@@ -40,6 +40,9 @@ and made see-through. Layers in other coordinate systems are placed where they b
 - "Export" in the "..." menu of a layer makes a new file from it: the whole, a part drawn on the map or typed in, or the
   inside of polygons from a file, with another coordinate system, pixel size, order of bands, kind of number or compression.
   The panel shows how large the result will be before anything is written, and the new file becomes a layer.
+- Old coordinate systems, such as NAD27, OSGB36 or ED50, are converted with the official correction grids of the USA, Canada,
+  Britain, France, Spain, Germany, New Zealand and Australia (AGD66), which are part of the program. When a conversion is not
+  exact, "Export", `convert` and `info` say how far off places can be, and whether another grid would do better.
 - The bar at the bottom shows where the pointer is, the scale, and the coordinate system, which can be changed there.
 - The panels can float over the map or dock on its left or right side: drag them by their title, or use their "..." menu.
 - A file of 50 million pixels or more gets smaller copies of itself (overviews) the first time it is opened, so that it
@@ -56,8 +59,8 @@ cargo xtask fetch
 cargo build --release
 ```
 
-The first command downloads GDAL's source code. The first build compiles it and takes a few minutes. The program is then
-in `target/release`.
+The first command downloads the source code of GDAL and PROJ, and the correction grids. The first build compiles them, which
+takes several minutes. The program is then in `target/release`.
 
 ## Goals
 
@@ -66,6 +69,8 @@ in `target/release`.
 - **Platforms, in order of priority:** Windows and Linux, then macOS.
 
 ## Licence
+
+The correction grids come from the survey agencies of their countries: see [NOTICES.md](NOTICES.md).
 
 The colour ramps viridis, magma, inferno and plasma are by Nathaniel Smith and Stefan van der Walt (CC0), the others by Fabio
 Crameri ([Scientific colour maps 9.0.0](https://doi.org/10.5281/zenodo.24343380), MIT). Their notices are in
