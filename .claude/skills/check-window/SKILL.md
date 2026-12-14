@@ -26,7 +26,9 @@ Then read the pictures: two bright hills, the grid around them and through a rou
 batlow in the panel "Style" (`style.png`, and the lists it opens in `list-*.png`), shades them (`shaded.png`), shows
 them as classes, unique values (grey, since nearly every pixel has its own) and relief (`as-*.png`), opens "Finishing" (`finishing.png`), saves
 the style beside the file (`kept.png`) and elsewhere, loads it again (`loaded.png`, the relief), exports a drawn rectangle
-(`export.png`, `export-rectangle.png`) that becomes a layer in grey on top (`exported.png`), measures an area (`area.png`),
+(`export.png`, `export-rectangle.png`) that becomes a layer in grey on top (`exported.png`), shows a histogram and a profile
+below the map, each with the values under the pointer (`histogram.png`, `profile.png`), tries to count the values, which are too
+many (`counted.png`), measures an area (`area.png`),
 saves a picture (`saved.png`, see-through around the hills) and opens the file dialog. Expect "style file exists: True",
 "style saved elsewhere: True", "exported.tif exists: True", "saved.png exists: True" and
 "dialog: Open files", and "Results" floating at the end (`after.png`).

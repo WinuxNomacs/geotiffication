@@ -521,10 +521,11 @@ mod tests {
         );
         let mut values = vec![Some(0.0); 100_000];
         values[70_001] = Some(9.0);
+        values[80_001] = Some(-9.0);
         values[30_000] = None;
         let parts = unbroken(&values, 500);
         assert_eq!(parts.len(), 2);
-        assert!(parts[1].contains(&(70_001, 9.0)));
+        assert!(parts[1].contains(&(70_001, 9.0)) && parts[1].contains(&(80_001, -9.0)));
         let count: usize = parts.iter().map(Vec::len).sum();
         assert!(count <= 2 * 1000 + 4, "{count}");
         let is_in_order = |part: &Vec<(usize, f64)>| part.windows(2).all(|it| it[0].0 < it[1].0);

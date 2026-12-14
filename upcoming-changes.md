@@ -8,7 +8,7 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Up next**
 
-1. Analysis, in four parts ([plan](#analysis))
+1. Analysis ([plan](#analysis)): part 1 is done, next is part 2, the calculator
 
 **Then, up to the first release**
 
@@ -29,6 +29,11 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Done**
 
+- Analysis, part 1 (2026-12-14): histogram, profile, and counted values with their areas, in the panels "Analyse" and "Chart" and in
+  the commands `stats` and `profile`. Code in `crates/core/src` (`counting.rs`, `profile.rs`, `areas.rs`, `table.rs`),
+  `crates/geotiffy/src/app` (`analysing.rs`, `chart.rs`, `panels.rs`) and `crates/geotiffy/src` (`stats.rs`, `profile.rs`), tests
+  beside them, in `crates/core/tests/charts.rs`, `crates/geotiffy/tests/command_line.rs` and `crates/geotiffy/src/app/tests.rs`,
+  results [below](#results-of-analysis-part-1).
 - A new name (2026-12-14): "geotiffication" became "geotiffy" everywhere. Style files with the old mark still open: code and
   test in `crates/core/src/style_file.rs`. Details [below](#done-a-new-name).
 - Convert, part 3 (2026-12-13): `merge`, `stack`, `fill` and `overviews`, the same in the window, and opening PNG, JPEG, ERDAS
@@ -190,6 +195,27 @@ UI.
 | A base cannot be found: too few heights along the outline, or all in a line | An error, not a wrong plane |
 | Zones are lines, have no coordinate system, or have too many values | An error that names the file and the reason |
 | A block is damaged | An error that names the file, and no result |
+
+### Results of analysis, part 1
+
+2026-12-14:
+
+- Histograms match numpy, distances along a line and the ground that pixels cover match pyproj (areas within 0.01%, from degrees,
+  Web Mercator, around the pole and with pixels of 5 cm), and a profile has the values that a click shows.
+- Time and memory on Windows, 20 threads, with 20,000 x 20,000 pixels in Deflate tiles. Other programs and a build were running:
+
+  | Task | Time | Most memory |
+  |---|---|---|
+  | `stats` of heights (32-bit fractions), to compare | 9 s | 569 MB |
+  | The same with a histogram of 256 steps | 15 s | 569 MB |
+  | Count 12 values of 8 bits | 9 s | 449 MB |
+  | Count all heights, rounded to centimetres | 17 s | 570 MB |
+  | A profile from corner to corner, 20,000 places | 0.2 s | 91 MB |
+
+- The chart of a large raster uses some of its pixels, and says so. The commands count all of them.
+- The window shows what the values stand for, with the scale and the offset of the band. The commands `stats` and `validate` speak of
+  what the file stores, as before.
+- Layers in one profile share the axis. Their units show beside the pointer when they are not the same.
 
 ### Checked before planning
 
