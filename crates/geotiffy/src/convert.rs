@@ -176,7 +176,7 @@ impl<const COUNT: usize> FromStr for Numeric<COUNT> {
     }
 }
 
-fn epsg(text: &str) -> Result<u32, String> {
+pub fn epsg(text: &str) -> Result<u32, String> {
     let code = text.strip_prefix("EPSG:").unwrap_or(text);
     code.parse()
         .map_err(|_| "a code is a number, such as 25832".to_owned())

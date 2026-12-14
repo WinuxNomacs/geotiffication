@@ -205,6 +205,88 @@ fn stats_describes_each_band_and_gives_the_same_as_json() {
 }
 
 #[test]
+fn stats_counts_pixels_in_steps_and_by_value() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("codes.tif");
+    test_files::write_codes(&path, 300, 200);
+    let options = ["stats", "--histogram", "2", "--values"];
+    let text = stdout(&run(&options, &path));
+    for expected in [
+        "  10                  59999\n",
+        "  43.5                1\n",
+        "  77                  1               100.080\n",
+    ] {
+        assert!(text.contains(expected), "no {expected:?} in\n{text}");
+    }
+    let output = run(&["stats", "--histogram=2", "--values", "--json"], &path);
+    let found: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let band = &found["bands"][0];
+    assert_eq!(band["histogram"]["edges"], json!([10.0, 43.5, 77.0]));
+    assert_eq!(band["histogram"]["pixels"], json!([59_999, 1]));
+    assert_eq!(band["values"][1]["value"], 30.0);
+    assert_eq!(band["values"][1]["pixels"], 29_800);
+    assert_eq!(band["area_in_square_metres"], true);
+    let area = band["values"][1]["area"].as_f64().unwrap();
+    assert!((area / 2_980_000.0 - 1.0).abs() < 1e-3, "{area}");
+
+    test_files::write_nothing(&path);
+    let output = run(&["stats", "--histogram=2", "--json"], &path);
+    let found: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(found["bands"][0]["histogram"], Value::Null);
+    let wrong = run(&["stats", "--histogram=0"], &path);
+    assert_eq!(wrong.status.code(), Some(2));
+}
+
+#[test]
+fn profile_gives_the_values_along_a_line() {
+    let (_folder, path) = sample("sample.tif");
+    // Along the first row, from a pixel to the left of it.
+    let line = "--line=499995,4982995,500025,4982995";
+    let text = stdout(&run(&["profile", line], &path));
+    let expected = "Metres          Value\n\
+                    0.000           no data\n\
+                    10.004          0\n\
+                    20.008          0.75\n\
+                    30.012          1.5\n";
+    assert_eq!(text, expected);
+    let csv = stdout(&run(&["profile", line, "--csv"], &path));
+    assert!(
+        csv.starts_with("distance,x,y,value\n0,499995,4982995,\n"),
+        "{csv}"
+    );
+    let output = run(&["profile", line, "--json"], &path);
+    let found: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(found["distance_in_metres"], true);
+    assert_eq!(found["points"][0]["value"], Value::Null);
+    assert_eq!(found["points"][3]["value"], 1.5);
+    assert_eq!(found["points"][3]["x"], 500_025.0);
+
+    // 3 degrees east lies on the left edge.
+    let degrees = [
+        "profile",
+        "--line",
+        "3.0005,44.999,3.001,44.999",
+        "--line-crs=4326",
+    ];
+    let csv = stdout(&run(&[&degrees[..], &["--csv"]].concat(), &path));
+    assert!(
+        csv.lines().count() > 3 && !csv.lines().any(|row| row.ends_with(',')),
+        "{csv}"
+    );
+
+    assert_eq!(
+        run(&["profile", "--line=1,2,3"], &path).status.code(),
+        Some(2)
+    );
+    let wrong = run(&["profile", line, "--band=2"], &path);
+    assert_eq!(wrong.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&wrong.stderr).trim_end(),
+        "error: there is no band 2"
+    );
+}
+
+#[test]
 fn validate_tells_a_script_about_damage_by_its_exit_code() {
     let (_folder, path) = sample("sample.tif");
     let output = run(&["validate"], &path);
