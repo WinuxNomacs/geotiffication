@@ -2,7 +2,7 @@ use std::error::Error;
 use std::path::PathBuf;
 
 use clap::Args;
-use geotiffication_core::{PlacedRaster, Raster, Style};
+use geotiffy_core::{PlacedRaster, Raster, Style};
 
 #[derive(Args)]
 pub struct Arguments {

@@ -1,18 +1,18 @@
 # Command line
 
 ```
-geotiffication                                 opens an empty window
-geotiffication map.tif                         opens a file in the window
-geotiffication info map.tif [--json]
-geotiffication stats map.tif [--json]
-geotiffication validate map.tif [--json]
-geotiffication convert map.tif new.tif [--area ...] [--crs ...] [--numbers ...] [--compression ...] [--overwrite]
-geotiffication merge below.tif above.tif ... new.tif [the options of convert]
-geotiffication stack red.tif green.tif ... new.tif [the options of convert]
-geotiffication fill map.tif new.tif [--distance ...] [the options of convert]
-geotiffication overviews map.tif [--overwrite]
-geotiffication picture map.tif map.png [--style ...] [--size ...] [--overwrite]
-geotiffication help convert                    describes a command and its options
+geotiffy                                 opens an empty window
+geotiffy map.tif                         opens a file in the window
+geotiffy info map.tif [--json]
+geotiffy stats map.tif [--json]
+geotiffy validate map.tif [--json]
+geotiffy convert map.tif new.tif [--area ...] [--crs ...] [--numbers ...] [--compression ...] [--overwrite]
+geotiffy merge below.tif above.tif ... new.tif [the options of convert]
+geotiffy stack red.tif green.tif ... new.tif [the options of convert]
+geotiffy fill map.tif new.tif [--distance ...] [the options of convert]
+geotiffy overviews map.tif [--overwrite]
+geotiffy picture map.tif map.png [--style ...] [--size ...] [--overwrite]
+geotiffy help convert                    describes a command and its options
 ```
 
 Results go to stdout. Errors and progress go to stderr, and progress only appears in a terminal.
@@ -109,7 +109,7 @@ Before the result gets its name it is read back. Where pixels keep their values,
 With `lerc`, every one must lie within the tolerance. Otherwise every block must be readable, and the size, position,
 coordinate system, bands and nodata value must be what was asked for.
 
-The source is only read. The result is written in a folder named `geotiffication-unfinished-...` beside the result, and
+The source is only read. The result is written in a folder named `geotiffy-unfinished-...` beside the result, and
 moved into place when it is complete, so a failure or Ctrl+C leaves an existing result as it was. Only when the program
 is killed or the computer loses power does that folder stay behind. It can be deleted.
 

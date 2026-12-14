@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use geotiffication_core::{
+use geotiffy_core::{
     Area, Channel, Colours, Drawing, Light, PlacedRaster, Ramp, Raster, Rule, Style,
 };
 use tempfile::TempDir;

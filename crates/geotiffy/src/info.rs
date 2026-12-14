@@ -2,7 +2,7 @@ use std::error::Error;
 use std::fmt::Write as _;
 use std::path::Path;
 
-use geotiffication_core::{Raster, RasterInfo};
+use geotiffy_core::{Raster, RasterInfo};
 use serde_json::{Value, json};
 
 use crate::output::{self, number};

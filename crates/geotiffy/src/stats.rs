@@ -2,7 +2,7 @@ use std::error::Error;
 use std::fmt::Write as _;
 use std::path::Path;
 
-use geotiffication_core::{Raster, Statistics};
+use geotiffy_core::{Raster, Statistics};
 use serde_json::{Value, json};
 
 use crate::output::{self, number};
@@ -33,7 +33,7 @@ pub fn run(file: &Path, json: bool) -> Result<(), Box<dyn Error>> {
 /// The names are documented in docs/command-line.md: scripts depend on them.
 fn as_json(band: &Statistics) -> Value {
     let value =
-        |pick: fn(&geotiffication_core::Values) -> f64| band.values.as_ref().map(pick).map(number);
+        |pick: fn(&geotiffy_core::Values) -> f64| band.values.as_ref().map(pick).map(number);
     json!({
         "pixels": band.pixels,
         "pixels_with_data": band.pixels_with_data,

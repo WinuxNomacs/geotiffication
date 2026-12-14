@@ -3,7 +3,7 @@
 use eframe::egui::{
     self, Align2, Color32, FontId, Key, Painter, Pos2, Rect, Response, Stroke, Ui, pos2, vec2,
 };
-use geotiffication_core::{Area, Crs, Measure, Ruler, Shape, convert_points, crosses_itself};
+use geotiffy_core::{Area, Crs, Measure, Ruler, Shape, convert_points, crosses_itself};
 
 use super::view::View;
 

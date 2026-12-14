@@ -49,7 +49,7 @@ impl NewFile {
             )));
         }
         let folder = tempfile::Builder::new()
-            .prefix("geotiffication-unfinished-")
+            .prefix("geotiffy-unfinished-")
             .tempdir_in(parent)
             .map_err(|error| {
                 Error::new(format!("cannot write in {}: {}", parent.display(), error))

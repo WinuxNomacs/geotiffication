@@ -8,64 +8,65 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Up next**
 
-1. A new name, "geotiffy". Plan [below](#plan-a-new-name), to be agreed with the user.
+1. Analysis
 
 **Then, up to the first release**
 
-2. Analysis
-3. Editing with undo
-4. Projects and settings
-5. Basemap
-6. Python SDK
-7. Packaging and first release (Windows, Linux)
+2. Editing with undo
+3. Projects and settings
+4. Basemap
+5. Python SDK
+6. Packaging and first release (Windows, Linux)
 
 **Later**
 
-8. macOS
-9. Vector layers: viewing
-10. Vector layers: editing and analysis
-11. Remote files (cloud-optimized GeoTIFF over HTTP)
-12. The raster features marked "Later"
-13. Background themes
+7. macOS
+8. Vector layers: viewing
+9. Vector layers: editing and analysis
+10. Remote files (cloud-optimized GeoTIFF over HTTP)
+11. The raster features marked "Later"
+12. Background themes
 
 **Done**
 
+- A new name (2026-12-14): "geotiffication" became "geotiffy" everywhere. Style files with the old mark still open: code and
+  test in `crates/core/src/style_file.rs`. Details [below](#done-a-new-name).
 - Convert, part 3 (2026-12-13): `merge`, `stack`, `fill` and `overviews`, the same in the window, and opening PNG, JPEG, ERDAS
   Imagine and ASCII grid files. Code in `crates/core/src` (`sheets.rs`, `gaps.rs`, `compute.rs`, `convert.rs`),
-  `crates/gdal-src/build.rs`, `crates/geotiffication/src` (`convert.rs`, `overviews.rs`, `app/exporting.rs`), tests in
-  `crates/core/tests` (`joining.rs`, `formats.rs`), `crates/geotiffication/tests/command_line.rs` and
-  `crates/geotiffication/src/app/tests.rs`, results [below](#results-of-convert-part-3).
+  `crates/gdal-src/build.rs`, `crates/geotiffy/src` (`convert.rs`, `overviews.rs`, `app/exporting.rs`), tests in
+  `crates/core/tests` (`joining.rs`, `formats.rs`), `crates/geotiffy/tests/command_line.rs` and
+  `crates/geotiffy/src/app/tests.rs`, results [below](#results-of-convert-part-3).
 - Convert, part 2 (2026-12-13): the correction grids of eight countries in the program, and how accurate a conversion is in the
   Export panel, `convert` and `info`. Code in `crates/gdal-src` (`build.rs`, `downloads.rs`, `border.*`) and
-  `crates/core/src/accuracy.rs`, tests in `crates/core/tests/datums.rs`, `crates/geotiffication/tests/command_line.rs` and
-  `crates/geotiffication/src/app/tests.rs`, results [below](#results-of-convert-part-2).
+  `crates/core/src/accuracy.rs`, tests in `crates/core/tests/datums.rs`, `crates/geotiffy/tests/command_line.rs` and
+  `crates/geotiffy/src/app/tests.rs`, results [below](#results-of-convert-part-2).
 - Convert, part 1 (2026-12-13): the Export panel, and `convert` with an area, polygons, coordinate system, pixel size, bands,
   kind of number, JPEG and LERC. Code in `crates/core/src` (`convert.rs`, `compute.rs`, `cut.rs`, `numbers.rs`,
-  `translate.rs`), `crates/geotiffication/src/app/exporting.rs` and `crates/geotiffication/src/convert.rs`, tests beside them, in
-  `crates/core/tests/exporting.rs` and in `crates/geotiffication/src/app/tests.rs`, results [below](#results-of-convert-part-1).
+  `translate.rs`), `crates/geotiffy/src/app/exporting.rs` and `crates/geotiffy/src/convert.rs`, tests beside them, in
+  `crates/core/tests/exporting.rs` and in `crates/geotiffy/src/app/tests.rs`, results [below](#results-of-convert-part-1).
 - Styling, part 3 (2026-12-13): finishing, styles kept as files, and the command `picture`. Code in `crates/core/src`
-  (`finish.rs`, `style_file.rs`, `picture.rs`), `crates/geotiffication/src/app` (`styling.rs`, `saving.rs`) and
-  `crates/geotiffication/src/picture.rs`, tests beside them, in `crates/core/tests/finishing.rs` and in
-  `crates/geotiffication/tests/command_line.rs`, results [below](#results-of-styling-part-3).
+  (`finish.rs`, `style_file.rs`, `picture.rs`), `crates/geotiffy/src/app` (`styling.rs`, `saving.rs`) and
+  `crates/geotiffy/src/picture.rs`, tests beside them, in `crates/core/tests/finishing.rs` and in
+  `crates/geotiffy/tests/command_line.rs`, results [below](#results-of-styling-part-3).
 - Styling, part 2 (2026-12-13): classes, unique values and relief. Code in `crates/core/src` (`classes.rs`, `relief.rs`,
-  `ranges.rs`, `picture.rs`) and `crates/geotiffication/src/app` (`styling.rs`, `legend.rs`), tests beside them and in
+  `ranges.rs`, `picture.rs`) and `crates/geotiffy/src/app` (`styling.rs`, `legend.rs`), tests beside them and in
   `crates/core/tests` (`classes.rs`, `relief.rs`), results [below](#results-of-styling-part-2).
 - Styling, part 1 (2026-12-13): bands, colour ramps, palettes and ranges, the Style panel and the legend. Code in
-  `crates/core/src` (`style.rs`, `ranges.rs`, `ramps.rs`, `picture.rs`) and `crates/geotiffication/src/app` (`styling.rs`,
+  `crates/core/src` (`style.rs`, `ranges.rs`, `ramps.rs`, `picture.rs`) and `crates/geotiffy/src/app` (`styling.rs`,
   `legend.rs`), tests beside them and in `crates/core/tests/styling.rs`, results [below](#results-of-styling-part-1).
 - Map view, part 2 (2026-12-13): the status bar, the values at a click, measuring, and saving the map as a picture. Code in
-  `crates/core/src` (`identify.rs`, `ruler.rs`, `map_picture.rs`) and `crates/geotiffication/src/app`, tests beside them and
+  `crates/core/src` (`identify.rs`, `ruler.rs`, `map_picture.rs`) and `crates/geotiffy/src/app`, tests beside them and
   in `crates/core/tests/map_tools.rs`, results [below](#results-of-part-2).
 - Map view, part 1 (2026-12-13): several large rasters on one map, with layers, panels that float or dock, the 3D grid and
   automatic overviews. Code in `crates/core/src` (`map.rs`, `placed.rs`, `picture.rs`, `overviews.rs`) and
-  `crates/geotiffication/src/app`, tests beside them and in `crates/core/tests`, results [below](#results-of-part-1).
+  `crates/geotiffy/src/app`, tests beside them and in `crates/core/tests`, results [below](#results-of-part-1).
 - Core library and CLI (2026-12-12): `info`, `stats`, `validate` and `convert`, JSON output, and opening a file by its
-  name alone. Code in `crates/core/src` and `crates/geotiffication/src`, tests in both `tests` folders, described in
+  name alone. Code in `crates/core/src` and `crates/geotiffy/src`, tests in both `tests` folders, described in
   [docs/command-line.md](docs/command-line.md), results [below](#done-core-library-and-cli).
 - Transparent pixels (2026-12-12): an opacity band or a mask in the file hides pixels, in the window and in `info`.
   Code in `crates/core/src/raster.rs` and `picture.rs`, tests in `crates/core/tests`.
 - Proof of the stack (2026-12-12): one program, on Windows and Linux, that opens a GeoTIFF with nothing else installed.
-  Code in `crates/`, tests in `crates/core/tests` and `crates/geotiffication/tests`, results
+  Code in `crates/`, tests in `crates/core/tests` and `crates/geotiffy/tests`, results
   [below](#done-proof-of-the-stack).
 - Project setup and stack research (2026-12-12): this file, `CLAUDE.md`, `README.md`.
 
@@ -306,7 +307,7 @@ Open points:
 
 - The pixels of a merge are not compared with the sources, also where nothing is resampled: only the blocks are read back. The
   checksum in each Deflate block finds what went wrong while writing.
-- The user decides whether to report the two faults to GDAL.
+- Reporting the two faults to GDAL: not now (the user, 2026-12-14).
 - A file with gaps that names no nodata value cannot be filled, and no command gives it one. That comes with editing.
 - ASCII grids: whole numbers of 2^31 or more are read as 32 bits, and text that is no number is read as 0.
 - Large PNG and JPEG files show slowly until their overviews are built.
@@ -328,44 +329,27 @@ On 2026-12-13:
 - Clipping to a polygon with GDAL uses GEOS only to check that the polygon is valid (read in `gdalwarp_lib.cpp`). The engine
   already knows whether a drawn polygon crosses itself (`ruler.rs`).
 
-## Plan: a new name
+## Done: a new name
 
 **Asked for by the user, 2026-12-13:** change the name "geotiffication" to "geotiffy", the repository included. It can be said
 "geo-tiffy", as in friendly to GeoTIFF, or "geotiff-eye" (-fy), as in making GeoTIFF easy. Both are right.
 
-**When:** right after convert, before Analysis. Nothing is released yet, so nobody has files or scripts to change, and every later
-phase adds more places that hold the name. After a release the Python package and the downloads would carry it too.
+**Decided by the user, 2026-12-14:** right after convert, before Analysis, and Claude renames the repository on GitHub.
 
-**Steps, in this order:**
+**Is the name free?** Checked on 2026-12-14: nothing has it on crates.io, PyPI, npm, Homebrew, conda-forge, Docker Hub, Debian or
+winget, no repository or user on GitHub, and the domains .com, .org, .io, .dev, .app and .net are not in DNS. A web search
+found no program or trademark of that name. The nearest are small sample apps called "Geotify", and
+[Geoapify](https://trademarks.justia.com/991/79/geoapify-99179760.html), a service for maps and addresses. The registers of
+trademarks (USPTO, EUIPO) were not searched.
 
-1. Check that the name is free: crates.io, PyPI, GitHub, package lists of Linux and Windows, web domains, and registered
-   trademarks for software. If it is taken by something similar, ask the user before going on.
-2. On a branch, in one commit that only renames: the program, the packages `geotiffication` and `geotiffication-core`, the folder
-   `crates/geotiffication`, the window's title, the unfinished and temporary files (`geotiffication-unfinished-...`,
-   `geotiffication-overviews-...`), the address of the repository in `Cargo.toml`, the docs, the skill `check-window`, and the
-   names of the build container and its volume. About 170 places in 55 files.
-3. Files that exist already: a style file marks its version with `geotiffication_style`. New ones get `geotiffy_style`, and the
-   old mark is still read.
-4. `border.sql` names the program too. Changing it changes PROJ's database, so the build stops once and prints a new checksum.
-5. All tests on Windows and Linux, the real window, then merge and push.
-6. The repository on GitHub: rename it (`gh repo rename geotiffy`). GitHub redirects the old address, for the website and for git,
-   until a new repository takes the old name. Then change the address of `origin` in each clone.
-7. Last, the folder on this computer, between two sessions: Claude Code keeps its memory of a project by the path of the folder,
-   so that memory moves too. The first build in the new folder compiles GDAL again.
+**What has the new name:** the program and its window, the packages `geotiffy` and `geotiffy-core`, the folder `crates/geotiffy`,
+unfinished and temporary files, the docs, the skill `check-window`, the build container and its volume, and the repository.
+GitHub redirects the old address until a new repository takes the old name.
 
-**Decisions for the user:**
+**Style files** carry the mark `geotiffy_style`. The old one, `geotiffication_style`, is still read, and saving writes the new one.
 
-- Whether to do it right after convert.
-- Whether the Cargo volume on Linux is renamed, which compiles everything there once more, or keeps its old name.
-- Whether Claude renames the repository on GitHub in step 6, or the user does.
-
-**What can go wrong:**
-
-| What | What happens |
-|---|---|
-| The name is taken | Nothing is changed yet, and the user decides |
-| A place is missed | A search for the old name runs at the end. Only the old mark in style files, its test and this file may hold it |
-| A clone still uses the old address | It works through GitHub's redirect |
+**Left to do:** the folder on the computer, between two sessions. Claude Code keeps its memory of a project by the path of the
+folder, so that memory moves too. The first build in the new folder compiles GDAL again.
 
 ## Done: styling
 
@@ -502,8 +486,8 @@ On 2026-12-13:
 
 **Goal:** show that the recommended stack delivers the one-file promise, or find out cheaply that it does not.
 
-**Build:** a Cargo workspace with a core library and one program. `geotiffication info <file>` prints size, bands,
-type, CRS and bounds. `geotiffication view <file>` opens a window that shows it. With no arguments (as when
+**Build:** a Cargo workspace with a core library and one program. `geotiffy info <file>` prints size, bands,
+type, CRS and bounds. `geotiffy view <file>` opens a window that shows it. With no arguments (as when
 double-clicked) the window opens empty and accepts a dropped file.
 
 **Passes when, on both Windows and Linux:**
@@ -528,7 +512,7 @@ double-clicked) the window opens empty and accepts a dropped file.
 5. Measure, record, decide go or no-go with the user.
 
 **Layout:** `crates/core` (the engine; no GDAL types in its public API, so the engine can be replaced) and
-`crates/geotiffication` (the program: CLI and app).
+`crates/geotiffy` (the program: CLI and app).
 
 **Decided 2026-12-12:**
 
@@ -576,7 +560,7 @@ the fixes for corrupted GeoTIFFs in GDAL 3.13.2 to 3.13.4.
 
 **Step 3 results (Windows and Linux, 2026-12-12): passed.**
 
-- `geotiffication info <file>` describes a file. Exit codes: 0 for success, 1 for a failure, 2 for a wrong command line.
+- `geotiffy info <file>` describes a file. Exit codes: 0 for success, 1 for a failure, 2 for a wrong command line.
 - Every pixel reads back exactly in all eight lossless compressions, and files written by rasterio (GDAL 3.12.2) are
   described correctly.
 - Damaged and truncated files give one error line: no crash and no hang in about 9,000 damaged variants, the slowest
@@ -626,7 +610,7 @@ run: with progress, cancel, clear errors and no half-written result.
 **Build:**
 
 1. Two flaws in `info`: no space in "South, north3750120", and errors that name the file twice in GDAL's words.
-2. `geotiffication <file>` opens the window, as a double-click or "Open with" does: the system passes only the path.
+2. `geotiffy <file>` opens the window, as a double-click or "Open with" does: the system passes only the path.
 3. `info --json`, with documented field names.
 4. `stats <file>`: lowest, highest, mean, standard deviation and the share of pixels with data, for each band. Read
    block by block, so file size does not matter. Pixels that are missing or fully transparent do not count.
@@ -828,26 +812,25 @@ On 2026-12-13, with rasterio 1.5.2 on 20 threads, on a generated 40,000 x 40,000
 
 Each is planned in detail with the user before it is built.
 
-1. **A new name.** Planned [above](#plan-a-new-name).
-2. **Analysis.** Raster calculator with our own formula reader (muparser is the fallback), histogram, profile, terrain
+1. **Analysis.** Raster calculator with our own formula reader (muparser is the fallback), histogram, profile, terrain
    tools, contours, zonal statistics, reclassify, volumes, and removing small patches.
-3. **Editing with undo.** Pixel values, CRS, nodata, metadata, scale and offset. Saving replaces the file only after the
+2. **Editing with undo.** Pixel values, CRS, nodata, metadata, scale and offset. Saving replaces the file only after the
    new one is checked. Try it early on a large compressed file.
-4. **Projects and settings.** Layers, order, styles and view in one file; recent files and remembered settings.
-5. **Basemap.** One map tile layer, off until the user turns it on, since the tile service sees which area is viewed.
+3. **Projects and settings.** Layers, order, styles and view in one file; recent files and remembered settings.
+4. **Basemap.** One map tile layer, off until the user turns it on, since the tile service sees which area is viewed.
    Needs a network library, and credit to the map's source on screen.
-6. **Python SDK.** The core library is the Rust SDK already, with an API kept easy to wrap. This phase adds the
+5. **Python SDK.** The core library is the Rust SDK already, with an API kept easy to wrap. This phase adds the
    Python package.
-7. **Packaging and first release.** Downloads, checksums, signing, the association with file types, third-party notices
+6. **Packaging and first release.** Downloads, checksums, signing, the association with file types, third-party notices
     (also the sentence that the Independent JPEG Group asks for) and the release workflow. Signing can cost money, and workflows need the user's approval.
-8. **macOS.** Needs a Mac to check the app by hand.
-9. **Vector layers: viewing.**
-10. **Vector layers: editing and analysis.** Needs GEOS, which is LGPL and left out today, or a replacement. Decide
-    before this phase.
-11. **Remote files.** Reading by HTTP range. Needs limits on where it may connect, since a file or project could name
+7. **macOS.** Needs a Mac to check the app by hand.
+8. **Vector layers: viewing.**
+9. **Vector layers: editing and analysis.** Needs GEOS, which is LGPL and left out today, or a replacement. Decide
+   before this phase.
+10. **Remote files.** Reading by HTTP range. Needs limits on where it may connect, since a file or project could name
     an internal address.
-12. **The raster features marked "Later"** in the [feature list](docs/qgis-raster-features.md).
-13. **Background themes.** Other backgrounds behind the map than the grid, such as deep space or sky, chosen by the user
+11. **The raster features marked "Later"** in the [feature list](docs/qgis-raster-features.md).
+12. **Background themes.** Other backgrounds behind the map than the grid, such as deep space or sky, chosen by the user
     (asked for on 2026-12-13).
 
 QGIS is GPL-2.0 and this program is MIT or Apache-2.0: follow its behaviour, but copy none of its code, icons or text.
@@ -875,3 +858,4 @@ QGIS is GPL-2.0 and this program is MIT or Apache-2.0: follow its behaviour, but
   only when the user saves it ([details](#done-styling)).
 - 2026-12-13: converting: one Export form on the right, the common datum grids built in, and JPEG and rounded heights offered
   beside exact compression ([details](#done-convert-and-process-files)).
+- 2026-12-14: the program is called geotiffy, formerly geotiffication ([details](#done-a-new-name)).

@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use geotiffication_core::{MAX_PIXELS_PER_READ, Raster, Window};
+use geotiffy_core::{MAX_PIXELS_PER_READ, Raster, Window};
 use tempfile::TempDir;
 use test_files::{HEIGHT, Hiding, NODATA, WIDTH, value};
 

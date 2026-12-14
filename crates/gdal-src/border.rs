@@ -9,7 +9,7 @@ pub const SQL: &str = include_str!("border.sql");
 
 /// The checksum of PROJ's database with `SQL` in it. PROJ's build asks for another one after it has found a changed
 /// database to be valid.
-pub const SQL_MD5: &str = "01434bfad9c5aa2770392f6319e135df";
+pub const SQL_MD5: &str = "6e5ceac8864f378008c4ad78edabbcb9";
 
 const GRID: &str = "us_noaa_nadcon5_nad27_nad83_1986_";
 

@@ -7,8 +7,8 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use test_files::Hiding;
 
-fn geotiffication() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_geotiffication"));
+fn geotiffy() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_geotiffy"));
     command.env_remove("PROJ_DATA").env_remove("PROJ_LIB");
     command
 }
@@ -45,13 +45,13 @@ fn assert_describes_the_sample(output: &Output) {
 #[test]
 fn info_describes_a_file() {
     let (_folder, path) = sample("sample.tif");
-    assert_describes_the_sample(&geotiffication().arg("info").arg(&path).output().unwrap());
+    assert_describes_the_sample(&geotiffy().arg("info").arg(&path).output().unwrap());
 }
 
 #[test]
 fn info_gives_scripts_the_same_facts_as_json() {
     let (_folder, path) = sample("sample.tif");
-    let output = geotiffication()
+    let output = geotiffy()
         .args(["info", "--json"])
         .arg(&path)
         .output()
@@ -106,7 +106,7 @@ fn info_says_what_makes_pixels_see_through() {
         (Hiding::Mask, "Mask          marks pixels without data"),
     ] {
         test_files::write_half_hidden(&path, hiding);
-        let output = geotiffication().arg("info").arg(&path).output().unwrap();
+        let output = geotiffy().arg("info").arg(&path).output().unwrap();
         let text = stdout(&output);
         assert!(text.lines().any(|line| line == expected), "{text}");
     }
@@ -115,7 +115,7 @@ fn info_says_what_makes_pixels_see_through() {
 #[test]
 fn file_names_may_hold_spaces_and_any_alphabet() {
     let (_folder, path) = sample("Größe 高程 карта.tif");
-    let output = geotiffication().arg("info").arg(&path).output().unwrap();
+    let output = geotiffy().arg("info").arg(&path).output().unwrap();
     assert_describes_the_sample(&output);
     assert!(stdout(&output).contains("Größe 高程 карта.tif"));
 }
@@ -125,7 +125,7 @@ fn a_broken_proj_database_named_by_the_environment_is_ignored() {
     let (_folder, path) = sample("sample.tif");
     let other_software = tempfile::tempdir().unwrap();
     fs::write(other_software.path().join("proj.db"), "not a database").unwrap();
-    let output = geotiffication()
+    let output = geotiffy()
         .env("PROJ_DATA", other_software.path())
         .env("PROJ_LIB", other_software.path())
         .arg("info")
@@ -139,7 +139,7 @@ fn a_broken_proj_database_named_by_the_environment_is_ignored() {
 fn a_broken_proj_database_in_the_current_folder_is_ignored() {
     let (folder, _path) = sample("sample.tif");
     fs::write(folder.path().join("proj.db"), "not a database").unwrap();
-    let output = geotiffication()
+    let output = geotiffy()
         .current_dir(&folder)
         .args(["info", "sample.tif"])
         .output()
@@ -153,7 +153,7 @@ fn a_file_that_cannot_be_read_gives_one_error_line_and_exit_code_1() {
     let text_file = folder.path().join("notes.tif");
     fs::write(&text_file, "just some text").unwrap();
     for path in [text_file.as_path(), Path::new("does-not-exist.tif")] {
-        let output = geotiffication().arg("info").arg(path).output().unwrap();
+        let output = geotiffy().arg("info").arg(path).output().unwrap();
         let errors = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(1));
         assert_eq!(stdout(&output), "");
@@ -172,19 +172,14 @@ fn a_wrong_command_line_gives_exit_code_2() {
         &["info", "a.tif", "--nonsense"],
     ] {
         assert_eq!(
-            geotiffication()
-                .args(arguments)
-                .output()
-                .unwrap()
-                .status
-                .code(),
+            geotiffy().args(arguments).output().unwrap().status.code(),
             Some(2)
         );
     }
 }
 
 fn run(arguments: &[&str], file: &Path) -> Output {
-    geotiffication().args(arguments).arg(file).output().unwrap()
+    geotiffy().args(arguments).arg(file).output().unwrap()
 }
 
 #[test]
@@ -238,7 +233,7 @@ fn convert_writes_what_was_asked_for_and_replaces_nothing_unasked() {
     let (folder, path) = sample("sample.tif");
     let result = folder.path().join("result.tif");
     let convert = |extra: &[&str]| {
-        let mut command = geotiffication();
+        let mut command = geotiffy();
         command.arg("convert").args([&path, &result]).args(extra);
         command.output().unwrap()
     };
@@ -260,7 +255,7 @@ fn convert_changes_the_area_grid_bands_and_numbers() {
     let (folder, path) = sample("sample.tif");
     let result = folder.path().join("result.tif");
     let convert = |source: &Path, options: &str| {
-        let mut command = geotiffication();
+        let mut command = geotiffy();
         command.arg("convert").args([source, &result]);
         command.arg("--overwrite").args(options.split_whitespace());
         command.output().unwrap()
@@ -342,7 +337,7 @@ fn info_and_convert_say_how_accurate_a_change_of_datum_is() {
 
     let result = folder.path().join("result.tif");
     let convert = |crs: &str| {
-        let mut command = geotiffication();
+        let mut command = geotiffy();
         command.arg("convert").args([&path, &result]);
         let output = command
             .args(["--overwrite", "--crs", crs])
@@ -363,10 +358,7 @@ fn unfinished(folder: &Path) -> Option<PathBuf> {
     let mut entries = fs::read_dir(folder)
         .unwrap()
         .map(|entry| entry.unwrap().path());
-    entries.find(|path| {
-        path.to_string_lossy()
-            .contains("geotiffication-unfinished-")
-    })
+    entries.find(|path| path.to_string_lossy().contains("geotiffy-unfinished-"))
 }
 
 /// Starts converting a large file over an old result, and returns once the writing has begun.
@@ -374,7 +366,7 @@ fn converting(folder: &Path, prepare: fn(&mut Command)) -> Child {
     let (source, result) = (folder.join("large.tif"), folder.join("result.tif"));
     test_files::write_large(&source);
     fs::write(&result, "old").unwrap();
-    let mut command = geotiffication();
+    let mut command = geotiffy();
     command
         .arg("convert")
         .args([&source, &result])
@@ -399,7 +391,7 @@ fn a_killed_program_leaves_the_old_result_and_the_next_run_works() {
     let result = folder.path().join("result.tif");
     assert_eq!(fs::read(&result).unwrap(), b"old");
     assert!(unfinished(folder.path()).is_some(), "it ended by itself");
-    let output = geotiffication()
+    let output = geotiffy()
         .arg("convert")
         .args([&folder.path().join("large.tif"), &result])
         .arg("--overwrite")
@@ -462,7 +454,7 @@ fn a_full_disk_is_one_error_line_and_leaves_no_trace() {
             "-c",
             "trap '' XFSZ; ulimit -f 1024; exec \"$0\" convert \"$1\" \"$2\" --overwrite",
         ])
-        .arg(env!("CARGO_BIN_EXE_geotiffication"))
+        .arg(env!("CARGO_BIN_EXE_geotiffy"))
         .args([&source, &result])
         .output()
         .unwrap();
@@ -489,7 +481,7 @@ fn picture_draws_a_file_in_the_style_it_is_given_or_that_is_kept_beside_it() {
     let (folder, path) = sample("sample.tif");
     let at = |name: &str| folder.path().join(name);
     let draw = |result: &str, more: &[&str]| {
-        let mut command = geotiffication();
+        let mut command = geotiffy();
         command.arg("picture").arg(&path).arg(at(result)).args(more);
         let output = command.output().unwrap();
         let errors = String::from_utf8_lossy(&output.stderr).into_owned();
@@ -500,7 +492,7 @@ fn picture_draws_a_file_in_the_style_it_is_given_or_that_is_kept_beside_it() {
     assert_eq!(draw("small.png", &["--size", "30"]).0, Some(0));
     assert_eq!(size_of_png(&at("small.png")), (30, 20));
 
-    let relief = r#"{"geotiffication_style": 1, "show": {"relief": {"band": 1, "light": {"direction": 315, "height": 45, "exaggeration": 1}}}}"#;
+    let relief = r#"{"geotiffy_style": 1, "show": {"relief": {"band": 1, "light": {"direction": 315, "height": 45, "exaggeration": 1}}}}"#;
     let style = at("relief.style.json");
     fs::write(&style, relief).unwrap();
     let style = style.to_str().unwrap();
@@ -537,12 +529,12 @@ fn merge_stack_fill_and_overviews_make_what_they_say() {
     let folder = tempfile::tempdir().unwrap();
     let at = |name: &str| folder.path().join(name).to_str().unwrap().to_owned();
     let run = |arguments: &[&str]| {
-        let output = geotiffication().args(arguments).output().unwrap();
+        let output = geotiffy().args(arguments).output().unwrap();
         let errors = String::from_utf8_lossy(&output.stderr).into_owned();
         (output.status.code(), errors)
     };
     let info = |name: &str| -> Value {
-        let mut command = geotiffication();
+        let mut command = geotiffy();
         let output = command
             .args(["info", &at(name), "--json"])
             .output()
@@ -579,7 +571,7 @@ fn merge_stack_fill_and_overviews_make_what_they_say() {
 
     // Between the two lies a gap of 5 pixels.
     let pixels_with_data = |name: &str| {
-        let mut command = geotiffication();
+        let mut command = geotiffy();
         let output = command
             .args(["stats", &at(name), "--json"])
             .output()

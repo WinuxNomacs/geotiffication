@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use eframe::egui::{self, Key, Rect, Ui};
-use geotiffication_core::{
+use geotiffy_core::{
     Area, Channel, Crs, LayerData, LayerId, Map, RasterLayer, Ruler, STYLE_SUFFIX, Style,
     TemporaryOverviews, Within,
 };
@@ -46,14 +46,14 @@ pub fn run(file: Option<PathBuf>) -> Result<(), Box<dyn Error>> {
     crate::console::close_if_ours();
     let mut options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("geotiffication")
+            .with_title("geotiffy")
             .with_inner_size([1200.0, 800.0])
             .with_min_inner_size([480.0, 320.0]),
         ..Default::default()
     };
     choose_graphics(&mut options);
     eframe::run_native(
-        "geotiffication",
+        "geotiffy",
         options,
         Box::new(|context| {
             let mut app = App::new(&context.egui_ctx);
@@ -965,7 +965,7 @@ impl App {
     }
 
     /// The layers that can be seen, from the top down.
-    fn visible(&self) -> impl Iterator<Item = (&geotiffication_core::Layer, &Shown)> {
+    fn visible(&self) -> impl Iterator<Item = (&geotiffy_core::Layer, &Shown)> {
         (self.map.layers().iter())
             .filter(|layer| layer.is_visible && layer.opacity > 0.0)
             .filter_map(|layer| Some((layer, self.shown.get(&layer.id())?)))
@@ -1138,7 +1138,7 @@ impl App {
             return;
         }
         // Linux tells capitals from small letters.
-        let endings: Vec<String> = (geotiffication_core::Raster::endings())
+        let endings: Vec<String> = (geotiffy_core::Raster::endings())
             .flat_map(|ending| [ending.to_owned(), ending.to_uppercase()])
             .collect();
         let mut dialog = rfd::FileDialog::new()
@@ -1206,10 +1206,10 @@ fn style_dialog(frame: Option<&eframe::Frame>) -> rfd::FileDialog {
 fn open_raster(
     file: &Path,
     overviews: Option<&TemporaryOverviews>,
-) -> Result<geotiffication_core::Raster, String> {
+) -> Result<geotiffy_core::Raster, String> {
     match overviews {
-        Some(overviews) => geotiffication_core::Raster::open_with(file, overviews),
-        None => geotiffication_core::Raster::open(file),
+        Some(overviews) => geotiffy_core::Raster::open_with(file, overviews),
+        None => geotiffy_core::Raster::open(file),
     }
     .map_err(|error| error.to_string())
 }

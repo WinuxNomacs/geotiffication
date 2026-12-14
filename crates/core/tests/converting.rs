@@ -2,7 +2,7 @@ use std::fs;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
-use geotiffication_core::{Compression, ConvertOptions, Layout, Raster, Window, convert};
+use geotiffy_core::{Compression, ConvertOptions, Layout, Raster, Window, convert};
 use tempfile::TempDir;
 use test_files::Hiding;
 

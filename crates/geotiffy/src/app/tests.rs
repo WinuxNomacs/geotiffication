@@ -8,7 +8,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use tempfile::TempDir;
 
-use geotiffication_core::Colours;
+use geotiffy_core::Colours;
 
 use super::panels::Place;
 use super::*;
@@ -687,7 +687,7 @@ fn colour(window: &mut Window) -> [u8; 4] {
     let order = app(window).order(1.0).unwrap();
     let part = order.layers.last().unwrap();
     let raster = open_raster(&part.file, None).unwrap();
-    let raster = geotiffication_core::PlacedRaster::new(raster, order.map.as_ref()).unwrap();
+    let raster = geotiffy_core::PlacedRaster::new(raster, order.map.as_ref()).unwrap();
     let (width, height) = (order.width, order.height);
     let drawing = raster.draw(&part.style, order.area, width, height).unwrap();
     drawing.picture.rgba.as_chunks().0[height / 2 * width + width / 2]
@@ -759,7 +759,7 @@ fn a_typed_range_counts_once_it_makes_sense() {
     assert!(window.query_by_label_contains("have to be").is_none());
     assert_eq!(
         style(&mut window, 0).channels()[0].rule,
-        geotiffication_core::Rule::Typed
+        geotiffy_core::Rule::Typed
     );
     // It survives loading the file again.
     let layer = app(&mut window).map.layers()[0].id();
@@ -875,8 +875,8 @@ fn a_style_survives_the_building_of_overviews() {
     let layer = app(&mut window).map.layers()[0].id();
     let mut chosen = style(&mut window, 0);
     if let Colours::Ramp { ramp, channel, .. } = &mut chosen.colours {
-        *ramp = geotiffication_core::Ramp::Batlow;
-        channel.rule = geotiffication_core::Rule::Extremes;
+        *ramp = geotiffy_core::Ramp::Batlow;
+        channel.rule = geotiffy_core::Rule::Extremes;
     }
     app(&mut window).change_style(layer, chosen);
     assert!(
@@ -887,8 +887,8 @@ fn a_style_survives_the_building_of_overviews() {
     let Colours::Ramp { channel, ramp, .. } = style(&mut window, 0).colours else {
         panic!("another kind");
     };
-    assert_eq!(ramp, geotiffication_core::Ramp::Batlow);
-    assert_eq!(channel.rule, geotiffication_core::Rule::Extremes);
+    assert_eq!(ramp, geotiffy_core::Ramp::Batlow);
+    assert_eq!(channel.rule, geotiffy_core::Rule::Extremes);
     assert_eq!(range(&mut window, 0), (40.0, 200.0));
 }
 
@@ -899,14 +899,14 @@ fn open_styled(path: &Path) -> Window {
     window
 }
 
-fn classes(window: &mut Window) -> geotiffication_core::Classes {
+fn classes(window: &mut Window) -> geotiffy_core::Classes {
     match style(window, 0).colours {
         Colours::Classes(classes) => classes,
         other => panic!("{other:?}"),
     }
 }
 
-fn values(window: &mut Window) -> geotiffication_core::UniqueValues {
+fn values(window: &mut Window) -> geotiffy_core::UniqueValues {
     match style(window, 0).colours {
         Colours::Values(values) => values,
         other => panic!("{other:?}"),
@@ -1108,7 +1108,7 @@ fn a_style_that_is_saved_is_there_when_the_file_is_opened_again() {
 #[test]
 fn a_damaged_style_file_is_named_and_the_file_opens_all_the_same() {
     let (_folder, path) = file(|path| test_files::write(path, "ZSTD"));
-    fs::write(Style::beside(&path), "{\"geotiffication_style\": 1,").unwrap();
+    fs::write(Style::beside(&path), "{\"geotiffy_style\": 1,").unwrap();
     let mut window = open(&[&path]);
     window.get_by_label_contains("map.tif.style.json");
     assert_eq!(style(&mut window, 0).channels().len(), 1);
@@ -1183,7 +1183,7 @@ fn colours_can_be_finished_and_values_hidden() {
     assert!(colour(&mut window)[0] > before[0]);
     choose(&mut window, "Smoothing:", "Soft (bilinear)");
     let smoothing = style(&mut window, 0).finish.smoothing;
-    assert_eq!(smoothing, geotiffication_core::Smoothing::Bilinear);
+    assert_eq!(smoothing, geotiffy_core::Smoothing::Bilinear);
 
     // After the two ends of the range.
     type_into(&mut window, 2, "0 to");
@@ -1236,11 +1236,8 @@ fn write_in(window: &mut Window, label: &str, text: &str) {
     wait(window, "what will be made", is_quiet);
 }
 
-fn info(path: &Path) -> geotiffication_core::RasterInfo {
-    geotiffication_core::Raster::open(path)
-        .unwrap()
-        .info()
-        .clone()
+fn info(path: &Path) -> geotiffy_core::RasterInfo {
+    geotiffy_core::Raster::open(path).unwrap().info().clone()
 }
 
 #[test]
@@ -1319,14 +1316,14 @@ fn what_lies_outside_an_outline_is_left_out() {
     wait(&mut window, "what will be made", is_quiet);
     let result = folder.path().join("result.tif");
     export(&mut window, &result);
-    let raster = geotiffication_core::Raster::open(&result).unwrap();
+    let raster = geotiffy_core::Raster::open(&result).unwrap();
     let (width, height) = (raster.info().width, raster.info().height);
     let statistics = raster.statistics(1, &mut |_| std::ops::ControlFlow::Continue(()));
     let share = statistics.unwrap().pixels_with_data as f64 / (width * height) as f64;
     assert!((share - 0.5).abs() < 0.05, "{share}");
     // The outline goes along the bottom and up the right side.
     let corner = |x: usize, y: usize| {
-        let pixel = geotiffication_core::Window {
+        let pixel = geotiffy_core::Window {
             x,
             y,
             width: 1,
@@ -1426,7 +1423,7 @@ fn bands_can_be_left_out_and_put_in_another_order() {
     export(&mut window, &result);
     let (mut before, after) = (info(&path).bands, info(&result).bands);
     before.swap(1, 2);
-    let descriptions = |bands: &[geotiffication_core::BandInfo]| -> Vec<_> {
+    let descriptions = |bands: &[geotiffy_core::BandInfo]| -> Vec<_> {
         bands
             .iter()
             .map(|band| (band.name.clone(), band.role.clone()))
@@ -1506,13 +1503,13 @@ fn open_two_for_export() -> (TempDir, Window) {
 
 /// The values of the third, fourth and fifth pixel of the first row.
 fn three_pixels(path: &Path, band: usize) -> Vec<f64> {
-    let place = geotiffication_core::Window {
+    let place = geotiffy_core::Window {
         x: 2,
         y: 0,
         width: 3,
         height: 1,
     };
-    let raster = geotiffication_core::Raster::open(path).unwrap();
+    let raster = geotiffy_core::Raster::open(path).unwrap();
     raster.read(band, place, 3, 1).unwrap()
 }
 

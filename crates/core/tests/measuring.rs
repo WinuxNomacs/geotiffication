@@ -1,7 +1,7 @@
 use std::ops::ControlFlow;
 use std::path::Path;
 
-use geotiffication_core::{Raster, Statistics};
+use geotiffy_core::{Raster, Statistics};
 use test_files::{HEIGHT, Hiding, WIDTH};
 
 /// File, band, pixels with data, then lowest, highest, mean and standard deviation.

@@ -4,7 +4,7 @@ use std::str::FromStr;
 
 use clap::error::ErrorKind;
 use clap::{Args, CommandFactory as _, ValueEnum};
-use geotiffication_core::{
+use geotiffy_core::{
     Area, Compression, ConvertOptions, Crs, Cut, Fit, Joining, Layout, Numbers, Outlook, Range,
     Raster, Resampling, Shape, convert, join, preview, preview_joined,
 };
@@ -226,7 +226,7 @@ impl Changes {
         }
     }
 
-    fn cut(&self) -> geotiffication_core::Result<Option<Cut>> {
+    fn cut(&self) -> geotiffy_core::Result<Option<Cut>> {
         if let Some(file) = &self.polygons {
             return Cut::load(file).map(Some);
         }
@@ -313,7 +313,7 @@ pub fn join_files(arguments: &Joined, joining: Joining) -> Result<(), Box<dyn Er
     let options = arguments.changes.options()?;
     let sources = (arguments.sources.iter())
         .map(Raster::open)
-        .collect::<geotiffication_core::Result<Vec<_>>>()?;
+        .collect::<geotiffy_core::Result<Vec<_>>>()?;
     let mut progress = Progress::new(match joining {
         Joining::OnTop => "Merging",
         Joining::AsBands => "Stacking",
@@ -331,7 +331,7 @@ pub fn join_files(arguments: &Joined, joining: Joining) -> Result<(), Box<dyn Er
 }
 
 /// Says how far places can be off in a result that exists by now.
-fn warn_about(outlook: geotiffication_core::Result<Outlook>) {
+fn warn_about(outlook: geotiffy_core::Result<Outlook>) {
     let accuracy = outlook.ok().and_then(|outlook| outlook.accuracy);
     if let Some(accuracy) = accuracy.filter(|accuracy| !accuracy.is_exact()) {
         eprintln!("note: {accuracy}");

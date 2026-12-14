@@ -1,9 +1,7 @@
 //! What the colours of a layer stand for.
 
 use eframe::egui::{self, Color32, Mesh, Rect, RichText, Sense, Shape, Ui, Vec2, vec2};
-use geotiffication_core::{
-    Channel, Classes, Colours, Finish, Ramp, Range, RasterInfo, RasterLayer,
-};
+use geotiffy_core::{Channel, Classes, Colours, Finish, Ramp, Range, RasterInfo, RasterLayer};
 
 /// More colours than this are shown only when the user asks for them.
 const MOST_UNASKED: usize = 12;

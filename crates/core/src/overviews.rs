@@ -116,7 +116,7 @@ impl Raster {
             return Err(reason.context("cannot keep the overviews"));
         }
         let folder = tempfile::Builder::new()
-            .prefix("geotiffication-overviews-")
+            .prefix("geotiffy-overviews-")
             .tempdir()
             .map_err(|error| Error::new(format!("cannot write temporary files: {error}")))?;
         let tie = folder.path().join("raster");

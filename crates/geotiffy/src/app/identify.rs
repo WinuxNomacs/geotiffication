@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use eframe::egui::{self, Color32, Painter, Rect, Stroke, Ui};
-use geotiffication_core::{
+use geotiffy_core::{
     BandValue, Crs, LayerData, LayerId, Map, Pixel, PlacedRaster, TemporaryOverviews,
     convert_points,
 };
@@ -186,7 +186,7 @@ fn value_text(band: &BandValue) -> String {
 
 #[cfg(test)]
 mod tests {
-    use geotiffication_core::Number;
+    use geotiffy_core::Number;
 
     use super::*;
 

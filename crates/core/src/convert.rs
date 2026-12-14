@@ -678,7 +678,7 @@ impl<'a> Plan<'a> {
         }
 
         // The order of a cloud-optimized file is known only when all pixels are.
-        let path = new.path().with_file_name("geotiffication-pixels");
+        let path = new.path().with_file_name("geotiffy-pixels");
         let quick = Store {
             compression: Compression::Zstd,
             layout: Layout::Tiles,

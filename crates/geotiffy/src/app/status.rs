@@ -1,7 +1,7 @@
 //! The bar below the map: where the pointer is, how large the map is shown, and in which coordinate system.
 
 use eframe::egui::{self, Align, Layout, Ui};
-use geotiffication_core::{Crs, Ruler};
+use geotiffy_core::{Crs, Ruler};
 
 use super::layers::Action;
 use super::panels::name;
@@ -95,7 +95,7 @@ fn three_digits(value: f64) -> String {
 /// Without the digits that only come from calculating with binary numbers.
 pub fn number_text(value: f64) -> String {
     let rounded: f64 = format!("{value:.11e}").parse().unwrap_or(value);
-    geotiffication_core::Number::Real(rounded).to_string()
+    geotiffy_core::Number::Real(rounded).to_string()
 }
 
 #[cfg(test)]

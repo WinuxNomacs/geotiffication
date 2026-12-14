@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use geotiffication_core::{
+use geotiffy_core::{
     Area, Channel, Colours, Crs, Drawing, PlacedRaster, Ramp, Range, Raster, Rule, Style, Within,
 };
 use tempfile::TempDir;
@@ -169,7 +169,7 @@ fn a_range_can_follow_from_what_the_map_shows() {
         Crs::from_epsg(3857).unwrap(),
     );
     let corners = [(area.west, area.south), (area.east, area.north)];
-    let corners = geotiffication_core::convert_points(&utm, &mercator, &corners).unwrap();
+    let corners = geotiffy_core::convert_points(&utm, &mercator, &corners).unwrap();
     let (from, to) = (corners[0].unwrap(), corners[1].unwrap());
     let bent = Area {
         west: from.0,

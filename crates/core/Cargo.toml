@@ -1,5 +1,5 @@
 [package]
-name = "geotiffication-core"
+name = "geotiffy-core"
 description = "Reads, analyses and edits GeoTIFF rasters"
 version.workspace = true
 edition.workspace = true

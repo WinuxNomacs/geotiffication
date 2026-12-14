@@ -4,7 +4,7 @@ use std::fs;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
-use geotiffication_core::{
+use geotiffy_core::{
     Area, Compression, ConvertOptions, Crs, Cut, Joining, Layout, Numbers, Raster, Resampling,
     Shape, Window, convert, join, preview_joined,
 };

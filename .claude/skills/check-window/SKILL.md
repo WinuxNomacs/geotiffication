@@ -1,11 +1,11 @@
 ---
 name: check-window
-description: Open the real geotiffication window on Windows and in WSL, capture it and look at it. Use after any change to the app, its graphics or its dependencies, since the automated tests draw without a real window and miss driver crashes.
+description: Open the real geotiffy window on Windows and in WSL, capture it and look at it. Use after any change to the app, its graphics or its dependencies, since the automated tests draw without a real window and miss driver crashes.
 ---
 
 # Check the real window
 
-The tests in `crates/geotiffication/src/app/` run the interface without a window. They passed while the program crashed
+The tests in `crates/geotiffy/src/app/` run the interface without a window. They passed while the program crashed
 inside a graphics driver on start, so a change to the app is not done until the real window has been seen.
 
 Put every output in a scratch folder (`$out` below), never in the repository. Run from the repository root.
@@ -29,14 +29,14 @@ the style beside the file (`kept.png`) and elsewhere, loads it again (`loaded.pn
 (`export.png`, `export-rectangle.png`) that becomes a layer in grey on top (`exported.png`), measures an area (`area.png`),
 saves a picture (`saved.png`, see-through around the hills) and opens the file dialog. Expect "style file exists: True",
 "style saved elsewhere: True", "exported.tif exists: True", "saved.png exists: True" and
-"dialog: Open GeoTIFF files", and "Results" floating at the end (`after.png`).
+"dialog: Open files", and "Results" floating at the end (`after.png`).
 
 ## Linux
 
 Build in the container, copying the program out of the cache volume to `$out`:
 
 ```powershell
-docker run --rm -v "${PWD}:/src:ro" -v geotiffication-cargo-el9:/cache -v "${out}:/out" geotiffication-build:el9 sh -c "cargo build --release --locked && cp /cache/target/release/geotiffication /out/"
+docker run --rm -v "${PWD}:/src:ro" -v geotiffy-cargo-el9:/cache -v "${out}:/out" geotiffy-build:el9 sh -c "cargo build --release --locked && cp /cache/target/release/geotiffy /out/"
 ```
 
 Then in WSL: `run-in-wsl.sh <program> <file.tif> <picture.png>`. Expect "still open when its time was up" twice, and the
