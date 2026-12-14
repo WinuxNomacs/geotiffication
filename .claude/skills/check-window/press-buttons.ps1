@@ -77,6 +77,14 @@ try {
   if(-not [Shot]::SaveAs('Export to a GeoTIFF file', (Join-Path (Resolve-Path $Out) 'merged'))){ throw 'no dialog to merge with' }
   Start-Sleep -Seconds 2; "merged.tif exists: $(Test-Path "$Out\merged.tif")"; [Shot]::Save($h,"$Out\merged.png")
   Press 'Close the panel Export'
+  Press 'More for hills'; Press 'Analyse'; Start-Sleep 1
+  $chart=(Find 'Histogram of hills').Current.BoundingRectangle; $at=[Shot]::Inside($h,[int]($chart.X+$chart.Width/3),[int]($chart.Y+$chart.Height/2))
+  [Shot]::Move($h,$at.X,$at.Y); Start-Sleep -Milliseconds 300; [Shot]::Save($h,"$Out\histogram.png")
+  Choose 'Tool:' 'Profile along a line'; Click 900 300; Click 1300 450; Press 'Measure area'; Press 'Measure area'
+  Press 'Draw a line'; Click 900 300; Click 1300 450; Click 1400 300; Start-Sleep 1
+  [Shot]::Move($h,$at.X,$at.Y); Start-Sleep -Milliseconds 300; [Shot]::Save($h,"$Out\profile.png")
+  Choose 'Tool:' 'Count values'; Press 'Count'; Start-Sleep 1; [Shot]::Save($h,"$Out\counted.png")
+  Press 'Close the panel Analyse'; Press 'Close the panel Chart'
   Press 'Measure area'; Click 900 500; Click 1300 500; Click 1300 800; [Shot]::Move($h,900,800); Start-Sleep -Milliseconds 400
   [Shot]::Save($h,"$Out\area.png"); Press 'Measure area'
   Remove-Item "$Out\saved.png" -ErrorAction SilentlyContinue

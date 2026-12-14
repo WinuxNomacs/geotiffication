@@ -7,6 +7,8 @@ use eframe::egui::{
 pub enum Place {
     Left,
     Right,
+    /// Below the map, between the panels on both sides.
+    Bottom,
     /// On top of the map, with its top left corner here.
     Floating(Pos2),
 }
@@ -16,6 +18,9 @@ const DOCKS_WITHIN: f32 = 60.0;
 
 const WIDTH: f32 = 280.0;
 
+/// Of those below the map.
+const HEIGHT: f32 = 220.0;
+
 /// The room for the buttons at the end of a title.
 const BUTTONS_WIDTH: f32 = 56.0;
 
@@ -24,6 +29,8 @@ pub struct Panel {
     pub place: Place,
     pub is_open: bool,
     can_close: bool,
+    /// What it shows is as large as the panel, so that nothing has to scroll.
+    fills: bool,
     /// Drawn in this frame. One that moves is drawn in its new place from the next frame on, never twice in one.
     is_drawn: bool,
     /// From the corner of the panel to the pointer that moves it.
@@ -37,6 +44,7 @@ impl Panel {
             place: Place::Left,
             is_open: true,
             can_close: false,
+            fills: false,
             is_drawn: false,
             held: None,
         }
@@ -49,6 +57,49 @@ impl Panel {
             is_open: false,
             can_close: true,
             ..Panel::new(name)
+        }
+    }
+
+    /// One that opens below the map, and can be closed again.
+    pub fn for_chart(name: &'static str) -> Self {
+        Panel {
+            place: Place::Bottom,
+            fills: true,
+            ..Panel::closed(name)
+        }
+    }
+
+    /// The size when it floats.
+    fn size(&self) -> Vec2 {
+        match self.fills {
+            true => vec2(520.0, 280.0),
+            false => vec2(WIDTH, 320.0),
+        }
+    }
+
+    /// Its title, and what it shows in the rest of the room. `height` is for both.
+    fn show(
+        &mut self,
+        ui: &mut Ui,
+        window: Rect,
+        (height, shrinks): (f32, bool),
+        show: &mut dyn FnMut(&mut Ui),
+    ) {
+        let top = ui.cursor().top();
+        self.header(ui, window);
+        let height = height - (ui.cursor().top() - top);
+        if self.fills {
+            let size = vec2(ui.available_width(), height.max(60.0));
+            ui.allocate_ui(size, |ui| {
+                ui.set_max_height(size.y);
+                show(ui);
+            });
+        } else {
+            egui::ScrollArea::vertical()
+                .id_salt(self.name)
+                .max_height(height)
+                .auto_shrink([false, shrinks])
+                .show(ui, show);
         }
     }
 
@@ -79,6 +130,7 @@ impl Panel {
                 for (text, place) in [
                     ("Dock on the left", Place::Left),
                     ("Dock on the right", Place::Right),
+                    ("Dock at the bottom", Place::Bottom),
                     ("Float", floating),
                 ] {
                     if ui.button(text).clicked() {
@@ -124,18 +176,22 @@ fn near_side(window: Rect, pointer: Pos2) -> Option<(Rect, Place)> {
         Some((strip(window.left()), Place::Left))
     } else if pointer.x > window.right() - DOCKS_WITHIN {
         Some((strip(window.right() - DOCKS_WITHIN), Place::Right))
+    } else if pointer.y > window.bottom() - DOCKS_WITHIN {
+        let strip = window.with_min_y(window.bottom() - DOCKS_WITHIN);
+        Some((strip, Place::Bottom))
     } else {
         None
     }
 }
 
-/// Shows the panels that are docked, one beneath the other, and takes their room from `ui`.
+/// Shows the panels that are docked, and takes their room from `ui`: one beneath the other at the sides, and one beside the
+/// other at the bottom.
 pub fn show_docked(ui: &mut Ui, panels: &mut [Panel], show: &mut dyn FnMut(usize, &mut Ui)) {
     let window = ui.available_rect_before_wrap();
     for panel in &mut *panels {
         panel.is_drawn = false;
     }
-    for side in [Place::Left, Place::Right] {
+    for side in [Place::Left, Place::Right, Place::Bottom] {
         let here: Vec<usize> = (0..panels.len())
             .filter(|&index| {
                 let panel = &panels[index];
@@ -146,6 +202,24 @@ pub fn show_docked(ui: &mut Ui, panels: &mut [Panel], show: &mut dyn FnMut(usize
             panels[index].is_drawn = true;
         }
         if here.is_empty() {
+            continue;
+        }
+        if side == Place::Bottom {
+            egui::Panel::bottom("bottom")
+                .resizable(true)
+                .default_size(HEIGHT)
+                .min_size(120.0)
+                .show(ui, |ui| {
+                    let height = ui.available_height();
+                    // Otherwise it would become as low as what it shows at first.
+                    ui.set_min_height(height);
+                    ui.columns(here.len(), |columns| {
+                        for (ui, index) in columns.iter_mut().zip(here) {
+                            let room = (height, false);
+                            panels[index].show(ui, window, room, &mut |ui| show(index, ui));
+                        }
+                    });
+                });
             continue;
         }
         let column = match side {
@@ -159,16 +233,12 @@ pub fn show_docked(ui: &mut Ui, panels: &mut [Panel], show: &mut dyn FnMut(usize
             .show(ui, |ui| {
                 let last = here.len() - 1;
                 for (position, index) in here.into_iter().enumerate() {
-                    panels[index].header(ui, window);
                     let height = match position {
                         _ if position == last => ui.available_height(),
                         _ => ui.available_height() * 0.65,
                     };
-                    egui::ScrollArea::vertical()
-                        .id_salt(index)
-                        .max_height(height)
-                        .auto_shrink([false, position != last])
-                        .show(ui, |ui| show(index, ui));
+                    let room = (height, position != last);
+                    panels[index].show(ui, window, room, &mut |ui| show(index, ui));
                     if position != last {
                         ui.separator();
                     }
@@ -202,11 +272,10 @@ pub fn show_floating(
             .movable(false)
             .constrain(false)
             .current_pos(corner)
-            .default_width(WIDTH)
-            .default_height(320.0)
+            .default_size(panel.size())
             .show(context, |ui| {
-                panel.header(ui, window);
-                egui::ScrollArea::vertical().show(ui, |ui| show(index, ui));
+                let room = (ui.available_height(), true);
+                panel.show(ui, window, room, &mut |ui| show(index, ui));
             });
     }
 }
@@ -226,9 +295,12 @@ mod tests {
     #[test]
     fn a_panel_docks_only_when_it_is_dropped_at_a_side() {
         let window = Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 600.0));
-        let place = |x: f32| near_side(window, pos2(x, 300.0)).map(|(_, place)| place);
-        assert_eq!(place(10.0), Some(Place::Left));
-        assert_eq!(place(500.0), None);
-        assert_eq!(place(995.0), Some(Place::Right));
+        let place = |x: f32, y: f32| near_side(window, pos2(x, y)).map(|(_, place)| place);
+        assert_eq!(place(10.0, 300.0), Some(Place::Left));
+        assert_eq!(place(500.0, 300.0), None);
+        assert_eq!(place(995.0, 300.0), Some(Place::Right));
+        assert_eq!(place(500.0, 590.0), Some(Place::Bottom));
+        // A side reaches down to the corner.
+        assert_eq!(place(10.0, 590.0), Some(Place::Left));
     }
 }
