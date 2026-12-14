@@ -172,15 +172,23 @@ impl PlacedRaster {
     /// The pixel at a place on the map, as the file stores it. `None` beside the raster.
     pub fn identify(&self, place: (f64, f64)) -> Result<Option<Pixel>> {
         let mut place = [place];
-        if let Some(conversion) = &self.to_raster {
-            conversion.convert(&mut place);
-        }
-        let (x, y) = self.to_pixels.apply(place[0]);
+        self.find_pixels(&mut place);
+        let [(x, y)] = place;
         let info = self.raster.info();
         if !(x >= 0.0 && y >= 0.0 && x < info.width as f64 && y < info.height as f64) {
             return Ok(None);
         }
         self.raster.pixel(x as usize, y as usize).map(Some)
+    }
+
+    /// Takes places on the map to columns and rows of the raster, also beside it.
+    pub(crate) fn find_pixels(&self, places: &mut [(f64, f64)]) {
+        if let Some(conversion) = &self.to_raster {
+            conversion.convert(places);
+        }
+        for place in places {
+            *place = self.to_pixels.apply(*place);
+        }
     }
 
     /// The style with its ranges found again, from the whole file or from what `view` shows of it, as each asks for.
@@ -277,12 +285,7 @@ impl PlacedRaster {
                 )
             })
             .collect();
-        if let Some(conversion) = &self.to_raster {
-            conversion.convert(&mut points);
-        }
-        for point in &mut points {
-            *point = self.to_pixels.apply(*point);
-        }
+        self.find_pixels(&mut points);
         Net::new(points, columns, step)
     }
 

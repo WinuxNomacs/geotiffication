@@ -7,6 +7,7 @@ mod open_files;
 mod output;
 mod overviews;
 mod picture;
+mod profile;
 mod progress;
 mod stats;
 mod validate;
@@ -40,12 +41,9 @@ enum Command {
         json: bool,
     },
     /// Show the lowest, highest and mean value of each band, and how much they vary
-    Stats {
-        file: PathBuf,
-        /// Print JSON, for scripts
-        #[arg(long)]
-        json: bool,
-    },
+    Stats(stats::Arguments),
+    /// Show the values along a line, for a section through a landscape
+    Profile(profile::Arguments),
     /// Read a whole file and say which parts are damaged
     Validate {
         file: PathBuf,
@@ -81,7 +79,8 @@ fn main() -> ExitCode {
     open_files::allow_many();
     let outcome = match arguments.command {
         Some(Command::Info { file, json }) => info::run(&file, json),
-        Some(Command::Stats { file, json }) => stats::run(&file, json),
+        Some(Command::Stats(arguments)) => stats::run(&arguments),
+        Some(Command::Profile(arguments)) => profile::run(&arguments),
         Some(Command::Validate { file, json }) => validate::run(&file, json),
         Some(Command::Convert(arguments)) => convert::run(&arguments),
         Some(Command::Merge(arguments)) => convert::join_files(&arguments, Joining::OnTop),

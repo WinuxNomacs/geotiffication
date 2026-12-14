@@ -1,7 +1,7 @@
 use crate::error::{Error, Result};
 use crate::job::{OnProgress, report};
 use crate::parts::Parts;
-use crate::raster::Raster;
+use crate::raster::{BandInfo, Raster, Window};
 
 /// What the values of a band amount to. Pixels that hold no data or are fully transparent are left out.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -27,35 +27,12 @@ impl Raster {
     /// Reads a whole band, counted from 1, part by part, and sums it up.
     pub fn statistics(&self, band: usize, on_progress: OnProgress) -> Result<Statistics> {
         let info = self.info();
-        let Some(about) = band.checked_sub(1).and_then(|index| info.bands.get(index)) else {
-            return Err(Error::new(format!("there is no band {band}")));
-        };
-        if about.is_complex() {
-            return Err(Error::new(format!(
-                "band {band} holds complex numbers, which have no lowest or highest value"
-            )));
-        }
-        let parts = Parts::of(info.width, info.height, about.block_size);
         let mut sum = Sum::default();
-        for (done, window) in parts.windows().enumerate() {
-            report(on_progress, done, parts.count())?;
-            let values = self.read(band, window, window.width, window.height)?;
-            // The opacity band does not hide itself.
-            let opacity = if info.opacity_band == Some(band) {
-                None
-            } else {
-                self.opacity(window, window.width, window.height)?
-            };
-            for (index, &value) in values.iter().enumerate() {
-                let hidden = opacity
-                    .as_ref()
-                    .is_some_and(|opacity| opacity[index] == 0.0);
-                if !hidden && !about.is_missing(value) {
-                    sum.add(value);
-                }
-            }
-        }
-        report(on_progress, 1, 1)?;
+        self.each_part(band, on_progress, &mut |_, values| {
+            let is_there = |value: &&f64| !value.is_nan();
+            values.iter().filter(is_there).for_each(|&it| sum.add(it));
+            Ok(())
+        })?;
         Ok(Statistics {
             pixels: info.width as u64 * info.height as u64,
             pixels_with_data: sum.count,
@@ -66,6 +43,51 @@ impl Raster {
                 standard_deviation: (sum.squares / sum.count as f64).sqrt(),
             }),
         })
+    }
+
+    /// What the file says about a band, counted from 1, whose values are plain numbers.
+    pub(crate) fn number_band(&self, band: usize) -> Result<&BandInfo> {
+        let Some(about) = (band.checked_sub(1)).and_then(|index| self.info().bands.get(index))
+        else {
+            return Err(Error::new(format!("there is no band {band}")));
+        };
+        if about.is_complex() {
+            return Err(Error::new(format!(
+                "band {band} holds complex numbers, which have no lowest or highest value"
+            )));
+        }
+        Ok(about)
+    }
+
+    /// Reads a whole band, counted from 1, part by part. Pixels that hold no data or are fully transparent are not a number.
+    pub(crate) fn each_part(
+        &self,
+        band: usize,
+        on_progress: OnProgress,
+        take: &mut dyn FnMut(Window, &[f64]) -> Result<()>,
+    ) -> Result<()> {
+        let (info, about) = (self.info(), self.number_band(band)?);
+        let parts = Parts::of(info.width, info.height, about.block_size);
+        for (done, window) in parts.windows().enumerate() {
+            report(on_progress, done, parts.count())?;
+            let mut values = self.read(band, window, window.width, window.height)?;
+            // The opacity band does not hide itself.
+            let opacity = if info.opacity_band == Some(band) {
+                None
+            } else {
+                self.opacity(window, window.width, window.height)?
+            };
+            for (index, value) in values.iter_mut().enumerate() {
+                let hidden = opacity
+                    .as_ref()
+                    .is_some_and(|opacity| opacity[index] == 0.0);
+                if hidden || about.is_missing(*value) {
+                    *value = f64::NAN;
+                }
+            }
+            take(window, &values)?;
+        }
+        report(on_progress, 1, 1)
     }
 }
 

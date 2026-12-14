@@ -1,5 +1,7 @@
+mod analysing;
 mod background;
 mod canvas;
+mod chart;
 mod exporting;
 mod identify;
 mod jobs;
@@ -26,10 +28,11 @@ use std::time::Duration;
 
 use eframe::egui::{self, Key, Rect, Ui};
 use geotiffy_core::{
-    Area, Channel, Crs, LayerData, LayerId, Map, RasterLayer, Ruler, STYLE_SUFFIX, Style,
+    Area, Channel, Crs, LayerData, LayerId, Map, RasterLayer, Ruler, STYLE_SUFFIX, Style, Table,
     TemporaryOverviews, Within,
 };
 
+use analysing::{Analysing, Candidate};
 use exporting::{Exported, Exporting, Polygons};
 use identify::{Asked, Identified};
 use jobs::{Build, Built, Job, Opened, Position, Progress};
@@ -104,11 +107,12 @@ struct App {
     building: Option<Build>,
     moving: Option<(Crs, Job<Vec<Moved>>)>,
 
-    panels: [Panel; 4],
+    panels: [Panel; PANELS],
     /// Those of the last frame, for what is drawn while they are being shown.
-    panels_open: [bool; 4],
+    panels_open: [bool; PANELS],
     styling: Styling,
     exporting: Exporting,
+    analysing: Analysing,
     /// The layer to take polygons for.
     choosing_polygons: Option<Job<ChosenPolygons>>,
     /// The layer whose ranges are being found, and those that are next, with the part of the map that was seen.
@@ -128,7 +132,8 @@ struct App {
     measured: Option<Measured>,
     identified: Option<Identified>,
     saving: Option<Saving>,
-    saving_styles: Vec<Saving>,
+    /// Styles and tables.
+    saving_files: Vec<Saving>,
     /// Styles that are being loaded or looked for, with the layers they are for.
     fetching_styles: Vec<(LayerId, Job<Fetched>)>,
 }
@@ -140,9 +145,13 @@ struct Saving {
     is_writing: Arc<AtomicBool>,
 }
 
-/// The places of two panels among the others.
+const PANELS: usize = 6;
+
+/// The places of some panels among the others.
 const STYLE: usize = 2;
 const EXPORT: usize = 3;
+const ANALYSE: usize = 4;
+const CHART: usize = 5;
 
 /// `None` when no file was chosen.
 type ChosenPolygons = Result<Option<Polygons>, String>;
@@ -205,10 +214,13 @@ impl App {
                 Panel::new("Results"),
                 Panel::closed("Style"),
                 Panel::closed("Export"),
+                Panel::closed("Analyse"),
+                Panel::for_chart("Chart"),
             ],
-            panels_open: [false; 4],
+            panels_open: [false; PANELS],
             styling: Styling::default(),
             exporting: Exporting::default(),
+            analysing: Analysing::default(),
             choosing_polygons: None,
             finding: None,
             to_find: VecDeque::new(),
@@ -222,7 +234,7 @@ impl App {
             measured: None,
             identified: None,
             saving: None,
-            saving_styles: Vec::new(),
+            saving_files: Vec::new(),
             fetching_styles: Vec::new(),
         }
     }
@@ -245,10 +257,13 @@ impl App {
             .inner;
         let window = ui.available_rect_before_wrap();
         let mut actions = Vec::new();
-        let mut panels = std::mem::replace(&mut self.panels, [""; 4].map(Panel::new));
+        let mut panels = std::mem::replace(&mut self.panels, [""; PANELS].map(Panel::new));
         self.panels_open = panels.each_ref().map(|panel| panel.is_open);
         if !self.panels_open[EXPORT] {
             self.exporting.rest();
+        }
+        if !self.is_analysing() {
+            self.analysing.rest();
         }
         panels::show_docked(ui, &mut panels, &mut |index, ui| {
             self.show_panel(index, ui, &mut actions);
@@ -279,7 +294,7 @@ impl App {
 
     fn show_panel(&mut self, index: usize, ui: &mut Ui, actions: &mut Vec<Action>) {
         match index {
-            1 => return self.show_results(ui),
+            1 => return self.show_results(ui, actions),
             STYLE => {
                 let finding = self.finding.iter().map(|(layer, _)| layer);
                 let finding: Vec<_> = finding
@@ -293,7 +308,20 @@ impl App {
                     view: self.view.map(|view| view.area(self.canvas)),
                     version: &|layer| self.shown.get(&layer).map_or(0, |it| it.version.file),
                 };
-                return self.exporting.show(ui, &around, actions);
+                let was_drawing = self.exporting.is_drawing();
+                self.exporting.show(ui, &around, actions);
+                if !was_drawing && self.exporting.is_drawing() {
+                    self.analysing.stop_drawing();
+                }
+                return;
+            }
+            ANALYSE => {
+                let rasters = candidates(&self.map, &self.shown);
+                return self.analysing.show(ui, &rasters, actions);
+            }
+            CHART => {
+                let rasters = candidates(&self.map, &self.shown);
+                return self.analysing.show_chart(ui, &rasters);
             }
             _ => {}
         }
@@ -313,7 +341,17 @@ impl App {
         .show(ui);
     }
 
-    fn show_results(&self, ui: &mut Ui) {
+    /// Whether a panel is open that shows what the analysis finds.
+    fn is_analysing(&self) -> bool {
+        self.panels_open[ANALYSE] || self.panels_open[CHART]
+    }
+
+    fn show_results(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        if self.analysing.has_results() {
+            let rasters = candidates(&self.map, &self.shown);
+            self.analysing.show_results(ui, &rasters, actions);
+            ui.separator();
+        }
         let measured = self.measuring.as_ref().zip(self.measured.as_ref());
         if let Some((measuring, measured)) = measured {
             measuring::show(ui, measuring, measured);
@@ -382,6 +420,11 @@ impl App {
         self.receive_styles();
         self.receive_ranges(context);
         self.receive_export(context);
+        self.analysing.receive_counted(context);
+        if self.is_analysing() {
+            let rasters = candidates(&self.map, &self.shown);
+            (self.analysing).ask(context, &rasters, self.map.crs.as_ref());
+        }
         if let Some(identified) = &mut self.identified {
             identified.receive();
         }
@@ -514,6 +557,9 @@ impl App {
                     if let Some(drawing) = &mut self.exporting.drawing {
                         drawing.move_to(old, &crs);
                     }
+                    if let Some(line) = &mut self.analysing.drawing {
+                        line.move_to(old, &crs);
+                    }
                     let identified = self.identified.take();
                     self.identified = identified.and_then(|it| it.moved(old, &crs));
                 }
@@ -561,6 +607,7 @@ impl App {
         if let Some(identified) = &mut self.identified {
             identified.forget(layer);
         }
+        self.analysing.forget(layer);
         let is_asked = (self.building.as_ref()).is_some_and(|build| build.layer == layer)
             || self.to_build.iter().any(|(next, _)| *next == layer);
         // A layer that has been removed meanwhile.
@@ -666,6 +713,22 @@ impl App {
                 self.panels[EXPORT].is_open = true;
             }
             Action::Export => self.export(context, frame),
+            Action::ShowAnalysis(layer) => {
+                self.analysing.choose(layer);
+                self.panels[ANALYSE].is_open = true;
+                self.panels[CHART].is_open |= self.analysing.has_chart();
+            }
+            Action::ShowChart => self.panels[CHART].is_open = true,
+            Action::DrawProfile => {
+                self.measuring = None;
+                self.exporting.stop_drawing();
+                self.analysing.draw();
+            }
+            Action::SaveTable {
+                table,
+                name,
+                sources,
+            } => self.save_table(*table, &name, sources, context, frame),
             Action::StopExport => {
                 if let Some(export) = &self.exporting.export {
                     export.progress.stop();
@@ -706,6 +769,7 @@ impl App {
     fn remove(&mut self, layer: LayerId) {
         self.map.remove(layer);
         self.shown.remove(&layer);
+        self.analysing.forget(layer);
         self.reader.set_source(layer, None);
         self.tiles.remove(layer);
         self.to_build.retain(|(other, _)| *other != layer);
@@ -727,6 +791,7 @@ impl App {
             self.division = None;
             self.history = History::default();
             self.measuring = None;
+            self.analysing.drawing = None;
             self.identified = None;
         }
     }
@@ -795,11 +860,11 @@ impl App {
 
     fn receive_styles(&mut self) {
         let mut finished = Vec::new();
-        self.saving_styles
+        self.saving_files
             .retain(|saving| match saving.job.result() {
                 None => true,
                 Some(result) => {
-                    let stopped = || Err("Saving the style stopped unexpectedly".into());
+                    let stopped = || Err("Saving the file stopped unexpectedly".into());
                     finished.push(result.unwrap_or_else(stopped));
                     false
                 }
@@ -849,7 +914,7 @@ impl App {
             }
         });
         let is_writing = Arc::new(AtomicBool::new(true));
-        self.saving_styles.push(Saving { job, is_writing });
+        self.saving_files.push(Saving { job, is_writing });
     }
 
     fn save_style_as(
@@ -880,7 +945,52 @@ impl App {
                 Err(error) => Err(error.to_string()),
             }
         });
-        self.saving_styles.push(Saving { job, is_writing });
+        self.saving_files.push(Saving { job, is_writing });
+    }
+
+    fn save_table(
+        &mut self,
+        table: Table,
+        name: &str,
+        sources: Vec<PathBuf>,
+        context: &egui::Context,
+        frame: Option<&eframe::Frame>,
+    ) {
+        let mut dialog = rfd::FileDialog::new()
+            .set_title("Save as CSV")
+            .set_file_name(saving::possible_name(name))
+            .add_filter("CSV tables", &["csv"]);
+        if let Some(frame) = frame {
+            dialog = dialog.set_parent(frame);
+        }
+        self.write_table(table, sources, context, || {
+            open_dialog::ask_where_to_save(dialog)
+        });
+    }
+
+    /// `ask` finds out where to write, in the thread that does the work.
+    fn write_table(
+        &mut self,
+        table: Table,
+        sources: Vec<PathBuf>,
+        context: &egui::Context,
+        ask: impl FnOnce() -> Result<Option<PathBuf>, String> + Send + 'static,
+    ) {
+        let is_writing = Arc::new(AtomicBool::new(false));
+        let writing = is_writing.clone();
+        let job = Job::start(context, move || {
+            let Some(chosen) = ask()? else {
+                return Ok(None);
+            };
+            writing.store(true, Ordering::Relaxed);
+            let (file, overwrite) = saving::csv_name(chosen);
+            let sources: Vec<&Path> = sources.iter().map(PathBuf::as_path).collect();
+            match table.save(&file, &sources, overwrite) {
+                Ok(()) => Ok(Some(format!("Saved {}.", file.display()))),
+                Err(error) => Err(error.to_string()),
+            }
+        });
+        self.saving_files.push(Saving { job, is_writing });
     }
 
     fn load_style(
@@ -1160,12 +1270,13 @@ impl App {
         if let Some(export) = &self.exporting.export {
             export.progress.stop();
         }
+        self.analysing.stop();
         self.reader.stop(Duration::from_secs(3));
         for saving in self
             .saving
             .take()
             .into_iter()
-            .chain(self.saving_styles.drain(..))
+            .chain(self.saving_files.drain(..))
         {
             if saving.is_writing.load(Ordering::Relaxed) {
                 saving.job.wait(Duration::from_secs(5));
@@ -1193,6 +1304,29 @@ impl eframe::App for App {
     fn on_exit(&mut self) {
         self.close();
     }
+}
+
+/// The layers with a raster, from the top down.
+fn candidates<'a>(map: &'a Map, shown: &HashMap<LayerId, Shown>) -> Vec<Candidate<'a>> {
+    let layers = map.layers().iter().filter_map(|layer| {
+        let (LayerData::Raster(raster), Some(shown)) = (&layer.data, shown.get(&layer.id())) else {
+            return None;
+        };
+        Some(Candidate {
+            source: analysing::Source {
+                layer: layer.id(),
+                file: shown.file.clone(),
+                overviews: shown.temporary.clone(),
+                version: shown.version.file,
+            },
+            name: &layer.name,
+            is_visible: layer.is_visible,
+            is_placed: shown.position.is_ok(),
+            info: &raster.info,
+            style: &raster.style,
+        })
+    });
+    layers.collect()
 }
 
 fn style_dialog(frame: Option<&eframe::Frame>) -> rfd::FileDialog {

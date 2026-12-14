@@ -60,10 +60,11 @@ fn is_quiet(app: &App) -> bool {
         && app.saving.is_none()
         && app.finding.is_none()
         && app.to_find.is_empty()
-        && app.saving_styles.is_empty()
+        && app.saving_files.is_empty()
         && app.fetching_styles.is_empty()
         && app.choosing_polygons.is_none()
         && app.exporting.is_idle()
+        && app.analysing.is_idle()
         && !app.identified.as_ref().is_some_and(Identified::is_waiting)
 }
 
@@ -1611,5 +1612,231 @@ fn an_export_that_is_stopped_or_cut_off_by_closing_leaves_no_trace() {
             }
         }
         assert_eq!(names(&folder), before);
+    }
+}
+
+/// Opens the panel to look into the values of a layer.
+fn analyse(window: &mut Window, layer: &str) {
+    click(window, &format!("More for {layer}"));
+    click(window, "Analyse");
+    wait(window, "the chart", is_quiet);
+}
+
+/// What the button of the panel would save, saved without a dialog.
+fn save_chart(window: &mut Window, result: &Path) -> String {
+    let button = window.get_by_label("Save as CSV");
+    assert!(!button.accesskit_node().is_disabled());
+    let context = window.ctx.clone();
+    let app_now = app(window);
+    let rasters = candidates(&app_now.map, &app_now.shown);
+    let Some(Action::SaveTable { table, sources, .. }) = app_now.analysing.table(&rasters) else {
+        panic!("there is nothing to save");
+    };
+    let chosen = result.to_owned();
+    app(window).write_table(*table, sources, &context, move || Ok(Some(chosen)));
+    wait(window, "the table", is_quiet);
+    fs::read_to_string(result).unwrap()
+}
+
+#[test]
+fn a_histogram_shows_below_the_map_and_follows_what_is_chosen() {
+    let (folder, path) = file(test_files::write_satellite);
+    let mut window = open(&[&path]);
+    let before = app(&mut window).canvas;
+    analyse(&mut window, "map");
+    // A satellite image opens with its red band first, which is the third.
+    window.get_by_label("Histogram of map, band 3: Red");
+    let chart = window.get_by_label("Histogram of map, band 3: Red").rect();
+    let after = app(&mut window).canvas;
+    assert!(after.height() < before.height() && chart.top() >= after.bottom());
+    assert!(chart.height() > 100.0 && chart.bottom() < 700.0, "{chart}");
+
+    choose(&mut window, "Band:", "4: NIR");
+    let csv = save_chart(&mut window, &folder.path().join("counts.csv"));
+    let mut rows = csv.lines();
+    assert_eq!(rows.next(), Some("\u{feff}from,to,pixels"));
+    // 300 columns in steps of two whole numbers.
+    assert_eq!(rows.next(), Some("3999.5,4001.5,400"));
+    assert_eq!(rows.count(), 149);
+
+    // The pointer says what a step holds.
+    let chart = window.get_by_label("Histogram of map, band 4: NIR").rect();
+    window.hover_at(chart.center());
+    window.run_steps(4);
+    window.get_by_label("400 pixels, 0.67 %");
+
+    click(&mut window, "Close the panel Chart");
+    assert!((window.query_by_label_contains("Histogram of")).is_none());
+    assert!(app(&mut window).canvas.height() > after.height());
+    click(&mut window, "Close the panel Analyse");
+    analyse(&mut window, "map");
+    window.get_by_label("Histogram of map, band 4: NIR");
+}
+
+#[test]
+fn a_profile_shows_the_layers_with_heights_along_a_drawn_line() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = |name: &str| folder.path().join(name);
+    test_files::write(&at("ground.tif"), "ZSTD");
+    test_files::write(&at("surface.tif"), "ZSTD");
+    test_files::write_classes(&at("classes.tif"));
+    let mut window = open(&[&at("ground.tif"), &at("classes.tif"), &at("surface.tif")]);
+    analyse(&mut window, "surface");
+    choose(&mut window, "Tool:", "Profile along a line");
+    window.get_by_label("Draw a line on the map to see the values along it.");
+    let start = click_map(&mut window, -60.0, 0.0);
+    click_map(&mut window, 20.0, 0.0);
+    // It shows while the line is still being drawn.
+    wait(&mut window, "the first part", is_quiet);
+    window.get_by_label("Profile of surface, ground");
+    click_map(&mut window, 60.0, 40.0);
+    window.key_press(Key::Enter);
+    window.run_steps(2);
+    wait(&mut window, "the profile", is_quiet);
+    assert!(app(&mut window).identified.is_none());
+
+    let csv = save_chart(&mut window, &at("line.csv"));
+    let mut rows = csv.lines();
+    assert_eq!(rows.next(), Some("\u{feff}distance,x,y,surface,ground"));
+    let first: Vec<f64> = (rows.next().unwrap().split(','))
+        .map(|number| number.parse().unwrap())
+        .collect();
+    let (column, row) = ((start.0 - 5e5) / 10.0, (4_983_000.0 - start.1) / 10.0);
+    let value = f64::from(test_files::value(column as usize, row as usize));
+    assert_eq!(first, [0.0, start.0, start.1, value, value]);
+
+    // The place under the pointer is marked on the map: here the end of the line.
+    let chart = window.get_by_label("Profile of surface, ground").rect();
+    window.hover_at(pos2(chart.right() - 10.0, chart.center().y));
+    window.run_steps(4);
+    let marked = app(&mut window).analysing.marked.unwrap();
+    assert!(marked.0 > start.0 && marked.1 < start.1);
+    let middle = app(&mut window).canvas.center();
+    window.hover_at(middle);
+    window.run_steps(2);
+    assert_eq!(app(&mut window).analysing.marked, None);
+
+    click(&mut window, "Profile of ground");
+    click(&mut window, "Profile of classes");
+    wait(&mut window, "the profile", is_quiet);
+    window.get_by_label("Profile of surface, classes");
+
+    let context = window.ctx.clone();
+    app(&mut window).change_crs(Crs::from_epsg(3857).unwrap(), &context);
+    wait(&mut window, "the new system", is_quiet);
+    let moved = save_chart(&mut window, &at("moved.csv"));
+    let length = |csv: &str| -> f64 {
+        let last = csv.lines().last().unwrap().split(',').next().unwrap();
+        last.parse().unwrap()
+    };
+    let (before, after) = (length(&csv), length(&moved));
+    assert!((before - after).abs() < 0.01, "{before} {after}");
+}
+
+#[test]
+fn one_tool_at_a_time_takes_the_clicks_on_the_map() {
+    let (_folder, path) = file(|path| test_files::write(path, "ZSTD"));
+    let mut window = open(&[&path]);
+    click(&mut window, "Measure length");
+    analyse(&mut window, "map");
+    choose(&mut window, "Tool:", "Profile along a line");
+    assert!(app(&mut window).measuring.is_none());
+    assert!(app(&mut window).analysing.is_drawing());
+    click(&mut window, "Measure length");
+    assert!(!app(&mut window).analysing.is_drawing());
+    click(&mut window, "Draw a line");
+    click(&mut window, "More for map");
+    click(&mut window, "Export");
+    choose(&mut window, "Keep:", "A drawn rectangle");
+    assert!(app(&mut window).exporting.is_drawing());
+    assert!(!app(&mut window).analysing.is_drawing());
+    click(&mut window, "Draw a line");
+    assert!(!app(&mut window).exporting.is_drawing());
+    // With its panels closed the line is given up, and clicks ask for values again.
+    for panel in ["Analyse", "Chart", "Export"] {
+        click(&mut window, &format!("Close the panel {panel}"));
+    }
+    click_map(&mut window, 0.0, 0.0);
+    assert!(app(&mut window).identified.is_some());
+    wait(&mut window, "the values", is_quiet);
+}
+
+#[test]
+fn values_are_counted_with_the_ground_that_they_cover() {
+    let (folder, path) = file(|path| test_files::write_codes(path, 300, 200));
+    let mut window = open(&[&path]);
+    analyse(&mut window, "map");
+    choose(&mut window, "Tool:", "Count values");
+    click(&mut window, "Count");
+    wait(&mut window, "the numbers", is_quiet);
+    // 151 of 300 columns of 200 pixels, but for the one at the top left, of 100 square metres on the map.
+    window.get_by_label("30199");
+    window.get_by_label("50.33 %");
+    window.get_by_label("3.0223 km²");
+    click(&mut window, "More for map");
+    click(&mut window, "Reload");
+    wait(&mut window, "the file", is_quiet);
+    assert!(window.query_by_label("30199").is_none());
+    assert_eq!(names(&folder), ["map.tif"]);
+}
+
+#[test]
+fn charts_and_counts_are_in_what_the_values_stand_for() {
+    let (folder, path) = file(|path| {
+        test_files::write_codes(path, 300, 200);
+        test_files::describe_band(path);
+    });
+    let mut window = open(&[&path]);
+    analyse(&mut window, "map");
+    // 10 to 77 stand for tenths above -20.
+    let csv = save_chart(&mut window, &folder.path().join("counts.csv"));
+    let first = csv.lines().nth(1).unwrap();
+    assert_eq!(first, "-19.05,-18.95,30199");
+    choose(&mut window, "Tool:", "Count values");
+    click(&mut window, "Count");
+    wait(&mut window, "the numbers", is_quiet);
+    window.get_by_label("-12.3");
+}
+
+#[test]
+fn values_that_cannot_be_counted_say_why() {
+    let (_folder, path) = file(|path| test_files::write(path, "DEFLATE"));
+    test_files::damage_pixels(&path);
+    let mut window = open(&[&path]);
+    analyse(&mut window, "map");
+    choose(&mut window, "Tool:", "Count values");
+    click(&mut window, "Count");
+    wait(&mut window, "the answer", is_quiet);
+    assert!(
+        window
+            .query_by_label("The numbers are in the panel Results.")
+            .is_none()
+    );
+    // Once more at the layer, whose picture cannot be drawn either.
+    assert_eq!(window.query_all_by_label_contains("IReadBlock").count(), 2);
+}
+
+#[test]
+fn a_chart_can_float_and_dock_anywhere() {
+    let (_folder, path) = file(|path| test_files::write(path, "ZSTD"));
+    let mut window = open(&[&path]);
+    analyse(&mut window, "map");
+    let chart = |window: &Window| window.get_by_label("Histogram of map").rect();
+    for place in [
+        "Float",
+        "Dock on the left",
+        "Dock on the right",
+        "Dock at the bottom",
+    ] {
+        click(&mut window, "Move the panel Chart");
+        click(&mut window, place);
+        // Its size stays the same from one frame to the next.
+        let before = chart(&window);
+        window.run_steps(5);
+        assert_eq!(chart(&window), before, "{place}");
+        assert!(
+            before.width() > 150.0 && before.height() > 60.0,
+            "{place}: {before}"
+        );
     }
 }

@@ -66,6 +66,12 @@ impl Measuring {
         }
     }
 
+    /// The places so far, once they make a line.
+    pub fn line(&self) -> Option<&[(f64, f64)]> {
+        let is_line = self.places.iter().any(|place| *place != self.places[0]);
+        is_line.then_some(&self.places)
+    }
+
     /// Takes a click on the map and the keys. Says whether measuring goes on.
     pub fn follow_input(&mut self, ui: &Ui, map: &Response, window: Rect, view: View) -> bool {
         if map.double_clicked() {

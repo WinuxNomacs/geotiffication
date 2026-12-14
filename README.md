@@ -11,6 +11,7 @@ convert, merge and draw rasters from the command line, and show several on a map
 geotiffy elevation.tif                 # shows it in a window
 geotiffy info elevation.tif            # size, bands, coordinate system and position
 geotiffy stats elevation.tif           # lowest, highest and mean value of each band
+geotiffy profile elevation.tif --line 500000,4980000,501000,4981000   # heights along a line
 geotiffy validate elevation.tif        # finds damaged parts
 geotiffy convert elevation.tif cloud.tif --layout cog
 geotiffy convert elevation.tif part.tif --polygons area.geojson --crs 3857
@@ -45,11 +46,14 @@ and made see-through. Layers in other coordinate systems are placed where they b
   The panel shows how large the result will be before anything is written, and the new file becomes a layer.
 - The same panel merges several layers into one file, as they cover each other on the map, or makes them the bands of one file.
   It can also fill small gaps without data from the pixels around them.
+- "Analyse" in the "..." menu of a layer shows how often its values occur (a histogram), the values along a line drawn on the
+  map, for several layers at once, or how many pixels and how much ground each value covers. Charts are in a panel below
+  the map. The numbers can be saved as CSV, for spreadsheets.
 - Old coordinate systems, such as NAD27, OSGB36 or ED50, are converted with the official correction grids of the USA, Canada,
   Britain, France, Spain, Germany, New Zealand and Australia (AGD66), which are part of the program. When a conversion is not
   exact, "Export", `convert` and `info` say how far off places can be, and whether another grid would do better.
 - The bar at the bottom shows where the pointer is, the scale, and the coordinate system, which can be changed there.
-- The panels can float over the map or dock on its left or right side: drag them by their title, or use their "..." menu.
+- The panels can float over the map or dock at its left, right or lower side: drag them by their title, or use their "..." menu.
 - A file of 50 million pixels or more gets smaller copies of itself (overviews) the first time it is opened, so that it
   shows quickly at every size. They are kept beside it, as `map.tif.ovr`, where QGIS and other programs that use GDAL find them
   too. The file itself is never changed. If the folder cannot be written, they last until the window closes.

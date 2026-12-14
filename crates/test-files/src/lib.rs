@@ -808,6 +808,18 @@ pub fn write_bytes(
     dataset.close().unwrap();
 }
 
+/// Writes one band of these numbers, row after row. No position.
+pub fn write_numbers<T: GdalType + Copy>(path: &Path, size: (usize, usize), values: &[T]) {
+    let driver = DriverManager::get_driver_by_name("GTiff").unwrap();
+    let dataset = driver
+        .create_with_band_type::<T, _>(path, size.0, size.1, 1)
+        .unwrap();
+    let mut band = dataset.rasterband(1).unwrap();
+    let mut values = Buffer::new(size, values.to_vec());
+    band.write((0, 0), size, &mut values).unwrap();
+    dataset.close().unwrap();
+}
+
 /// Writes these entries into the description of a raster.
 pub fn describe(path: &Path, entries: &[(&str, &str)]) {
     let mut dataset = Dataset::open_ex(
@@ -840,6 +852,23 @@ pub fn give_position(path: &Path) {
     )
     .unwrap();
     place(&mut dataset, 10.0, -10.0);
+    dataset.close().unwrap();
+}
+
+/// Has a raster lie somewhere else. `transform` holds GDAL's six numbers.
+pub fn lie_at(path: &Path, epsg: u32, transform: &[f64; 6]) {
+    let mut dataset = Dataset::open_ex(
+        path,
+        DatasetOptions {
+            open_flags: GdalOpenFlags::GDAL_OF_UPDATE,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    dataset
+        .set_spatial_ref(&SpatialRef::from_epsg(epsg).unwrap())
+        .unwrap();
+    dataset.set_geo_transform(transform).unwrap();
     dataset.close().unwrap();
 }
 

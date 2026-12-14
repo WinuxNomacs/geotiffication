@@ -1,9 +1,10 @@
 //! The panel with the layers, and the window to choose the coordinate system of the map in.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 use eframe::egui::{self, Color32, DragAndDrop, Id, RichText, Ui};
-use geotiffy_core::{Crs, LayerData, LayerId, Map, RasterInfo, Style};
+use geotiffy_core::{Crs, LayerData, LayerId, Map, RasterInfo, Style, Table};
 
 use super::jobs::Build;
 use super::panels::name;
@@ -37,6 +38,17 @@ pub enum Action {
     /// Writes the file that the panel describes.
     Export,
     StopExport,
+    /// Opens the panel to look into the values of a layer.
+    ShowAnalysis(LayerId),
+    ShowChart,
+    /// Has the next clicks on the map draw the line of a profile.
+    DrawProfile,
+    /// Asks where to write a table. The name is only suggested, and the sources are never replaced.
+    SaveTable {
+        table: Box<Table>,
+        name: String,
+        sources: Vec<PathBuf>,
+    },
     /// Asks for a file with the polygons to keep in an export.
     ChoosePolygons,
     /// Finds the ranges of a layer again, in what the map shows now.
@@ -111,6 +123,7 @@ impl Panel<'_> {
                         ("Zoom to layer", Some(Action::ZoomTo(id))),
                         ("Actual size", Some(Action::ActualSize(id))),
                         ("Style", Some(Action::ShowStyle(id))),
+                        ("Analyse", Some(Action::ShowAnalysis(id))),
                         ("Export", Some(Action::ShowExport(id))),
                         ("Move up", up),
                         ("Move down", down),

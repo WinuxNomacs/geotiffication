@@ -53,6 +53,19 @@ pub fn tif_name(chosen: PathBuf) -> (PathBuf, bool) {
     with_ending(chosen, &["tif", "tiff"], ".tif")
 }
 
+/// The same for a table.
+pub fn csv_name(chosen: PathBuf) -> (PathBuf, bool) {
+    with_ending(chosen, &["csv"], ".csv")
+}
+
+/// A name for a file, without the characters that Windows does not allow in one.
+pub fn possible_name(name: &str) -> String {
+    let is_possible = |it: char| !it.is_control() && !r#"<>:"/\|?*"#.contains(it);
+    name.chars()
+        .map(|it| if is_possible(it) { it } else { '-' })
+        .collect()
+}
+
 /// The same for a style.
 pub fn style_name(chosen: PathBuf) -> (PathBuf, bool) {
     with_ending(chosen, &["json"], STYLE_SUFFIX)
@@ -134,6 +147,7 @@ mod tests {
             ("a/hills.v2.tif".into(), false)
         );
         assert!(tif_name("a/hills.TIFF".into()).1);
+        assert_eq!(possible_name("a/b: 1\n.csv"), "a-b- 1-.csv");
     }
 
     #[test]

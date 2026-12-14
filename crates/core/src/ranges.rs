@@ -125,6 +125,14 @@ impl Raster {
         Ok(style)
     }
 
+    /// The values that can be seen of a band, counted from 1, or of a large one enough to tell how they are spread. Whether
+    /// these are only some of them comes second.
+    pub(crate) fn sampled(&self, band: usize, finish: &Finish) -> Result<(Vec<f64>, bool)> {
+        self.number_band(band)?;
+        let sample = self.sample(band, self.whole(), finish)?;
+        Ok((sample.values, sample.is_part))
+    }
+
     fn whole(&self) -> Window {
         Window {
             x: 0,

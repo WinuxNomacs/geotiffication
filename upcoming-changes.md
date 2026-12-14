@@ -8,7 +8,7 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Up next**
 
-1. Analysis
+1. Analysis ([plan](#analysis)): part 1 is done, next is part 2, the calculator
 
 **Then, up to the first release**
 
@@ -29,6 +29,11 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Done**
 
+- Analysis, part 1 (2026-12-14): histogram, profile, and counted values with their areas, in the panels "Analyse" and "Chart" and in
+  the commands `stats` and `profile`. Code in `crates/core/src` (`counting.rs`, `profile.rs`, `areas.rs`, `table.rs`),
+  `crates/geotiffy/src/app` (`analysing.rs`, `chart.rs`, `panels.rs`) and `crates/geotiffy/src` (`stats.rs`, `profile.rs`), tests
+  beside them, in `crates/core/tests/charts.rs`, `crates/geotiffy/tests/command_line.rs` and `crates/geotiffy/src/app/tests.rs`,
+  results [below](#results-of-analysis-part-1).
 - A new name (2026-12-14): "geotiffication" became "geotiffy" everywhere. Style files with the old mark still open: code and
   test in `crates/core/src/style_file.rs`. Details [below](#done-a-new-name).
 - Convert, part 3 (2026-12-13): `merge`, `stack`, `fill` and `overviews`, the same in the window, and opening PNG, JPEG, ERDAS
@@ -141,6 +146,87 @@ UI.
   distribution version to choose.
 - Upstream's CI config does not cover 64-bit ARM Linux, so treat it as untested.
 - GEOS is LGPL, and linking it statically affects the program's licence. Leave it out unless a feature needs it.
+
+## Analysis
+
+**Goal:** compute something from rasters: numbers, charts, new rasters and lines. Each tool is in the window and is also a command.
+
+**Decided by the user, 2026-12-14:**
+
+- **Charts:** a new panel, "Chart", below the map and above the status bar. It can float or be closed. Panels learn to dock at the
+  bottom.
+- **Missing values in formulas:** any missing value makes the result missing, as in QGIS, also for `min`, `max`, `AND` and `OR`. The
+  branch of `if()` that is not taken does not count. `ifmissing(B, 0)` replaces missing values on purpose.
+- **Volumes:** against a typed level, a base found from the heights along the drawn outline (a tilted plane, the lowest or the
+  mean), or a second raster.
+- **Contours:** GeoJSON, Shapefile and DXF. GeoPackage waits for vector layers.
+
+**Agreed with the plan:**
+
+- One panel, "Analyse", opened with "Analyse" in a layer's "..." menu in the Layers panel. It docks on the right at first, like Export,
+  and has the choice of the tool at its top. The rasters that it makes are files that become layers. Numbers show in "Results".
+- Values are those that a click on the map shows, with the scale and offset of the band applied. Division by zero, and roots and
+  logarithms of negative numbers, give no data.
+- Areas, slopes and volumes are in metres on the ground, not in units of the map.
+- The terrain tools are our own, from the code of the relief style. GDAL is the reference in the tests.
+- Our own code draws the charts. A formula has no live preview on the map.
+
+**Build, in four parts, each merged when tested:**
+
+1. Charts and numbers: the panels "Chart" and "Analyse", histogram, profile, and unique values with counts and areas. Commands:
+   `stats --histogram` and `--values`, `profile`.
+2. Calculator, reclassify and removing small patches. Commands: `calculate`, `reclassify`, `sieve`. They share the path of `convert`
+   (`compute.rs`), which gets one step between reading and storing.
+3. Terrain and contours: slope, aspect, hillshade, ruggedness, roughness, topographic position, colour relief. Commands: `terrain`,
+   `colours`, `contours`.
+4. Zones and volumes. Commands: `zones`, `volume`.
+
+**What can go wrong** (each row gets a test that makes it happen):
+
+| What | What happens |
+|---|---|
+| A formula is wrong, huge, deeply nested, or names a band or layer that is not there | An error that shows the place. Nothing is written |
+| The files of a formula do not overlap, or the result holds no data | An error that says so |
+| A result does not fit the chosen kind of number | As in `convert`: refused and counted, unless cut off or stretched |
+| A contour interval would give millions of lines | The number of levels is limited before starting. Stopping works, and no half file stays |
+| Writing fails halfway, also between the files of a Shapefile | The old result stays, or an error names what is incomplete |
+| Contours or patches need more memory than there is | Measured on a large noisy surface first. A limit with a clear message if needed |
+| A line or an outline leaves the raster or crosses gaps | The chart has gaps, and a volume says how much of the area has no data |
+| A base cannot be found: too few heights along the outline, or all in a line | An error, not a wrong plane |
+| Zones are lines, have no coordinate system, or have too many values | An error that names the file and the reason |
+| A block is damaged | An error that names the file, and no result |
+
+### Results of analysis, part 1
+
+2026-12-14:
+
+- Histograms match numpy, distances along a line and the ground that pixels cover match pyproj (areas within 0.01%, from degrees,
+  Web Mercator, around the pole and with pixels of 5 cm), and a profile has the values that a click shows.
+- Time and memory on Windows, 20 threads, with 20,000 x 20,000 pixels in Deflate tiles. Other programs and a build were running:
+
+  | Task | Time | Most memory |
+  |---|---|---|
+  | `stats` of heights (32-bit fractions), to compare | 9 s | 569 MB |
+  | The same with a histogram of 256 steps | 15 s | 569 MB |
+  | Count 12 values of 8 bits | 9 s | 449 MB |
+  | Count all heights, rounded to centimetres | 17 s | 570 MB |
+  | A profile from corner to corner, 20,000 places | 0.2 s | 91 MB |
+
+- The chart of a large raster uses some of its pixels, and says so. The commands count all of them.
+- The window shows what the values stand for, with the scale and the offset of the band. The commands `stats` and `validate` speak of
+  what the file stores, as before.
+- Layers in one profile share the axis. Their units show beside the pointer when they are not the same.
+
+### Checked before planning
+
+On 2026-12-14:
+
+- QGIS 4.4.0 (its source): every function of two values gives no data when one is missing, `if()` looks only at the branch that is
+  taken, and division by zero gives no data. Its volume tool knows only a fixed level and multiplies by the size of a pixel in units of
+  the map.
+- GDAL 3.13.4 (its source): GeoJSON and Shapefile are always built in, DXF has to be switched on and needs no library. It writes the
+  height of a line and no coordinate system. `GDALSieveFilter` works on whole numbers of 64 bits.
+- `GDALContourGenerateEx`, `GDALSieveFilter` and `GDALDEMProcessing` are in `gdal-sys` 0.12.0.
 
 ## Done: convert and process files
 
@@ -348,8 +434,7 @@ GitHub redirects the old address until a new repository takes the old name.
 
 **Style files** carry the mark `geotiffy_style`. The old one, `geotiffication_style`, is still read, and saving writes the new one.
 
-**Left to do:** the folder on the computer, between two sessions. Claude Code keeps its memory of a project by the path of the
-folder, so that memory moves too. The first build in the new folder compiles GDAL again.
+The folder on the computer has the new name too (2026-12-14).
 
 ## Done: styling
 
@@ -812,8 +897,7 @@ On 2026-12-13, with rasterio 1.5.2 on 20 threads, on a generated 40,000 x 40,000
 
 Each is planned in detail with the user before it is built.
 
-1. **Analysis.** Raster calculator with our own formula reader (muparser is the fallback), histogram, profile, terrain
-   tools, contours, zonal statistics, reclassify, volumes, and removing small patches.
+1. **Analysis.** Planned [above](#analysis).
 2. **Editing with undo.** Pixel values, CRS, nodata, metadata, scale and offset. Saving replaces the file only after the
    new one is checked. Try it early on a large compressed file.
 3. **Projects and settings.** Layers, order, styles and view in one file; recent files and remembered settings.
@@ -840,7 +924,6 @@ QGIS is GPL-2.0 and this program is MIT or Apache-2.0: follow its behaviour, but
 - What a "project" contains, beyond layers, order, styles and view (projects phase).
 - WebP, LZMA and JPEG XL compression, each of which needs one more library (after the first release: JPEG XL and WebP files
   are marked "Later" in the feature list).
-- Whether `min`, `max` and other functions of the raster calculator skip missing values (analysis phase).
 
 ## Decisions
 
@@ -859,3 +942,5 @@ QGIS is GPL-2.0 and this program is MIT or Apache-2.0: follow its behaviour, but
 - 2026-12-13: converting: one Export form on the right, the common datum grids built in, and JPEG and rounded heights offered
   beside exact compression ([details](#done-convert-and-process-files)).
 - 2026-12-14: the program is called geotiffy, formerly geotiffication ([details](#done-a-new-name)).
+- 2026-12-14: analysis: charts in a panel below the map, missing values stay missing in formulas, volumes against a level, an outline or
+  a second raster, and contours as GeoJSON, Shapefile and DXF ([details](#analysis)).

@@ -9,7 +9,7 @@ use geotiffy_core::LayerId;
 use super::measuring::{Kind, Measuring};
 use super::tiles::{Division, Seen};
 use super::view::View;
-use super::{App, EXPORT, background};
+use super::{App, EXPORT, background, measuring};
 
 impl App {
     pub(super) fn show_map(&mut self, ui: &mut Ui, frame: Option<&eframe::Frame>) {
@@ -76,13 +76,19 @@ impl App {
         let context = ui.ctx();
         let painter = ui.painter().with_clip_rect(window);
         self.pointer = map.hover_pos().map(|pointer| view.to_map(window, pointer));
-        let drawing = self.exporting.drawing.as_mut();
-        if let Some(drawing) = drawing.filter(|it| self.panels_open[EXPORT] && !it.is_finished()) {
+        let is_exporting = self.panels_open[EXPORT] && self.exporting.is_drawing();
+        let drawn = match self.analysing.is_drawing() {
+            true => Some(&mut self.analysing.drawing),
+            false => is_exporting.then_some(&mut self.exporting.drawing),
+        };
+        if let Some(drawn) = drawn
+            && let Some(drawing) = drawn
+        {
             if map.hovered() {
                 context.set_cursor_icon(egui::CursorIcon::Crosshair);
             }
             if !drawing.follow_input(ui, map, window, view) {
-                self.exporting.drawing = None;
+                *drawn = None;
             }
             // The panel was drawn before this.
             context.request_repaint();
@@ -112,8 +118,26 @@ impl App {
             && self.panels_open[EXPORT]
         {
             let measured = drawing.measured(ruler, self.pointer);
-            let text = super::measuring::text(drawing.kind, &measured);
+            let text = measuring::text(drawing.kind, &measured);
             drawing.draw(&painter, window, view, self.pointer, &text);
+        }
+        if let (Some(line), Some(ruler)) = (self.analysing.line(), ruler)
+            && self.is_analysing()
+        {
+            let measured = line.measured(ruler, self.pointer);
+            let text = measuring::text(line.kind, &measured);
+            line.draw(&painter, window, view, self.pointer, &text);
+        }
+        if let Some(place) = self.analysing.marked {
+            let at = view.to_window(window, place);
+            let colour = ui.visuals().selection.stroke.color;
+            painter.circle(
+                at,
+                6.0,
+                colour,
+                egui::Stroke::new(2.0, egui::Color32::WHITE),
+            );
+            painter.circle_stroke(at, 7.5, egui::Stroke::new(1.0, egui::Color32::BLACK));
         }
         if let (Some(measuring), Some(measured)) = (&self.measuring, &self.measured) {
             let text = super::measuring::text(measuring.kind, measured);
@@ -284,6 +308,7 @@ impl App {
             if button.clicked() {
                 self.measuring = (!is_chosen).then(|| Measuring::new(kind));
                 self.exporting.stop_drawing();
+                self.analysing.stop_drawing();
             }
         }
         ui.separator();
