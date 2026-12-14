@@ -8,7 +8,14 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Up next**
 
-1. Editing with undo: to be planned with the user
+1. Editing with undo ([plan](#editing-with-undo)): planned, in three parts
+
+**In progress** (2026-12-14, kept current at every step)
+
+- [x] Planned with the user, and the way to save and to show edits tried on a large compressed file
+- [ ] Part 1: edits, undo and saving in the engine, the description of a file, and the command `edit`
+- [ ] Part 2: the panel "Edit", with values set inside outlines, undo, saving and unsaved changes
+- [ ] Part 3: filling, raising, smoothing and the brush
 
 **Then, up to the first release**
 
@@ -160,6 +167,76 @@ UI.
   distribution version to choose.
 - Upstream's CI config does not cover 64-bit ARM Linux, so treat it as untested.
 - GEOS is LGPL, and linking it statically affects the program's licence. Leave it out unless a feature needs it.
+
+## Editing with undo
+
+**Goal:** change the pixels of a file and what it says about itself, see it at once, take it back, and save without risk to the
+original.
+
+**Decided by the user, 2026-12-14:**
+
+- **Edits:** set pixels to a value or to no data, for one pixel, inside a drawn outline or inside the polygons of a file. Also fill
+  from the surroundings, raise or lower (add or multiply), smooth, and paint with a brush.
+- **"Save" replaces the original** and keeps no copy of it. A checkbox, off at first, keeps the old file beside the new one.
+  "Save as" is always there.
+- **Undo works until the layer or the program is closed,** also after saving. Unsaved edits are lost in a crash.
+- **JPEG files stay JPEG.** Only blocks with edits change slightly, and the panel says so before saving.
+
+**Proposed with the plan:**
+
+- A panel "Edit", opened with "Edit" in a layer's "..." menu in the Layers panel. It docks on the right at first, like Analyse. It has
+  the edits, the description of the file (coordinate system, nodata, scale, offset, unit, names of bands, metadata), undo, redo and
+  saving. Ctrl+Z, Ctrl+Y (also Ctrl+Shift+Z) and Ctrl+S do the same.
+- The map and every tool see unsaved edits. The Layers panel marks such a layer, and removing it, reloading it or closing the program asks
+  first.
+- Values are typed as a click on the map shows them, with the scale and offset of the band. What a kind of number cannot hold is
+  refused, or rounded for whole numbers, and the panel says so.
+- Another coordinate system only says where the pixels lie. Converting them is in Export, and the panel says so.
+- Changing the nodata value can change the pixels that have the old one with it. A file without one gets a value that no pixel has when an
+  edit needs it.
+- PNG, JPEG, ERDAS Imagine and ASCII grid files can be edited, and saved as a new GeoTIFF.
+- The command `edit` writes a new file, and replaces the old one only with `--in-place`.
+
+**How it works:**
+
+- The original is never written to. Each changed block is kept whole in a temporary file, once for each change, with smaller copies of it.
+  Undo and redo choose which version of a block counts. A virtual raster lays these blocks over the original, as it does with temporary
+  overviews today, so drawing, tools and export read it like any other file.
+- Saving copies the file, writes the changed blocks and the description into the copy, renews the overviews there, checks the
+  copy, and swaps it in with `new_file.rs`. A cloud-optimized file is written anew, since changing one breaks its layout.
+
+**Build, in three parts, each merged when tested:**
+
+1. The engine: edits, undo, saving and the description, for a value set inside an outline, and the command `edit`.
+2. The window: the panel, outlines and polygons, undo and redo, saving, and the questions about unsaved changes.
+3. More edits, also in the command: filling (with `gaps.rs`), raising and lowering, smoothing. The brush, in the window only.
+
+**What can go wrong (each gets a test that makes it happen):**
+
+| What | What happens |
+|---|---|
+| Saving fails halfway, the disk is full, or it is stopped | The original is as it was, and the edits are still there |
+| Another program has the file open, or the folder cannot be written | An error that says so. The edits stay, and "Save as" is offered |
+| Another program changed the file since it was opened | "Save" is refused with the reason, and "Save as" is offered |
+| The disk for temporary files is full | That edit is refused, and the ones before it stay |
+| A very large area is edited | It runs with progress and can be stopped. Memory stays bounded |
+| A value does not fit the kind of number, or an edit hits no pixel | An error that says so, and nothing changes |
+| A block that is to be changed is damaged | An error that names it, and nothing changes |
+| The file is in use by the program's own threads | They close it first, as when overviews are replaced |
+
+### Tried before planning
+
+On 2026-12-14, with rasterio 1.5.2 (GDAL 3.12.2) and a file of 20,000 x 20,000 pixels, 924 MB with Deflate and overviews:
+
+- Copying it took 0.5 s, changing 100 x 100 pixels in the copy 0.14 s, and 4,000 x 4,000 pixels 1.8 s. The pixels compared outside the
+  edit were the same. The copy grew by 0.4 and 28 MB, since the old blocks stay in it as unused space.
+- Coordinate system, nodata, scale, offset and metadata changed in the copy in 0.01 s.
+- GDAL does not renew the overviews in the file, so they would show the old values. It refuses to change a cloud-optimized file unless
+  told that its layout may break.
+- A virtual raster of the original and 1,600 changed blocks, which is the whole file, opens in 16 ms and reads a tile in 40 ms (18 ms
+  without edits). Showing all of it took 3 s, and 0.13 s once the changed blocks had smaller copies.
+- To settle in part 1: averages of the whole view with edits were off in that trial. The narrow blocks at the right and lower edge are
+  suspected. Check: zoomed out, unsaved edits must look as they do after saving.
 
 ## Done: analysis
 
@@ -994,8 +1071,7 @@ On 2026-12-13, with rasterio 1.5.2 on 20 threads, on a generated 40,000 x 40,000
 
 Each is planned in detail with the user before it is built.
 
-1. **Editing with undo.** Pixel values, CRS, nodata, metadata, scale and offset. Saving replaces the file only after the
-   new one is checked. Try it early on a large compressed file.
+1. **Editing with undo.** Planned [above](#editing-with-undo).
 2. **Projects and settings.** Layers, order, styles and view in one file; recent files and remembered settings.
 3. **Basemap.** One map tile layer, off until the user turns it on, since the tile service sees which area is viewed.
    Needs a network library, and credit to the map's source on screen.
@@ -1040,3 +1116,5 @@ QGIS is GPL-2.0 and this program is MIT or Apache-2.0: follow its behaviour, but
 - 2026-12-14: the program is called geotiffy, formerly geotiffication ([details](#done-a-new-name)).
 - 2026-12-14: analysis: charts in a panel below the map, missing values stay missing in formulas, volumes against a level, an outline or
   a second raster, and contours as GeoJSON, Shapefile and DXF ([details](#done-analysis)).
+- 2026-12-14: editing: undo until closing, "Save" replaces the checked file without keeping the old one, JPEG stays JPEG, and filling,
+  raising, smoothing and a brush beside setting values ([details](#editing-with-undo)).
