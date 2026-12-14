@@ -18,6 +18,8 @@ pub struct Arguments {
     /// The file to write, ending in .tif or .tiff
     result: PathBuf,
     #[command(flatten)]
+    bands: Bands,
+    #[command(flatten)]
     changes: Changes,
 }
 
@@ -29,6 +31,8 @@ pub struct Joined {
     sources: Vec<PathBuf>,
     /// The file to write, ending in .tif or .tiff
     result: PathBuf,
+    #[command(flatten)]
+    bands: Bands,
     #[command(flatten)]
     changes: Changes,
 }
@@ -43,12 +47,21 @@ pub struct Filled {
     #[arg(long, value_name = "PIXELS", default_value_t = 100)]
     distance: usize,
     #[command(flatten)]
+    bands: Bands,
+    #[command(flatten)]
     changes: Changes,
+}
+
+#[derive(Args)]
+struct Bands {
+    /// The bands to keep, counted from 1, in their new order
+    #[arg(long, value_name = "3,2,1", value_delimiter = ',')]
+    bands: Vec<usize>,
 }
 
 /// What the result is to be, for all commands that make one.
 #[derive(Args)]
-struct Changes {
+pub struct Changes {
     /// Keep only this area: west, south, east and north, in the coordinate system of the file
     #[arg(
         long,
@@ -73,9 +86,6 @@ struct Changes {
     /// bilinear otherwise
     #[arg(long, value_enum)]
     resampling: Option<Resample>,
-    /// The bands to keep, counted from 1, in their new order
-    #[arg(long, value_name = "3,2,1", value_delimiter = ',')]
-    bands: Vec<usize>,
     /// The kind of number to store
     #[arg(long, value_enum)]
     numbers: Option<Kind>,
@@ -244,7 +254,7 @@ impl Changes {
         }))
     }
 
-    fn options(&self) -> Result<ConvertOptions, Box<dyn Error>> {
+    pub fn options(&self) -> Result<ConvertOptions, Box<dyn Error>> {
         let (compression, fit) = (self.compression(), self.fit());
         Ok(ConvertOptions {
             cut: self.cut()?,
@@ -257,7 +267,7 @@ impl Changes {
                 Resample::Average => Resampling::Average,
                 Resample::MostCommon => Resampling::MostCommon,
             }),
-            bands: self.bands.clone(),
+            bands: Vec::new(),
             fill_gaps: None,
             numbers: self.numbers.map(|numbers| match numbers {
                 Kind::Uint8 => Numbers::UInt8,
@@ -281,13 +291,17 @@ impl Changes {
 }
 
 pub fn run(arguments: &Arguments) -> Result<(), Box<dyn Error>> {
-    let options = arguments.changes.options()?;
+    let options = ConvertOptions {
+        bands: arguments.bands.bands.clone(),
+        ..arguments.changes.options()?
+    };
     make(&arguments.source, &arguments.result, &options, "Converting")
 }
 
 pub fn fill(arguments: &Filled) -> Result<(), Box<dyn Error>> {
     let options = ConvertOptions {
         fill_gaps: Some(arguments.distance),
+        bands: arguments.bands.bands.clone(),
         ..arguments.changes.options()?
     };
     make(&arguments.source, &arguments.result, &options, "Filling")
@@ -310,7 +324,10 @@ fn make(
 }
 
 pub fn join_files(arguments: &Joined, joining: Joining) -> Result<(), Box<dyn Error>> {
-    let options = arguments.changes.options()?;
+    let options = ConvertOptions {
+        bands: arguments.bands.bands.clone(),
+        ..arguments.changes.options()?
+    };
     let sources = (arguments.sources.iter())
         .map(Raster::open)
         .collect::<geotiffy_core::Result<Vec<_>>>()?;
@@ -331,7 +348,7 @@ pub fn join_files(arguments: &Joined, joining: Joining) -> Result<(), Box<dyn Er
 }
 
 /// Says how far places can be off in a result that exists by now.
-fn warn_about(outlook: geotiffy_core::Result<Outlook>) {
+pub fn warn_about(outlook: geotiffy_core::Result<Outlook>) {
     let accuracy = outlook.ok().and_then(|outlook| outlook.accuracy);
     if let Some(accuracy) = accuracy.filter(|accuracy| !accuracy.is_exact()) {
         eprintln!("note: {accuracy}");

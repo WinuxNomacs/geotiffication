@@ -7,6 +7,7 @@ use eframe::egui::{self, Color32, DragAndDrop, Id, RichText, Ui};
 use geotiffy_core::{Crs, LayerData, LayerId, Map, RasterInfo, Style, Table};
 
 use super::jobs::Build;
+use super::making::Maker;
 use super::panels::name;
 use super::{Overviews, Shown, legend};
 
@@ -35,12 +36,12 @@ pub enum Action {
     FirstStyle(LayerId),
     /// Opens the panel to make a new file from a layer.
     ShowExport(LayerId),
-    /// Writes the file that the panel describes.
-    Export,
-    StopExport,
+    /// Writes the file that a panel describes.
+    Write(Maker),
     /// Opens the panel to look into the values of a layer.
     ShowAnalysis(LayerId),
-    ShowChart,
+    /// Opens the panel for charts, or closes it where a tool has none.
+    ShowChart(bool),
     /// Has the next clicks on the map draw the line of a profile.
     DrawProfile,
     /// Asks where to write a table. The name is only suggested, and the sources are never replaced.
@@ -49,8 +50,10 @@ pub enum Action {
         name: String,
         sources: Vec<PathBuf>,
     },
-    /// Asks for a file with the polygons to keep in an export.
-    ChoosePolygons,
+    /// Asks for a file with the polygons to keep in a new file.
+    ChoosePolygons(Maker),
+    /// Asks for a file with new values for old ones.
+    LoadTable,
     /// Finds the ranges of a layer again, in what the map shows now.
     LookAgain(LayerId),
 }

@@ -687,3 +687,93 @@ fn merge_stack_fill_and_overviews_make_what_they_say() {
     assert!(errors.contains("nowhere.tif"), "{errors}");
     assert!(!Path::new(&at("new.tif")).exists());
 }
+
+#[test]
+fn calculate_reclassify_and_sieve_make_what_they_say() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = |name: &str| folder.path().join(name).to_str().unwrap().to_owned();
+    let run = |arguments: &[&str]| {
+        let output = geotiffy().args(arguments).output().unwrap();
+        let errors = String::from_utf8_lossy(&output.stderr).into_owned();
+        (output.status.code(), errors)
+    };
+    let done = (Some(0), String::new());
+    // The values of a file and how many pixels have them.
+    let counted = |name: &str| {
+        let mut command = geotiffy();
+        let output = command
+            .args(["stats", &at(name), "--values", "--json"])
+            .output()
+            .unwrap();
+        let stats: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let values = stats["bands"][0]["values"].as_array().unwrap().clone();
+        let pair = |it: &Value| {
+            (
+                it["value"].as_f64().unwrap(),
+                it["pixels"].as_u64().unwrap(),
+            )
+        };
+        values.iter().map(pair).collect::<Vec<_>>()
+    };
+    let (a, b) = (at("dsm.tif"), at("dtm.tif"));
+    test_files::write_numbers(Path::new(&a), (4, 1), &[5.0_f32, 6.0, 7.0, 8.0]);
+    test_files::write_numbers(Path::new(&b), (4, 1), &[1.0_f32, 1.0, 1.0, 9.0]);
+
+    for (formula, expected) in [
+        ("A - B", [(-1.0, 1), (4.0, 1), (5.0, 1), (6.0, 1)]),
+        (
+            "-dsm + \"dtm@1\"",
+            [(-6.0, 1), (-5.0, 1), (-4.0, 1), (1.0, 1)],
+        ),
+    ] {
+        let arguments = ["calculate", formula, &a, &b, &at("new.tif"), "--overwrite"];
+        assert_eq!(run(&arguments), done);
+        assert_eq!(counted("new.tif"), expected);
+    }
+    let arguments = ["calculate", "A > B", &a, &b, &at("mask.tif")];
+    assert_eq!(run(&arguments), done);
+    assert_eq!(counted("mask.tif"), [(0.0, 1), (1.0, 3)]);
+    let (code, errors) = run(&["calculate", "A + ", &a, &at("no.tif")]);
+    let expected =
+        "error: the formula is wrong at character 5: a value is missing before the end\n";
+    assert_eq!((code, errors.as_str()), (Some(1), expected));
+    let (code, errors) = run(&["calculate", "A - B", &a, &at("no.tif")]);
+    assert_eq!(code, Some(1));
+    assert!(errors.contains("no file is called B"), "{errors}");
+
+    let new = at("classes.tif");
+    let reclassify = ["reclassify", &a, &new, "--overwrite"];
+    let with = |more: &[&str]| run(&[&reclassify[..], more].concat());
+    assert_eq!(with(&["--row", ",6,-1", "--row", "6,7,2"]), done);
+    assert_eq!(
+        counted("classes.tif"),
+        [(-1.0, 1), (2.0, 1), (7.0, 1), (8.0, 1)]
+    );
+    let rows = ["--row", "7,,nodata", "--row", "5,5,1", "--others", "nodata"];
+    assert_eq!(with(&rows), done);
+    assert_eq!(counted("classes.tif"), [(1.0, 1)]);
+    let table = at("table.csv");
+    fs::write(&table, "from,to,new\n0,7,1\n7,9,2\n").unwrap();
+    assert_eq!(with(&["--table", &table]), done);
+    assert_eq!(counted("classes.tif"), [(1.0, 2), (2.0, 2)]);
+    // One way to say it, and only one.
+    for wrong in [
+        &[][..],
+        &["--row", "1,2,3", "--table", &table],
+        &["--row", "a,b,c"],
+    ] {
+        assert_eq!(with(wrong).0, Some(2), "{wrong:?}");
+    }
+    let (code, errors) = with(&["--row", "0,9,1", "--row", "5,6,2"]);
+    assert_eq!(code, Some(1));
+    assert!(errors.contains("rows 1 and 2"), "{errors}");
+
+    let codes = at("codes.tif");
+    test_files::write_codes(Path::new(&codes), 60, 10);
+    let sieved = at("sieved.tif");
+    assert_eq!(run(&["sieve", &codes, &sieved, "--smallest", "5"]), done);
+    assert_eq!(counted("codes.tif"), [(10.0, 309), (30.0, 290), (77.0, 1)]);
+    assert_eq!(counted("sieved.tif"), [(10.0, 310), (30.0, 290)]);
+    assert_eq!(run(&["sieve", &codes, &at("no.tif")]).0, Some(2));
+    assert!(!Path::new(&at("no.tif")).exists());
+}

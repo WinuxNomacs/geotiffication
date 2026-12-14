@@ -1,20 +1,22 @@
 //! The panel to look into the values of layers, and what its tools have found: histograms, profiles and counted values.
+//! The tools that make a new file are in `computing.rs`.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
-use std::sync::Arc;
 
 use eframe::egui::{self, Ui};
 use geotiffy_core::{
     Colours, Counted, Crs, Finish, Histogram, LayerId, PlacedRaster, Profile, ProfileValues,
-    RasterInfo, Ruler, Style, TemporaryOverviews,
+    RasterInfo, Ruler,
 };
 
 use super::chart::{self, Line, MOST_LINES};
+use super::computing::{Chosen, Computing};
 use super::jobs::{Job, Progress};
 use super::layers::{Action, note, warning};
+use super::making::Around;
 use super::measuring::{Kind, Measuring, area_text, length_text};
 use super::open_raster;
+use super::sources::{Candidate, Source};
 use super::status::number_text;
 use super::styling::{band_name, choice};
 
@@ -24,64 +26,37 @@ enum Tool {
     Histogram,
     Profile,
     Count,
+    Calculate,
+    Reclassify,
+    RemovePatches,
 }
 
 impl Tool {
-    const ALL: [Tool; 3] = [Tool::Histogram, Tool::Profile, Tool::Count];
+    const ALL: [Tool; 6] = [
+        Tool::Histogram,
+        Tool::Profile,
+        Tool::Count,
+        Tool::Calculate,
+        Tool::Reclassify,
+        Tool::RemovePatches,
+    ];
+
+    fn makes_file(self) -> bool {
+        match self {
+            Tool::Histogram | Tool::Profile | Tool::Count => false,
+            Tool::Calculate | Tool::Reclassify | Tool::RemovePatches => true,
+        }
+    }
 
     fn name(self) -> &'static str {
         match self {
             Tool::Histogram => "Histogram",
             Tool::Profile => "Profile along a line",
             Tool::Count => "Count values",
+            Tool::Calculate => "Calculate",
+            Tool::Reclassify => "Reclassify",
+            Tool::RemovePatches => "Remove small patches",
         }
-    }
-}
-
-/// The file of a layer, as it is now.
-#[derive(Clone)]
-pub struct Source {
-    pub layer: LayerId,
-    pub file: PathBuf,
-    pub overviews: Option<Arc<TemporaryOverviews>>,
-    /// Changes when the file is read again.
-    pub version: u64,
-}
-
-impl PartialEq for Source {
-    fn eq(&self, other: &Self) -> bool {
-        (self.layer, self.version) == (other.layer, other.version)
-    }
-}
-
-/// A layer that can be looked into.
-pub struct Candidate<'a> {
-    pub source: Source,
-    pub name: &'a str,
-    pub is_visible: bool,
-    /// Whether it has a place on the map.
-    pub is_placed: bool,
-    pub info: &'a RasterInfo,
-    pub style: &'a Style,
-}
-
-impl Candidate<'_> {
-    fn layer(&self) -> LayerId {
-        self.source.layer
-    }
-
-    /// The first band that the map shows of it.
-    fn band(&self) -> usize {
-        self.style.bands().first().copied().unwrap_or(1)
-    }
-
-    /// Whether the map shows one band of it whose values can be compared, and not a photo or classes.
-    fn shows_heights(&self) -> bool {
-        let colours = &self.style.colours;
-        matches!(
-            colours,
-            Colours::Ramp { .. } | Colours::Classes(_) | Colours::Relief { .. }
-        )
     }
 }
 
@@ -176,7 +151,6 @@ struct Found {
     counted: Counted,
 }
 
-#[derive(Default)]
 pub struct Analysing {
     tool: Tool,
     /// For the tools that look at one.
@@ -195,22 +169,47 @@ pub struct Analysing {
     counting: Option<Counting>,
     counted: Option<Found>,
     count_problem: Option<String>,
+    pub computing: Computing,
     /// The place on the map that the pointer is at in the chart.
     pub marked: Option<(f64, f64)>,
 }
 
 impl Analysing {
+    pub fn new() -> Self {
+        Analysing {
+            tool: Tool::default(),
+            layer: None,
+            band: None,
+            wanted: HashMap::new(),
+            colours: HashMap::new(),
+            drawing: None,
+            question: None,
+            answer: None,
+            asking: None,
+            counting: None,
+            counted: None,
+            count_problem: None,
+            computing: Computing::new(),
+            marked: None,
+        }
+    }
+
     pub fn choose(&mut self, layer: LayerId) {
         self.layer = Some(layer);
     }
 
     pub fn has_chart(&self) -> bool {
-        self.tool != Tool::Count
+        matches!(self.tool, Tool::Histogram | Tool::Profile)
     }
 
     /// The line of the profile, while that is the tool in use.
     pub fn line(&self) -> Option<&Measuring> {
         (self.drawing.as_ref()).filter(|_| self.tool == Tool::Profile)
+    }
+
+    /// What is drawn of the area to keep in a new file, while a tool that makes one is in use.
+    pub fn area(&self) -> Option<&Measuring> {
+        (self.computing.making.drawing.as_ref()).filter(|_| self.tool.makes_file())
     }
 
     /// Whether clicks on the map belong to the line.
@@ -227,6 +226,7 @@ impl Analysing {
         if self.is_drawing() {
             self.drawing = None;
         }
+        self.computing.making.stop_drawing();
     }
 
     /// No panel of it is open.
@@ -251,11 +251,15 @@ impl Analysing {
         if let Some(counting) = &self.counting {
             counting.progress.stop();
         }
+        self.computing.making.stop();
     }
 
     #[cfg(test)]
     pub fn is_idle(&self) -> bool {
-        self.asking.is_none() && self.counting.is_none() && self.is_answered()
+        self.asking.is_none()
+            && self.counting.is_none()
+            && self.is_answered()
+            && self.computing.making.is_idle()
     }
 
     fn is_answered(&self) -> bool {
@@ -323,7 +327,7 @@ impl Analysing {
                     sources,
                 })
             }
-            Tool::Count => None,
+            _ => None,
         };
         if self.asking.is_some() || self.is_answered() {
             return;
@@ -363,8 +367,15 @@ impl Analysing {
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui, rasters: &[Candidate], actions: &mut Vec<Action>) {
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        rasters: &[Candidate],
+        around: Around,
+        actions: &mut Vec<Action>,
+    ) {
         if rasters.is_empty() {
+            self.computing.making.rest();
             ui.weak("No layers yet.");
             return;
         }
@@ -374,8 +385,9 @@ impl Analysing {
                 ui.selectable_value(&mut self.tool, tool, tool.name());
             }
         });
-        if self.tool != before && self.has_chart() {
-            actions.push(Action::ShowChart);
+        if self.tool != before {
+            self.computing.making.rest();
+            actions.push(Action::ShowChart(self.has_chart()));
         }
         if self.tool != before && self.tool == Tool::Profile && self.drawing.is_none() {
             actions.push(Action::DrawProfile);
@@ -390,6 +402,23 @@ impl Analysing {
             }
             Tool::Profile => self.show_profile(ui, rasters, actions),
             Tool::Count => self.show_count(ui, rasters),
+            Tool::Calculate => (self.computing).show_formula(ui, rasters, around, actions),
+            Tool::Reclassify | Tool::RemovePatches => {
+                self.choose_source(ui, rasters);
+                let Some(raster) = self.chosen(rasters) else {
+                    return;
+                };
+                let chosen = Chosen {
+                    raster,
+                    band: self.chosen_band(raster),
+                };
+                match self.tool {
+                    Tool::Reclassify => {
+                        (self.computing).show_table(ui, chosen, around, actions);
+                    }
+                    _ => self.computing.show_patches(ui, chosen, around, actions),
+                }
+            }
         }
     }
 
@@ -570,8 +599,11 @@ impl Analysing {
 
     pub fn show_chart(&mut self, ui: &mut Ui, rasters: &[Candidate]) {
         self.marked = None;
-        if self.tool == Tool::Count {
-            ui.weak("Counted values are in the panel Results.");
+        if !self.has_chart() {
+            ui.weak(match self.tool {
+                Tool::Count => "Counted values are in the panel Results.",
+                _ => "The tool in use makes a new file, which becomes a layer.",
+            });
             return;
         }
         let is_for_tool = |question: &Question| match question {

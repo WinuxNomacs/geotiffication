@@ -11,6 +11,9 @@ geotiffy convert map.tif new.tif [--area ...] [--crs ...] [--numbers ...] [--com
 geotiffy merge below.tif above.tif ... new.tif [the options of convert]
 geotiffy stack red.tif green.tif ... new.tif [the options of convert]
 geotiffy fill map.tif new.tif [--distance ...] [the options of convert]
+geotiffy calculate "A - B" surface.tif ground.tif new.tif [the options of convert]
+geotiffy reclassify map.tif new.tif --row FROM,TO,NEW ... | --table FILE [--others ...] [--band N] [the options of convert]
+geotiffy sieve map.tif new.tif --smallest PIXELS [--corners] [--band N] [the options of convert]
 geotiffy overviews map.tif [--overwrite]
 geotiffy picture map.tif map.png [--style ...] [--size ...] [--overwrite]
 geotiffy help convert                    describes a command and its options
@@ -174,6 +177,76 @@ quarters, the nearer ones counting more. `--distance` is how far away they may l
 Gaps that are farther from any data stay. Classes and palettes get the nearest value instead.
 
 All options of `convert` work here too. The gaps are filled last, in the pixels of the result.
+
+## calculate
+
+Works out a formula for every pixel and writes the results to a new file with one band. The formula comes first, in quotes, then
+the files, then the result.
+
+```
+geotiffy calculate "A - B" surface.tif ground.tif height.tif
+geotiffy calculate "(A@4 - A@1) / (A@4 + A@1)" photo.tif ndvi.tif
+geotiffy calculate "if(surface - ground > 2, 1, 0)" surface.tif ground.tif high.tif
+geotiffy calculate "\"first survey@1\" + 0.5" "first survey.tif" raised.tif
+```
+
+**Files.** `A` is the first file, `B` the second, and so on. A file also goes by its name without the ending, in quotes when it
+is not only letters, digits and `_`. `A@2` is the second band of the first file; without `@` it is the first one.
+
+**Values** are those that a click on the map shows, with the scale and the offset that the file names. Where one of the values
+is missing, the result is missing too. Only the part of `if()` that is taken has to be there, and `ifmissing(B, 0)` gives
+missing values another one. Division by zero, and roots and logarithms of negative numbers, give no data.
+
+| In a formula | Meaning |
+|---|---|
+| `+` `-` `*` `/` `^` | `^` is "to the power of" and comes first: `-2^2` is -4 |
+| `<` `<=` `>` `>=` `=` `<>` | 1 when it is true, otherwise 0. `==` and `!=` work too |
+| `AND` `OR` `NOT` | Everything but 0 is true |
+| `if(test, then, else)` | One of two values |
+| `ifmissing(a, other)` | The other value where there is no data |
+| `min(a, b, ...)` `max(a, b, ...)` | The lowest, the highest |
+| `abs(a)` `sqrt(a)` `exp(a)` `ln(a)` `log10(a)` | Without its sign, the root, e to the power of it, the logarithms |
+| `sin(a)` `cos(a)` `tan(a)` `asin(a)` `acos(a)` `atan(a)` `atan2(y, x)` | Angles in radians |
+| `round(a)` `round(a, step)` | To whole numbers, or to multiples of the step |
+| `rescale(a, low, high, newlow, newhigh)` | Moves the range from low to high onto the new one |
+| `pi` `nodata` | 3.14159..., and no value |
+
+**The result** lies where the formula can have values: for `A - B` that is where the files overlap. It has the coordinate system
+of the first file that the formula uses, and the pixels of the one with the smallest. `--crs` and `--pixel-size` choose others.
+It holds 32-bit fractions, 64-bit ones when a file has whole numbers of 32 bits or 64-bit numbers, and 8-bit whole numbers when
+the formula ends in a comparison. `--numbers` chooses another kind. A result without a single value is an error.
+
+A mistake in the formula is an error that says at which character it is. A formula has 10,000 characters at most.
+
+## reclassify
+
+Gives the values of a band new ones, by a table.
+
+- `--row FROM,TO,NEW`: values from the first number up to the second one become the third. A value on a limit belongs to the row
+  that begins there. A limit that is left empty is none, so `--row ,100,1` is about all values below 100. Where both limits are
+  the same, the row is about that value alone. `nodata` as the new value removes values. Can be given many times, up to 1,000.
+- `--table FILE`: a CSV file with such rows instead, or with two columns, an old value and a new one. The first line may hold
+  titles. With semicolons or tabs between the cells, numbers may have a decimal comma.
+- `--others`: what happens to values that no row is about: `keep` (the default) or `nodata`.
+- `--band`: counted from 1, which is the default.
+
+The result has the smallest kind of number that holds all new values, unless `--numbers` names one. Rows that are about the same
+values are an error.
+
+## sieve
+
+Removes small patches of equal values, such as specks in classes. Each gets the value of the largest patch beside it.
+
+- `--smallest PIXELS`: patches with fewer pixels than this go. 2 or more.
+- `--corners`: pixels that share only a corner belong to one patch too.
+- `--band`: counted from 1, which is the default.
+
+It takes whole numbers. For fractions, name a kind of whole number with `--numbers`, or reclassify the file first. Pixels
+without data stay as they are. A file with more than 80 million patches is refused, since they would need several gigabytes of
+memory.
+
+All three commands take the options of `convert`, but for `--bands`. Before the result gets its name every block is read back,
+as with `merge`.
 
 ## overviews
 

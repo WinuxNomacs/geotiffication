@@ -28,8 +28,10 @@ them as classes, unique values (grey, since nearly every pixel has its own) and 
 the style beside the file (`kept.png`) and elsewhere, loads it again (`loaded.png`, the relief), exports a drawn rectangle
 (`export.png`, `export-rectangle.png`) that becomes a layer in grey on top (`exported.png`), shows a histogram and a profile
 below the map, each with the values under the pointer (`histogram.png`, `profile.png`), tries to count the values, which are too
-many (`counted.png`), measures an area (`area.png`),
-saves a picture (`saved.png`, see-through around the hills) and opens the file dialog. Expect "style file exists: True",
+many (`counted.png`), calculates the square root of the hills (`functions.png`, `calculate.png`) into a file that becomes a layer in
+grey on top (`calculated.png`), shows the tools for a table of new values (`reclassify.png`) and for small patches (`patches.png`, which
+says that only whole numbers form them), measures an area (`area.png`),
+saves a picture (`saved.png`, see-through around the hills) and opens the file dialog. Expect "style file exists: True", "roots.tif exists: True",
 "style saved elsewhere: True", "exported.tif exists: True", "saved.png exists: True" and
 "dialog: Open files", and "Results" floating at the end (`after.png`).
 

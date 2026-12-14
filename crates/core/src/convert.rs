@@ -1,7 +1,7 @@
 //! Making a new file from others: stored in another way, or with other pixels, bands or numbers.
 
 use std::ffi::CStr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::{fmt, ptr};
 
 use gdal::raster::RasterBand;
@@ -175,26 +175,41 @@ fn foretell(
     options: &ConvertOptions,
 ) -> Result<Outlook> {
     let plan = Plan::new(sources, joining, options)?;
-    let mut outlook = plan.outlook();
     let new = (options.crs.as_ref()).or(match joining {
         Some(_) => sources[0].info().crs.as_ref(),
         None => None,
     });
-    if let (Some(new), Some(transform)) = (new, plan.transform) {
-        let middle = (outlook.width as f64 / 2.0, outlook.height as f64 / 2.0);
-        let place = Affine(transform).apply(middle);
-        outlook.accuracy = (sources.iter())
-            .filter_map(|source| source.info().crs.as_ref())
-            // Nothing is converted when they are the same.
-            .filter(|own| !matches!(Conversion::between(own, new), Ok(None)))
-            .filter_map(|own| accuracy(new, own, place).ok())
-            // The least accurate of them. Not knowing is worse than any number.
-            .max_by(|one, other| {
-                let metres = |it: &Accuracy| it.metres.unwrap_or(f64::INFINITY);
-                metres(one).total_cmp(&metres(other))
-            });
+    Ok(plan.foretell(sources, new))
+}
+
+impl Plan<'_> {
+    /// The files that the result is made from.
+    pub(crate) fn sources(&self) -> Vec<&Raster> {
+        let Some(computed) = &self.computed else {
+            return vec![self.source];
+        };
+        computed.sheets.iter().map(|sheet| sheet.source).collect()
     }
-    Ok(outlook)
+
+    /// `crs` is that of the result, if a file could have another.
+    pub(crate) fn foretell(&self, sources: &[&Raster], crs: Option<&Crs>) -> Outlook {
+        let mut outlook = self.outlook();
+        if let (Some(new), Some(transform)) = (crs, self.transform) {
+            let middle = (outlook.width as f64 / 2.0, outlook.height as f64 / 2.0);
+            let place = Affine(transform).apply(middle);
+            outlook.accuracy = (sources.iter())
+                .filter_map(|source| source.info().crs.as_ref())
+                // Nothing is converted when they are the same.
+                .filter(|own| !matches!(Conversion::between(own, new), Ok(None)))
+                .filter_map(|own| accuracy(new, own, place).ok())
+                // The least accurate of them. Not knowing is worse than any number.
+                .max_by(|one, other| {
+                    let metres = |it: &Accuracy| it.metres.unwrap_or(f64::INFINITY);
+                    metres(one).total_cmp(&metres(other))
+                });
+        }
+        outlook
+    }
 }
 
 fn several(sources: &[Raster]) -> Result<Vec<&Raster>> {
@@ -244,7 +259,7 @@ pub fn join(
         })
 }
 
-fn about_making(error: Error, doing: fmt::Arguments) -> Error {
+pub(crate) fn about_making(error: Error, doing: fmt::Arguments) -> Error {
     if error.is_cancelled() {
         error
     } else {
@@ -259,6 +274,23 @@ fn make(
     options: &ConvertOptions,
     on_progress: OnProgress,
 ) -> Result<()> {
+    let files: Vec<&Path> = (sources.iter())
+        .map(|source| source.info().path.as_path())
+        .collect();
+    write_new(&files, result, options.overwrite, |new| {
+        let plan = Plan::new(sources, joining, options)?;
+        plan.check_room(new, options.compression)?;
+        plan.write(new, options, on_progress)
+    })
+}
+
+/// Makes a GeoTIFF file that takes its name only when `write` has succeeded. `sources` are never replaced.
+pub(crate) fn write_new(
+    sources: &[&Path],
+    result: &Path,
+    overwrite: bool,
+    write: impl FnOnce(&NewFile) -> Result<()>,
+) -> Result<()> {
     let is_tiff = result.extension().is_some_and(|extension| {
         ["tif", "tiff"]
             .iter()
@@ -267,20 +299,24 @@ fn make(
     if !is_tiff {
         return Err(Error::new("its name must end in .tif or .tiff"));
     }
-    let files: Vec<&Path> = (sources.iter())
-        .map(|source| source.info().path.as_path())
-        .collect();
-    let new = NewFile::create(result, &files, options.overwrite)?;
+    let new = NewFile::create(result, sources, overwrite)?;
     // Damage that a picture viewer passes over must not get into the result.
     let _damage = Setting::set(STRICT_JPEG, "YES");
-    let plan = Plan::new(sources, joining, options)?;
-    plan.check_room(&new, options.compression)?;
-    plan.write(&new, options, on_progress)?;
+    write(&new)?;
     new.finish()
 }
 
+pub(crate) fn check_pixel_size(size: Option<f64>) -> Result<()> {
+    match size {
+        Some(size) if !(size.is_finite() && size > 0.0) => {
+            Err(Error::new("the size of a pixel must be more than 0"))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Only the first image of a file is read, so the others would be lost without a word.
-fn check_is_one_image(source: &Raster) -> Result<()> {
+pub(crate) fn check_is_one_image(source: &Raster) -> Result<()> {
     let names = source
         .dataset()
         .metadata_domain("SUBDATASETS")
@@ -298,29 +334,39 @@ fn check_is_one_image(source: &Raster) -> Result<()> {
 }
 
 /// How to get from the source to the result.
-struct Plan<'a> {
-    source: &'a Raster,
+pub(crate) struct Plan<'a> {
+    pub(crate) source: &'a Raster,
     /// Bands of the source, in the order of the result.
-    picked: Vec<usize>,
+    pub(crate) picked: Vec<usize>,
     /// The pixels of the new grid that are kept, or of the source when it keeps its own.
-    window: Window,
+    pub(crate) window: Window,
     /// Where the top left pixel of the window lies. `None` when the source has no position.
-    transform: Option<[f64; 6]>,
+    pub(crate) transform: Option<[f64; 6]>,
     /// Of all bands together.
-    pixel_bytes: usize,
+    pub(crate) pixel_bytes: usize,
     /// `None` when the pixels are only stored in another way.
-    computed: Option<Computed<'a>>,
-    resampling: Option<Resampling>,
+    pub(crate) computed: Option<Computed<'a>>,
+    pub(crate) resampling: Option<Resampling>,
     /// Between two values lies no meaning.
-    has_classes: bool,
+    pub(crate) has_classes: bool,
 }
 
 impl<'a> Plan<'a> {
     /// Without `joining` there is one source.
-    fn new(
+    pub(crate) fn new(
         sources: &[&'a Raster],
         joining: Option<Joining>,
         options: &ConvertOptions,
+    ) -> Result<Self> {
+        Plan::of(sources, joining, options, true)
+    }
+
+    /// `can_copy` says whether the file may be stored in another way without computing its pixels, where that is enough.
+    pub(crate) fn of(
+        sources: &[&'a Raster],
+        joining: Option<Joining>,
+        options: &ConvertOptions,
+        can_copy: bool,
     ) -> Result<Self> {
         let source = sources[0];
         let info = source.info();
@@ -368,9 +414,7 @@ impl<'a> Plan<'a> {
         }
         let transform = own_transform.unwrap_or(Affine::UNPLACED.0);
         let own_size = pixel_size(transform);
-        if (options.pixel_size).is_some_and(|size| !(size.is_finite() && size > 0.0)) {
-            return Err(Error::new("the size of a pixel must be more than 0"));
-        }
+        check_pixel_size(options.pixel_size)?;
         let new_size = options.pixel_size.filter(|size| {
             let differs = |own: f64| (size - own).abs() > own * 1e-9;
             new_crs.is_some() || differs(own_size.0) || differs(own_size.1)
@@ -388,13 +432,9 @@ impl<'a> Plan<'a> {
         let old_numbers = Numbers::named(&first.data_type);
         let new_numbers = (options.numbers).filter(|numbers| numbers.name() != first.data_type);
         let numbers = new_numbers.or(old_numbers);
-        check_compression(options.compression, numbers, colours.len(), first)?;
+        let has_palette = first.palette.is_some();
+        check_storing(options, numbers, colours.len(), has_palette)?;
         let is_stretched = matches!(options.fit, Fit::Stretch(_));
-        if is_stretched && numbers.is_some_and(|numbers| !numbers.is_whole()) {
-            return Err(Error::new(
-                "values can only be stretched over a kind of whole number",
-            ));
-        }
         let is_jpeg = matches!(options.compression, Compression::Jpeg { .. });
         let keeps_opacity =
             opacity.is_some_and(|band| picked.contains(&band)) && new_numbers.is_none() && !is_jpeg;
@@ -406,7 +446,8 @@ impl<'a> Plan<'a> {
             Some(_) => (sources.iter().flat_map(|source| &source.info().bands))
                 .find_map(|band| band.nodata),
         };
-        let is_copy = joining.is_none()
+        let is_copy = can_copy
+            && joining.is_none()
             && !is_resampled
             && !has_polygons
             && options.fill_gaps.is_none()
@@ -490,7 +531,10 @@ impl<'a> Plan<'a> {
                     0 if joining != Some(Joining::AsBands) => opacity,
                     _ => source.hiding_band(),
                 };
-                (!own.is_empty()).then(|| Sheet::new(source, own, slots, opacity))
+                (!own.is_empty()).then(|| Sheet {
+                    has_classes,
+                    ..Sheet::new(source, own, slots, opacity)
+                })
             })
             .collect();
         let (mut grid, mut resampling) = (
@@ -507,7 +551,7 @@ impl<'a> Plan<'a> {
                 joining,
                 crs,
                 options.pixel_size,
-                (options.resampling, has_classes),
+                options.resampling,
             )?;
         } else if is_resampled {
             let sheet = &mut sheets[0];
@@ -562,20 +606,8 @@ impl<'a> Plan<'a> {
             Marking::Mask
         };
 
-        let mut window = grid.whole();
-        let mut fill = None;
-        if let Some(cut) = &options.cut {
-            let (width, height) = pixel_size(grid.transform);
-            let crs = new_crs.or(info.crs.as_ref());
-            let outlines = cut.outlines(crs, width.min(height) / 10.0)?;
-            window = touched(&outlines, grid.transform, grid.size)?;
-            if has_polygons {
-                let to_pixels = Affine(grid.transform)
-                    .inverse()
-                    .expect("the grid has pixels");
-                fill = Some(Fill::new(&outlines, |corner| to_pixels.apply(corner)));
-            }
-        }
+        let crs = new_crs.or(info.crs.as_ref());
+        let (window, fill) = kept(options.cut.as_ref(), grid, crs)?;
         let transform = own_transform.map(|_| moved(grid.transform, window));
         let crs = match new_crs {
             Some(crs) => Some(crs.reference()?),
@@ -597,6 +629,7 @@ impl<'a> Plan<'a> {
                 picked: picked.clone(),
                 colours,
                 opacity,
+                work: None,
                 gaps: options.fill_gaps.map(|reach| Gaps {
                     reach,
                     mixes: !has_classes,
@@ -630,7 +663,7 @@ impl<'a> Plan<'a> {
     }
 
     /// A tiny pixel size or a faraway coordinate system can ask for far more than a disk holds.
-    fn check_room(&self, new: &NewFile, compression: Compression) -> Result<()> {
+    pub(crate) fn check_room(&self, new: &NewFile, compression: Compression) -> Result<()> {
         let outlook = self.outlook();
         let least = match compression {
             Compression::None => outlook.bytes,
@@ -647,7 +680,7 @@ impl<'a> Plan<'a> {
         }
     }
 
-    fn write(
+    pub(crate) fn write(
         &self,
         new: &NewFile,
         options: &ConvertOptions,
@@ -663,12 +696,12 @@ impl<'a> Plan<'a> {
         let Some(computed) = &self.computed else {
             return self.copy(new.path(), store, on_progress);
         };
-        let predictor = || match computed.numbers.is_whole() {
-            true => Predictor::Whole,
-            false => Predictor::Real,
-        };
         if options.layout != Layout::CloudOptimized {
-            let settings = store.settings(predictor(), self.picked.len());
+            let predictor = match computed.numbers.is_whole() {
+                true => Predictor::Whole,
+                false => Predictor::Real,
+            };
+            let settings = store.settings(predictor, self.picked.len());
             computed.write(new.path(), &settings, &mut |done| {
                 on_progress(done * WRITING)
             })?;
@@ -678,23 +711,30 @@ impl<'a> Plan<'a> {
         }
 
         // The order of a cloud-optimized file is known only when all pixels are.
+        let path = self.write_aside(new, &mut |done| on_progress(done * 0.5))?;
+        let pixels = Raster::open(&path)?;
+        let half = &mut |done| on_progress(0.5 + done * 0.5);
+        store_again(&pixels, new, options, self.has_classes, half)
+    }
+
+    /// Writes the pixels to a file that lies beside the new one only as long as that is being written.
+    pub(crate) fn write_aside(&self, new: &NewFile, on_progress: OnProgress) -> Result<PathBuf> {
+        let _mask = Setting::set(c"GDAL_TIFF_INTERNAL_MASK", "YES");
+        let computed = (self.computed.as_ref()).expect("a file that is only copied needs none");
         let path = new.path().with_file_name("geotiffy-pixels");
         let quick = Store {
             compression: Compression::Zstd,
             layout: Layout::Tiles,
-            ..store
+            has_classes: self.has_classes,
         };
-        let mut settings = quick.settings(predictor(), self.picked.len());
+        let predictor = match computed.numbers.is_whole() {
+            true => Predictor::Whole,
+            false => Predictor::Real,
+        };
+        let mut settings = quick.settings(predictor, self.picked.len());
         settings.push("ZSTD_LEVEL=1".into());
-        computed.write(&path, &settings, &mut |done| on_progress(done * 0.5))?;
-        let pixels = Raster::open(&path)?;
-        let as_they_are = ConvertOptions {
-            compression: options.compression,
-            layout: options.layout,
-            ..Default::default()
-        };
-        let plan = Plan::new(&[&pixels], None, &as_they_are)?;
-        plan.copy(new.path(), store, &mut |done| on_progress(0.5 + done * 0.5))
+        computed.write(&path, &settings, on_progress)?;
+        Ok(path)
     }
 
     /// Stores the pixels in another way, without changing them.
@@ -817,6 +857,28 @@ impl<'a> Plan<'a> {
     }
 }
 
+/// Gives pixels that are complete to the new file, stored as the options say.
+pub(crate) fn store_again(
+    pixels: &Raster,
+    new: &NewFile,
+    options: &ConvertOptions,
+    has_classes: bool,
+    on_progress: OnProgress,
+) -> Result<()> {
+    let _mask = Setting::set(c"GDAL_TIFF_INTERNAL_MASK", "YES");
+    let as_they_are = ConvertOptions {
+        compression: options.compression,
+        layout: options.layout,
+        ..Default::default()
+    };
+    let store = Store {
+        compression: options.compression,
+        layout: options.layout,
+        has_classes,
+    };
+    Plan::new(&[pixels], None, &as_they_are)?.copy(new.path(), store, on_progress)
+}
+
 /// Reads every block of a new file, for when nothing says what its pixels should be.
 pub(crate) fn check_blocks(new: &Raster, on_progress: OnProgress) -> Result<()> {
     match new.check(on_progress)?.damage.first() {
@@ -847,13 +909,20 @@ fn picked(bands: usize, asked: &[usize]) -> Result<Vec<usize>> {
     Ok(asked.to_vec())
 }
 
-fn check_compression(
-    compression: Compression,
+/// Whether values of this kind can be stored as the options say.
+pub(crate) fn check_storing(
+    options: &ConvertOptions,
     numbers: Option<Numbers>,
     colours: usize,
-    first: &BandInfo,
+    has_palette: bool,
 ) -> Result<()> {
-    let problem = match compression {
+    if matches!(options.fit, Fit::Stretch(_)) && numbers.is_some_and(|numbers| !numbers.is_whole())
+    {
+        return Err(Error::new(
+            "values can only be stretched over a kind of whole number",
+        ));
+    }
+    let problem = match options.compression {
         Compression::Jpeg { quality } => {
             if !(1..=100).contains(&quality) {
                 "the quality of JPEG goes from 1 to 100"
@@ -861,7 +930,7 @@ fn check_compression(
                 "JPEG holds whole numbers of 8 bits: choose that kind of number too, or another compression"
             } else if ![1, 3].contains(&colours) {
                 "JPEG holds one or three bands: choose some of them, or another compression"
-            } else if first.palette.is_some() {
+            } else if has_palette {
                 "JPEG would mix the values of the palette: choose another compression"
             } else {
                 return Ok(());
@@ -983,7 +1052,7 @@ fn meaning(band: &RasterBand) -> (f64, f64, String) {
 }
 
 /// Only a copy keeps everything that these files hold.
-fn check_can_be_computed(source: &Raster) -> Result<()> {
+pub(crate) fn check_can_be_computed(source: &Raster) -> Result<()> {
     if source.info().bands.iter().any(BandInfo::is_complex) {
         return Err(Error::new(
             "it holds complex numbers, which can only be copied as they are",
@@ -1024,6 +1093,27 @@ pub(crate) fn choose_resampling(
     }
 }
 
+/// The pixels of a grid that are kept, and what is kept in them if that is not all. `crs` is that of the grid.
+pub(crate) fn kept(
+    cut: Option<&Cut>,
+    grid: Grid,
+    crs: Option<&Crs>,
+) -> Result<(Window, Option<Fill>)> {
+    let Some(cut) = cut else {
+        return Ok((grid.whole(), None));
+    };
+    let (width, height) = pixel_size(grid.transform);
+    let outlines = cut.outlines(crs, width.min(height) / 10.0)?;
+    let window = touched(&outlines, grid.transform, grid.size)?;
+    let fill = matches!(cut.shape, Shape::Polygons(_)).then(|| {
+        let to_pixels = Affine(grid.transform)
+            .inverse()
+            .expect("the grid has pixels");
+        Fill::new(&outlines, |corner| to_pixels.apply(corner))
+    });
+    Ok((window, fill))
+}
+
 /// The pixels of a grid that the outlines touch.
 fn touched(
     outlines: &[Polygon],
@@ -1052,7 +1142,7 @@ fn touched(
 }
 
 /// The grid with its top left corner at that of the window.
-fn moved(grid: [f64; 6], window: Window) -> [f64; 6] {
+pub(crate) fn moved(grid: [f64; 6], window: Window) -> [f64; 6] {
     let corner = Affine(grid).apply((window.x as f64, window.y as f64));
     [corner.0, grid[1], grid[2], corner.1, grid[4], grid[5]]
 }

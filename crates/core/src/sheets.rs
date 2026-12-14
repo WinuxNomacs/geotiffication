@@ -39,6 +39,8 @@ pub(crate) struct Sheet<'a> {
     pub(crate) slots: Vec<usize>,
     /// The band that says how opaque pixels are.
     pub(crate) opacity: Option<usize>,
+    /// Between two of its values lies no meaning.
+    pub(crate) has_classes: bool,
     /// The file on the new grid: its colours, then a band that is 0 where a pixel is hidden, if there is one. It reads from
     /// the second raster, so it is closed first. `None` when the pixels of the file are those of the grid.
     pub(crate) warped: Option<(Dataset, Dataset)>,
@@ -59,6 +61,7 @@ impl<'a> Sheet<'a> {
             colours,
             slots,
             opacity,
+            has_classes: false,
             warped: None,
             place: Window {
                 x: 0,
@@ -143,7 +146,7 @@ pub(crate) fn arrange(
     joining: Option<Joining>,
     crs: Option<&Crs>,
     side: Option<f64>,
-    (resampling, has_classes): (Option<Resampling>, bool),
+    resampling: Option<Resampling>,
 ) -> Result<(Grid, Option<Resampling>)> {
     // Without a position, files of the same size can only lie on each other.
     let is_placed = sheets
@@ -186,7 +189,7 @@ pub(crate) fn arrange(
         if !(is_same && own.is_exact) {
             let growth = (area(&all) / area(&own.grid)).sqrt();
             let band = sheet.bands().next().expect("a sheet has a band");
-            let method = choose_resampling(resampling, has_classes, band, || Ok(growth))?;
+            let method = choose_resampling(resampling, sheet.has_classes, band, || Ok(growth))?;
             let warped = sheet
                 .warping(own.crs)
                 .run(method, Target::Grid(all.part(place)))

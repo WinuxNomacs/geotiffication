@@ -4,7 +4,7 @@ View, edit and analyse GeoTIFF files, and read PNG, JPEG, ERDAS Imagine and ASCI
 automation, and an SDK for Rust and then Python, all on the same engine.
 
 **Status: early development.** There are no downloads yet. So far it can describe, measure, check,
-convert, merge and draw rasters from the command line, and show several on a map. The design and the order of work are in
+convert, merge, draw and calculate with rasters from the command line, and show several on a map. The design and the order of work are in
 [upcoming-changes.md](upcoming-changes.md).
 
 ```
@@ -18,6 +18,9 @@ geotiffy convert elevation.tif part.tif --polygons area.geojson --crs 3857
 geotiffy merge west.tif east.tif both.tif   # later files lie over earlier ones
 geotiffy stack red.tif green.tif blue.tif colour.tif
 geotiffy fill elevation.tif whole.tif --distance 20
+geotiffy calculate "A - B" surface.tif ground.tif height.tif
+geotiffy reclassify height.tif classes.tif --row 0,2,1 --row 2,10,2 --others nodata
+geotiffy sieve classes.tif clean.tif --smallest 10   # removes small patches
 geotiffy picture elevation.tif elevation.png
 ```
 
@@ -49,6 +52,9 @@ and made see-through. Layers in other coordinate systems are placed where they b
 - "Analyse" in the "..." menu of a layer shows how often its values occur (a histogram), the values along a line drawn on the
   map, for several layers at once, or how many pixels and how much ground each value covers. Charts are in a panel below
   the map. The numbers can be saved as CSV, for spreadsheets.
+- The same panel makes new files: "Calculate" works out a formula over any bands of any layers, such as `"surface@1" - "ground@1"`,
+  "Reclassify" gives ranges of values new ones by a table, and "Remove small patches" cleans specks out of classes. Layers do not have
+  to match: they are brought onto the same pixels first.
 - Old coordinate systems, such as NAD27, OSGB36 or ED50, are converted with the official correction grids of the USA, Canada,
   Britain, France, Spain, Germany, New Zealand and Australia (AGD66), which are part of the program. When a conversion is not
   exact, "Export", `convert` and `info` say how far off places can be, and whether another grid would do better.
