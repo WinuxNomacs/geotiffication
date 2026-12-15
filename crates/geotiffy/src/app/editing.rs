@@ -10,13 +10,11 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use eframe::egui::{self, Ui};
-use geotiffy_core::{
-    Change, Crs, Cut, Edit, Editing, LayerId, RasterInfo, SMOOTHEST, Saving, Spot,
-};
+use geotiffy_core::{Change, Crs, Cut, Edit, Editing, LayerId, RasterInfo, Saving, Spot};
 
 use super::jobs::Opened;
 use super::layers::{Action, PolygonsFor, note, warning};
-use super::making::{Polygons, field};
+use super::making::{Polygons, USUAL_SMOOTHING, field, radius_of_smoothing, smoothing_of_filled};
 use super::measuring::{Kind, Measuring};
 use super::panels::name_field;
 use super::sources::{Candidate, Pick};
@@ -201,6 +199,8 @@ pub struct Editor {
     /// For filling: whether only pixels without data change, and how far data may lie.
     only_gaps: bool,
     distance: String,
+    /// Whether what is filled is smoothed, and how widely, in pixels.
+    smoothing: (bool, usize),
     /// Of smoothing, in pixels.
     radius: usize,
     /// The width of the brush, in pixels of the file.
@@ -228,6 +228,7 @@ impl Editor {
             values: Vec::new(),
             only_gaps: false,
             distance: String::new(),
+            smoothing: (false, USUAL_SMOOTHING),
             radius: 3,
             size: 10.0,
             brush: None,
@@ -685,17 +686,11 @@ impl Editor {
                 let hint =
                     "How far from the pixels the data may lie, from 1 to 1000 pixels of the file";
                 field(ui, "Distance:", &mut self.distance, empty, hint);
+                smoothing_of_filled(ui, &mut self.smoothing);
             }
             How::Smooth => {
-                ui.horizontal(|ui| {
-                    let label = ui.label("Radius:");
-                    let radius = egui::DragValue::new(&mut self.radius)
-                        .range(1..=SMOOTHEST)
-                        .suffix(" pixels");
-                    ui.add(radius).labelled_by(label.id).on_hover_text(
-                        "Each pixel gets the mean of those with data this near, the nearer counting more",
-                    );
-                });
+                let hint = "Each pixel gets the mean of those with data this near, the nearer counting more";
+                radius_of_smoothing(ui, &mut self.radius, hint);
             }
             How::Value | How::NoData | How::Raise | How::Multiply => {}
         }
@@ -836,6 +831,7 @@ impl Editor {
                 Change::Fill {
                     distance,
                     only_gaps: self.only_gaps,
+                    smoothing: self.smoothing.0.then_some(self.smoothing.1),
                 }
             }
             How::Value | How::Raise | How::Multiply => {

@@ -25,12 +25,10 @@ use crate::raster::{Raster, Window};
 use crate::repaint::{Repaint, Rule, is_missing};
 use crate::retouch::{Band, Chosen, Counts, How, Retouch};
 use crate::saving::is_jpeg;
+use crate::smooth::check_smoothing;
 
 /// The part of an edit that is looking for a value that no pixel has, when it has to.
 const LOOKING: f64 = 0.4;
-
-/// The widest that smoothing reaches, in pixels.
-pub const SMOOTHEST: usize = 50;
 
 /// Which pixels an edit changes.
 #[derive(Debug, Clone, PartialEq)]
@@ -62,10 +60,12 @@ pub enum Change {
     /// Values from the data around: the mean of the nearest in each quarter around a pixel, the nearer counting more. Classes
     /// take the nearest value. `distance` is how far away that data may lie, in pixels: when it is not given, far enough to
     /// reach the middle of the pixels, or 100 for gaps. `only_gaps` leaves the pixels with data as they are. With
-    /// [`Spot::Everywhere`] only gaps can be filled.
+    /// [`Spot::Everywhere`] only gaps can be filled. `smoothing` evens out the seams where one nearest pixel gives way to the
+    /// next: the filled pixels, and no others, are smoothed within that radius as [`Change::Smooth`] does.
     Fill {
         distance: Option<usize>,
         only_gaps: bool,
+        smoothing: Option<usize>,
     },
     /// Added to what the pixels mean, as a click shows it. One value for all the bands, or one for each. Pixels without data
     /// stay so, and values that the file cannot hold are cut off.
@@ -73,7 +73,7 @@ pub enum Change {
     /// Multiplies what the pixels mean, as [`Change::Add`] adds to it.
     Multiply(Vec<f64>),
     /// The mean of the pixels with data at most `radius` columns and rows away, the nearer counting more, as a bell curve whose
-    /// standard deviation is half the radius. Pixels without data stay so. From 1 to [`SMOOTHEST`].
+    /// standard deviation is half the radius. Pixels without data stay so. From 1 to [`SMOOTHEST`](crate::SMOOTHEST).
     Smooth {
         radius: usize,
     },
@@ -400,7 +400,11 @@ impl Editing {
             &Change::Fill {
                 distance,
                 only_gaps,
+                smoothing,
             } => {
+                if let Some(radius) = smoothing {
+                    check_smoothing(radius, self.has_classes)?;
+                }
                 let only_gaps = only_gaps || edit.spot == Spot::Everywhere;
                 let reach = match distance {
                     Some(distance) if (1..=FARTHEST).contains(&distance) => distance,
@@ -416,6 +420,7 @@ impl Editing {
                 let gaps = Gaps {
                     reach,
                     mixes: !self.has_classes,
+                    smoothing: smoothing.unwrap_or(0),
                 };
                 How::Fill { gaps, only_gaps }
             }
@@ -439,16 +444,7 @@ impl Editing {
                 }
             }
             &Change::Smooth { radius } => {
-                if self.has_classes {
-                    return Err(Error::new(
-                        "the file holds classes, whose values cannot be mixed: sieve removes small patches of them",
-                    ));
-                }
-                if !(1..=SMOOTHEST).contains(&radius) {
-                    return Err(Error::new(format!(
-                        "the radius of smoothing goes from 1 to {SMOOTHEST} pixels"
-                    )));
-                }
+                check_smoothing(radius, self.has_classes)?;
                 How::Smooth { radius }
             }
         };

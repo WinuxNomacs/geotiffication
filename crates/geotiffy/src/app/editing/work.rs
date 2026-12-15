@@ -442,6 +442,7 @@ mod tests {
         let fill = Change::Fill {
             distance: None,
             only_gaps: true,
+            smoothing: None,
         };
         assert_eq!(
             reported(fill, &[], None, (0, 200)),

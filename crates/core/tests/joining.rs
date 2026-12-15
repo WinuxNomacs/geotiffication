@@ -5,8 +5,8 @@ use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use geotiffy_core::{
-    Area, Compression, ConvertOptions, Crs, Cut, Joining, Layout, Numbers, Raster, Resampling,
-    Shape, Window, convert, join, preview_joined,
+    Area, Compression, ConvertOptions, Crs, Cut, FillGaps, Joining, Layout, Numbers, Raster,
+    Resampling, Shape, Window, convert, join, preview_joined,
 };
 use tempfile::TempDir;
 use test_files::{HEIGHT, Hiding, NODATA, WIDTH, hill};
@@ -462,10 +462,21 @@ fn files_without_a_position_can_be_stacked_when_they_have_the_same_size() {
 }
 
 fn fill(source: &Path, reach: usize) -> Result<(TempDir, Raster), String> {
+    fill_smoothly(source, reach, None)
+}
+
+fn fill_smoothly(
+    source: &Path,
+    distance: usize,
+    smoothing: Option<usize>,
+) -> Result<(TempDir, Raster), String> {
     let folder = tempfile::tempdir().unwrap();
     let result = folder.path().join("filled.tif");
     let options = ConvertOptions {
-        fill_gaps: Some(reach),
+        fill_gaps: Some(FillGaps {
+            distance,
+            smoothing,
+        }),
         ..Default::default()
     };
     let source = Raster::open(source).unwrap();
@@ -605,7 +616,10 @@ fn a_merge_fills_gaps_between_files_and_stores_photographs_as_jpeg() {
         test_files::write_bytes(file, (40, 32, 3), corner, 2.0, |_, _, band| 60 * band as u8);
     }
     let options = ConvertOptions {
-        fill_gaps: Some(3),
+        fill_gaps: Some(FillGaps {
+            distance: 3,
+            smoothing: None,
+        }),
         compression: Compression::Jpeg { quality: 95 },
         ..Default::default()
     };
@@ -636,4 +650,67 @@ fn the_accuracy_of_the_least_exact_conversion_counts() {
         ..Default::default()
     };
     assert!(outlook(&options).accuracy.unwrap().metres.unwrap() > 1.0);
+}
+
+/// The program works on 2048 columns at a time here.
+#[test]
+fn smoothing_what_is_filled_leaves_the_data_and_no_seam_between_parts() {
+    let (_folder, at) = folder();
+    let path = at("large.tif");
+    let (width, height) = (2200, 300);
+    let is_gap = |x: usize, y: usize| (2000..2100).contains(&x) && (100..200).contains(&y);
+    // Rough ground, so that the nearest pixels differ a lot from one place in the gap to the next.
+    let values: Vec<f32> = (0..width * height)
+        .map(|index| (index % width, index / width))
+        .map(|(x, y)| match is_gap(x, y) {
+            true => -9999.0,
+            false => 100.0 + ((x * 31 + y * 17) % 50) as f32,
+        })
+        .collect();
+    test_files::write_numbers(&path, (width, height), &values);
+    test_files::give_position(&path);
+    test_files::set_nodata(&path, -9999.0);
+
+    // Just far enough for every pixel: what smoothing needs from beyond the border needs its own data from farther still.
+    let distance = 50;
+    let plain = pixels(&fill(&path, distance).unwrap().1, 1);
+    let radius = 6;
+    let (_result_folder, result) = fill_smoothly(&path, distance, Some(radius)).unwrap();
+    let smooth = pixels(&result, 1);
+    let sigma = radius as f64 / 2.0;
+    let mut roughness = [0.0_f64; 2];
+    for (index, &value) in smooth.iter().enumerate() {
+        let (x, y) = (index % width, index / width);
+        if !is_gap(x, y) {
+            assert_eq!(value, f64::from(values[index]), "{x}, {y}");
+            continue;
+        }
+        let (mut sum, mut total) = (0.0, 0.0);
+        for row in y - radius..=y + radius {
+            for column in x - radius..=x + radius {
+                let distance = column.abs_diff(x).pow(2) + row.abs_diff(y).pow(2);
+                let weight = (-(distance as f64) / (2.0 * sigma * sigma)).exp();
+                sum += plain[row * width + column] * weight;
+                total += weight;
+            }
+        }
+        // Float32 holds about 7 digits.
+        assert!((value - sum / total).abs() < 1e-3, "{x}, {y}: {value}");
+        for (largest, values) in roughness.iter_mut().zip([&plain, &smooth]) {
+            let is_inside = is_gap(x - 1, y) && is_gap(x, y - 1);
+            let step = (values[index] - values[index - 1]).abs();
+            let step = step.max((values[index] - values[index - width]).abs());
+            *largest = largest.max(if is_inside { step } else { 0.0 });
+        }
+    }
+    assert!(roughness[1] < roughness[0] / 2.0, "{roughness:?}");
+
+    for (radius, part) in [(0, "from 1 to 50"), (51, "from 1 to 50")] {
+        let error = fill_smoothly(&path, 100, Some(radius)).err().unwrap();
+        assert!(error.contains(part), "{error}");
+    }
+    test_files::write_classes(&path);
+    test_files::set_nodata(&path, 10.0);
+    let error = fill_smoothly(&path, 5, Some(3)).err().unwrap();
+    assert!(error.contains("holds classes"), "{error}");
 }

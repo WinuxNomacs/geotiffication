@@ -5,8 +5,8 @@ use std::str::FromStr;
 use clap::error::ErrorKind;
 use clap::{Args, CommandFactory as _, ValueEnum};
 use geotiffy_core::{
-    Area, Compression, ConvertOptions, Crs, Cut, Fit, Joining, Layout, Numbers, Outlook, Range,
-    Raster, Resampling, Shape, convert, join, preview, preview_joined,
+    Area, Compression, ConvertOptions, Crs, Cut, FillGaps, Fit, Joining, Layout, Numbers, Outlook,
+    Range, Raster, Resampling, Shape, convert, join, preview, preview_joined,
 };
 
 use crate::progress::Progress;
@@ -46,6 +46,10 @@ pub struct Filled {
     /// How far data may lie from a gap, in pixels of the result
     #[arg(long, value_name = "PIXELS", default_value_t = geotiffy_core::USUAL_REACH)]
     distance: usize,
+    /// Smooth what is filled, and nothing else: each filled pixel gets the mean of those at most this many pixels away, from 1 to
+    /// 50, the nearer counting more. It evens out the seams in large gaps
+    #[arg(long, value_name = "PIXELS")]
+    smooth: Option<usize>,
     #[command(flatten)]
     bands: Bands,
     #[command(flatten)]
@@ -315,7 +319,10 @@ pub fn run(arguments: &Arguments) -> Result<(), Box<dyn Error>> {
 
 pub fn fill(arguments: &Filled) -> Result<(), Box<dyn Error>> {
     let options = ConvertOptions {
-        fill_gaps: Some(arguments.distance),
+        fill_gaps: Some(FillGaps {
+            distance: arguments.distance,
+            smoothing: arguments.smooth,
+        }),
         bands: arguments.bands.bands.clone(),
         ..arguments.changes.options()?
     };

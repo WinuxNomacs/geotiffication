@@ -737,6 +737,16 @@ fn merge_stack_fill_and_overviews_make_what_they_say() {
     assert_eq!(pixels_with_data("filled.tif"), 602 * 200);
     assert_eq!(run(&["fill", &merged, &filled, "--overwrite"]).0, Some(0));
     assert_eq!(pixels_with_data("filled.tif"), 605 * 200);
+    let plain = fs::read(&filled).unwrap();
+    let smooth = run(&["fill", &merged, &filled, "--overwrite", "--smooth", "3"]);
+    assert_eq!(smooth, (Some(0), String::new()));
+    assert_eq!(pixels_with_data("filled.tif"), 605 * 200);
+    assert!(fs::read(&filled).unwrap() != plain);
+    let (code, errors) = run(&["fill", &merged, &filled, "--overwrite", "--smooth", "0"]);
+    assert!(
+        code == Some(1) && errors.contains("from 1 to 50"),
+        "{errors}"
+    );
 
     assert_eq!(run(&["overviews", &merged]), (Some(0), String::new()));
     assert_eq!(info("merged.tif")["bands"][0]["overviews"], 1);
@@ -1284,6 +1294,10 @@ fn edit_fills_raises_multiplies_and_smooths_and_says_what_did_not_fit() {
     assert_eq!(pixel("doubled.tif", 13, 9), before(13, 9));
     let printed = works(&["sample.tif", "filled.tif", area, "--fill"]);
     assert_eq!(printed, "6 pixels filled\n");
+    let printed = works(&["sample.tif", "even.tif", area, "--fill", "--smooth", "3"]);
+    assert_eq!(printed, "6 pixels filled\n");
+    assert_ne!(pixel("even.tif", 11, 9), pixel("filled.tif", 11, 9));
+    assert_eq!(pixel("even.tif", 13, 9), before(13, 9));
     let (code, _, errors) = edit(&["sample.tif", "gaps.tif", area, "--fill", "--only-gaps"]);
     assert!(
         code == Some(1) && errors.contains("no gaps to fill"),
@@ -1329,6 +1343,19 @@ fn edit_fills_raises_multiplies_and_smooths_and_says_what_did_not_fit() {
         (
             &["sample.tif", "new.tif", "--everywhere", "--smooth", "51"],
             "from 1 to 50",
+        ),
+        (
+            &[
+                "sample.tif",
+                "new.tif",
+                "--pixel",
+                "1,1",
+                "--smooth",
+                "2",
+                "--value",
+                "1",
+            ],
+            "cannot be used with",
         ),
     ] {
         let (code, _, errors) = edit(arguments);

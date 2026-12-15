@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use eframe::egui::{self, Ui};
 use geotiffy_core::{
-    Area, Compression, ConvertOptions, Crs, Cut, Fit, Joining, Layout, Numbers, Outlines, Range,
-    RasterInfo, Resampling, Shape,
+    Area, Compression, ConvertOptions, Crs, Cut, FillGaps, Fit, Joining, Layout, Numbers, Outlines,
+    Range, RasterInfo, Resampling, SMOOTHEST, Shape,
 };
 
 use super::{Around, Making, Model, Recipe, Request};
@@ -157,6 +157,8 @@ pub(super) struct Form {
     resampling: Option<Resampling>,
     /// How many pixels away the data may lie that gaps are filled from. Empty to leave them.
     fill_gaps: String,
+    /// Whether what is filled is smoothed, and how widely, in pixels.
+    smoothing: (bool, usize),
     /// In their new order, and whether they are kept. Empty where there is nothing to choose.
     pub(super) bands: Vec<(usize, bool)>,
     numbers: Option<Numbers>,
@@ -178,6 +180,7 @@ impl Form {
             pixel_size: String::new(),
             resampling: None,
             fill_gaps: String::new(),
+            smoothing: (false, USUAL_SMOOTHING),
             bands: Vec::new(),
             numbers: None,
             misfits: Misfits::Refuse,
@@ -240,10 +243,11 @@ impl Request {
         }
         let fill_gaps = match form.fill_gaps.trim() {
             "" => None,
-            text => Some(
-                text.parse()
+            text => Some(FillGaps {
+                distance: (text.parse())
                     .map_err(|_| "The distance to fill gaps from has to be a whole number")?,
-            ),
+                smoothing: form.smoothing.0.then_some(form.smoothing.1),
+            }),
         };
         let fit = match form.misfits {
             _ if form.numbers.is_none() => Fit::Refuse,
@@ -452,6 +456,9 @@ impl Making {
             "no",
             "Gives pixels without data a value from those around them, up to this many pixels away",
         );
+        if !self.form.fill_gaps.trim().is_empty() {
+            smoothing_of_filled(ui, &mut self.form.smoothing);
+        }
     }
 
     /// `same` is what the kind is called that the result has when nothing is chosen, and `own` that kind, where it is known.
@@ -544,6 +551,30 @@ impl Making {
 pub fn numbers_of(info: &RasterInfo, band: usize) -> Option<Numbers> {
     let own = info.bands.get(band - 1)?;
     (Numbers::COMMON.into_iter()).find(|it| it.name() == own.data_type)
+}
+
+/// The radius that smoothing what is filled begins with, in pixels.
+pub const USUAL_SMOOTHING: usize = 10;
+
+/// Whether to smooth what is filled, and how widely.
+pub fn smoothing_of_filled(ui: &mut Ui, (is_on, radius): &mut (bool, usize)) {
+    ui.checkbox(is_on, "Smooth what is filled").on_hover_text(
+        "Evens out the seams that filling leaves in large areas. Pixels that are not filled stay as they are",
+    );
+    if *is_on {
+        let hint = "Each filled pixel gets the mean of those this near, the nearer counting more";
+        radius_of_smoothing(ui, radius, hint);
+    }
+}
+
+pub fn radius_of_smoothing(ui: &mut Ui, radius: &mut usize, hint: &str) {
+    ui.horizontal(|ui| {
+        let label = ui.label("Radius:");
+        let value = egui::DragValue::new(radius)
+            .range(1..=SMOOTHEST)
+            .suffix(" pixels");
+        ui.add(value).labelled_by(label.id).on_hover_text(hint);
+    });
 }
 
 /// A text to type, with what is meant when it is empty.

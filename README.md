@@ -18,7 +18,7 @@ geotiffy convert elevation.tif part.tif --polygons area.geojson --crs 3857
 geotiffy edit elevation.tif new.tif --polygons lake.geojson --value 312.5   # or --no-data, --fill, --add, --smooth, --in-place, --nodata
 geotiffy merge west.tif east.tif both.tif   # later files lie over earlier ones
 geotiffy stack red.tif green.tif blue.tif colour.tif
-geotiffy fill elevation.tif whole.tif --distance 20
+geotiffy fill elevation.tif whole.tif --distance 20   # --smooth 10 evens out the seams in large gaps
 geotiffy zones harvest.tif --polygons fields.geojson --name field   # mean, sum and more for each field
 geotiffy volume surface.tif --polygons piles.shp --base plane       # cubic metres above the ground around each pile
 geotiffy calculate "A - B" surface.tif ground.tif height.tif
@@ -67,7 +67,7 @@ program on a USB stick, name a file in the variable `GEOTIFFY_SETTINGS`.
   inside of polygons from a file, with another coordinate system, pixel size, order of bands, kind of number or compression.
   The panel shows how large the result will be before anything is written, and the new file becomes a layer.
 - The same panel merges several layers into one file, as they cover each other on the map, or makes them the bands of one file.
-  It can also fill small gaps without data from the pixels around them.
+  It can also fill small gaps without data from the pixels around them, with or without smoothing what it fills.
 - "Analyse" in the "..." menu of a layer shows how often its values occur (a histogram), the values along a line drawn on the
   map, for several layers at once, or how many pixels and how much ground each value covers. Charts are in a panel below
   the map. The numbers can be saved as CSV, for spreadsheets.
@@ -81,7 +81,7 @@ program on a USB stick, name a file in the variable `GEOTIFFY_SETTINGS`.
   looks on the map, in full resolution.
 - "Edit" in the "..." menu of a layer changes the file itself: one pixel, all inside a drawn outline or the polygons of a file, or what
   a brush paints, get a new value or no data, are filled from the data around them (which removes a car or a tree drawn around from a
-  surface), raised or lowered, multiplied, or smoothed. It also corrects what the file says about itself: its coordinate system, the value for no data, the names and
+  surface; "Smooth what is filled" evens out the seams in large areas), raised or lowered, multiplied, or smoothed. It also corrects what the file says about itself: its coordinate system, the value for no data, the names and
   units of its bands, and its metadata. The map and every tool show the edits at once, and the file changes only with "Save" (Ctrl+S).
   "Undo" (Ctrl+Z) takes back any edit until the layer is closed, also after saving. "Keep the old file" leaves the old one beside the new.
 - Old coordinate systems, such as NAD27, OSGB36 or ED50, are converted with the official correction grids of the USA, Canada,

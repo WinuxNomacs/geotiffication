@@ -6,8 +6,8 @@ use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use geotiffy_core::{
-    Area, Compression, ConvertOptions, Crs, Cut, Fit, Formula, Layout, Named, Numbers, Patches,
-    Range, Raster, Reclassification, Resampling, Row, Shape, Task, Window, compute,
+    Area, Compression, ConvertOptions, Crs, Cut, FillGaps, Fit, Formula, Layout, Named, Numbers,
+    Patches, Range, Raster, Reclassification, Resampling, Row, Shape, Task, Window, compute,
     preview_computed,
 };
 use tempfile::TempDir;
@@ -911,7 +911,10 @@ fn what_makes_no_sense_for_a_computed_band_is_refused() {
         ..plain()
     };
     let gaps = ConvertOptions {
-        fill_gaps: Some(5),
+        fill_gaps: Some(FillGaps {
+            distance: 5,
+            smoothing: None,
+        }),
         ..plain()
     };
     let no_size = ConvertOptions {
