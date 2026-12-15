@@ -37,7 +37,7 @@ fn click_pixel(window: &mut Window, x: f32, y: f32) -> (usize, usize) {
 }
 
 /// What a file holds at a pixel.
-fn held(path: &Path, (x, y): (usize, usize)) -> f64 {
+pub fn held(path: &Path, (x, y): (usize, usize)) -> f64 {
     let pixel = geotiffy_core::Window {
         x,
         y,
@@ -901,6 +901,23 @@ fn pixels_can_be_raised_multiplied_smoothed_and_filled_from_the_panel() {
     write_in(&mut window, "Distance:", "150");
     press(&mut window, "Change the pixels");
     window.get_by_label("3 pixels filled.");
+    // Each pixel smoothed with those around it is another number, and once more without it the same as before.
+    let shown = |window: &mut Window| {
+        press(window, "Save");
+        holes.map(|hole| held(&path, hole))
+    };
+    let plain = shown(&mut window);
+    press(&mut window, "Undo");
+    click(&mut window, "Smooth what is filled");
+    type_number(&mut window, "Radius:", "4");
+    press(&mut window, "Change the pixels");
+    window.get_by_label("3 pixels filled.");
+    let smooth = shown(&mut window);
+    assert!(plain.iter().zip(&smooth).any(|(one, other)| one != other));
+    press(&mut window, "Undo");
+    click(&mut window, "Smooth what is filled");
+    press(&mut window, "Change the pixels");
+    assert_eq!(shown(&mut window), plain);
     press(&mut window, "Save");
     for hole in holes {
         // The values rise evenly, so what is filled in lies near what was there.

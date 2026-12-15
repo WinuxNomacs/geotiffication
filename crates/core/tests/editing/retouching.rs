@@ -46,6 +46,7 @@ fn fill(spot: Spot, distance: Option<usize>, only_gaps: bool) -> Edit {
         Change::Fill {
             distance,
             only_gaps,
+            smoothing: None,
         },
     )
 }
@@ -80,6 +81,49 @@ fn filled_pixels_get_what_gdal_fills_them_with_also_across_pieces() {
             false => assert_eq!(now, before, "{x}, {y}"),
         }
     }
+}
+
+#[test]
+fn smoothing_what_is_filled_changes_only_that_also_across_pieces() {
+    let (_folder, path) = folder_with(write_ground);
+    let before = saved(&path, 1);
+    let (spot, chosen) = rectangle(outline, (480, 460), (560, 540));
+    let mut editing = start(&path);
+    let mut filled = |smoothing| {
+        let asked = Change::Fill {
+            distance: Some(70),
+            only_gaps: false,
+            smoothing,
+        };
+        let edited = edit(&mut editing, &change(spot.clone(), asked));
+        assert_eq!(edited.pixels, chosen.len() as u64);
+        let now = unsaved(&editing, 1);
+        editing.undo();
+        now
+    };
+    let radius = 5;
+    let (plain, smooth) = (filled(None), filled(Some(radius)));
+    let sigma = radius as f64 / 2.0;
+    let mut changed = 0;
+    for (index, &value) in smooth.iter().enumerate() {
+        let (x, y) = (index % SIDE.0, index / SIDE.0);
+        if !((480..560).contains(&x) && (460..540).contains(&y)) {
+            assert_eq!(value, before[index], "{x}, {y}");
+            continue;
+        }
+        let (mut sum, mut total) = (0.0, 0.0);
+        for row in y - radius..=y + radius {
+            for column in x - radius..=x + radius {
+                let distance = column.abs_diff(x).pow(2) + row.abs_diff(y).pow(2);
+                let weight = (-(distance as f64) / (2.0 * sigma * sigma)).exp();
+                sum += plain[row * SIDE.0 + column] * weight;
+                total += weight;
+            }
+        }
+        assert!((value - sum / total).abs() < 1e-3, "{x}, {y}: {value}");
+        changed += usize::from(value != plain[index]);
+    }
+    assert!(changed > chosen.len() / 2, "{changed}");
 }
 
 #[test]
@@ -303,6 +347,14 @@ fn edits_that_cannot_work_out_new_values_are_errors_and_change_nothing() {
         (Change::Smooth { radius: 0 }, "from 1 to 50"),
         (Change::Smooth { radius: 51 }, "from 1 to 50"),
         (
+            Change::Fill {
+                distance: None,
+                only_gaps: true,
+                smoothing: Some(51),
+            },
+            "from 1 to 50",
+        ),
+        (
             Change::Add(vec![1.0, 2.0]),
             "2 values are given for 1 bands",
         ),
@@ -311,6 +363,7 @@ fn edits_that_cannot_work_out_new_values_are_errors_and_change_nothing() {
             Change::Fill {
                 distance: Some(0),
                 only_gaps: false,
+                smoothing: None,
             },
             "from 1 to 1000",
         ),
@@ -318,6 +371,7 @@ fn edits_that_cannot_work_out_new_values_are_errors_and_change_nothing() {
             Change::Fill {
                 distance: Some(1001),
                 only_gaps: false,
+                smoothing: None,
             },
             "from 1 to 1000",
         ),
@@ -342,6 +396,13 @@ fn edits_that_cannot_work_out_new_values_are_errors_and_change_nothing() {
         &mut editing,
         &change(Spot::Everywhere, Change::Smooth { radius: 2 }),
     );
+    assert!(error.contains("classes"), "{error}");
+    let smoothly = Change::Fill {
+        distance: None,
+        only_gaps: true,
+        smoothing: Some(2),
+    };
+    let error = failure(&mut editing, &change(Spot::Everywhere, smoothly));
     assert!(error.contains("classes"), "{error}");
     // Classes are filled with the nearest value, never one between.
     let (spot, _) = rectangle(outline, (10, 10), (15, 11));

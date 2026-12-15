@@ -75,8 +75,13 @@ struct Pixels {
         group = "change"
     )]
     multiply: Vec<f64>,
-    /// Each pixel gets the mean of those with data at most this many pixels away, from 1 to 50, the nearer counting more
-    #[arg(long, value_name = "PIXELS", group = "change")]
+    /// Each pixel gets the mean of those with data at most this many pixels away, from 1 to 50, the nearer counting more. With
+    /// --fill, only the filled pixels do, after they are filled
+    #[arg(
+        long,
+        value_name = "PIXELS",
+        conflicts_with_all = ["value", "no_data", "add", "multiply"]
+    )]
     smooth: Option<usize>,
     /// Change the pixels whose middle lies inside the polygons of this GeoJSON file or Shapefile
     #[arg(long, value_name = "FILE", group = "place")]
@@ -195,6 +200,7 @@ impl Pixels {
             Some(Change::Fill {
                 distance: self.distance,
                 only_gaps: self.only_gaps,
+                smoothing: self.smooth,
             })
         } else if !self.add.is_empty() {
             Some(Change::Add(self.add.clone()))

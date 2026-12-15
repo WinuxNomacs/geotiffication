@@ -20,7 +20,9 @@ use super::saving;
 use super::sources::Source;
 use super::status::number_text;
 use form::{Form, Keep};
-pub use form::{Polygons, field, numbers_of};
+pub use form::{
+    Polygons, USUAL_SMOOTHING, field, numbers_of, radius_of_smoothing, smoothing_of_filled,
+};
 
 /// The panel that a new file is described in.
 #[derive(Debug, Clone, Copy, PartialEq)]

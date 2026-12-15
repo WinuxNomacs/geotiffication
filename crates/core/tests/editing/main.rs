@@ -251,6 +251,7 @@ fn unsaved_edits_look_as_they_do_when_saved() {
                 Change::Fill {
                     distance: None,
                     only_gaps: false,
+                    smoothing: None,
                 },
             ),
         ];

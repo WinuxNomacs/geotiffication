@@ -4,6 +4,7 @@ use std::num::NonZero;
 use std::thread;
 
 use crate::raster::Window;
+use crate::smooth::smoothed;
 
 /// How far from a gap data can be used, in pixels. All of it has to be in memory at once.
 pub const FARTHEST: usize = 1000;
@@ -14,20 +15,87 @@ pub const USUAL_REACH: usize = 100;
 /// No row holds data here.
 const NONE: usize = usize::MAX;
 
+/// How gaps get values from the data around them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FillGaps {
+    /// How far away that data may lie, in pixels, from 1 to [`FARTHEST`].
+    pub distance: usize,
+    /// Smooths the filled pixels, and no others, within this radius, from 1 to [`SMOOTHEST`](crate::SMOOTHEST).
+    pub smoothing: Option<usize>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Gaps {
     /// The farthest that data may lie from a gap, in pixels.
     pub(crate) reach: usize,
     /// Whether a new value may lie between those around it. Otherwise it is the nearest one, as classes need.
     pub(crate) mixes: bool,
+    /// The radius within which filled pixels are smoothed. 0 leaves them as they are.
+    pub(crate) smoothing: usize,
 }
 
 impl Gaps {
+    /// How many pixels around a part are needed, for it to get the same values as in the whole.
+    pub(crate) fn margin(&self) -> usize {
+        self.reach + self.smoothing
+    }
+
     /// The values of the pixels in `part`, with the gaps filled that have data near enough. `values` holds one band, `width`
     /// pixels wide, in which a pixel without data is not a number.
     ///
-    /// As `GDALFillNodata` does: the nearest data in each quarter around the gap counts, the more the nearer it lies.
+    /// As `GDALFillNodata` does: the nearest data in each quarter around the gap counts, the more the nearer it lies. Where the
+    /// nearest pixel changes from one to another, that leaves a seam, which smoothing evens out.
     pub(crate) fn fill(&self, values: &[f64], width: usize, part: Window, filled: &mut Vec<f64>) {
+        let rows = values.chunks_exact(width).skip(part.y).take(part.height);
+        let mut pixels = rows.flat_map(|row| &row[part.x..part.x + part.width]);
+        if self.smoothing == 0 || !pixels.any(|value| value.is_nan()) {
+            return self.fill_plainly(values, width, part, filled);
+        }
+        // What is filled beside the part counts too, or a seam would show at its edge.
+        let height = values.len() / width;
+        let (x, y) = (
+            part.x.saturating_sub(self.smoothing),
+            part.y.saturating_sub(self.smoothing),
+        );
+        let wide = Window {
+            x,
+            y,
+            width: (part.x + part.width + self.smoothing).min(width) - x,
+            height: (part.y + part.height + self.smoothing).min(height) - y,
+        };
+        let mut plain = Vec::new();
+        self.fill_plainly(values, width, wide, &mut plain);
+        filled.clear();
+        filled.resize(part.width * part.height, f64::NAN);
+        let threads = thread::available_parallelism().map_or(1, NonZero::get);
+        let rows = part.height.div_ceil(threads);
+        thread::scope(|scope| {
+            for (index, filled) in filled.chunks_mut(rows * part.width).enumerate() {
+                let (plain, first) = (&plain, index * rows);
+                let own = Window {
+                    x: part.x - x,
+                    y: part.y - y + first,
+                    width: part.width,
+                    height: filled.len() / part.width,
+                };
+                scope.spawn(move || {
+                    let smooth = smoothed(plain, wide.width, own, self.smoothing);
+                    for (index, filled) in filled.iter_mut().enumerate() {
+                        let (column, row) = (index % part.width, index / part.width);
+                        let old = values[(part.y + first + row) * width + part.x + column];
+                        let plain = plain[(own.y + row) * wide.width + own.x + column];
+                        // A pixel with data stays, and so does a gap that nothing reaches.
+                        *filled = match old.is_nan() && !plain.is_nan() {
+                            true => smooth[index],
+                            false => old,
+                        };
+                    }
+                });
+            }
+        });
+    }
+
+    fn fill_plainly(&self, values: &[f64], width: usize, part: Window, filled: &mut Vec<f64>) {
         filled.clear();
         for row in values.chunks_exact(width).skip(part.y).take(part.height) {
             filled.extend_from_slice(&row[part.x..part.x + part.width]);
@@ -181,6 +249,7 @@ mod tests {
         let gaps = Gaps {
             reach: 3,
             mixes: true,
+            smoothing: 0,
         };
         let row = [10.0, GAP, GAP, GAP, 50.0, GAP, GAP, GAP, GAP];
         let filled = fill(gaps, &row, 9, all(9, 1));
@@ -198,6 +267,7 @@ mod tests {
         let gaps = Gaps {
             reach: 5,
             mixes: false,
+            smoothing: 0,
         };
         let filled = fill(gaps, &[1.0, GAP, GAP, GAP, 7.0], 5, all(5, 1));
         assert_eq!(filled[1], 1.0);
@@ -215,25 +285,67 @@ mod tests {
                 if is_gap { GAP } else { index as f64 }
             })
             .collect();
-        let gaps = Gaps {
-            reach: 8,
-            mixes: true,
-        };
-        let whole = fill(gaps, &values, width, all(width, height));
-        let part = Window {
-            x: 15,
-            y: 13,
-            width: 30,
-            height: 25,
-        };
-        let filled = fill(gaps, &values, width, part);
-        let mut is_empty_somewhere = false;
-        for (index, value) in filled.iter().enumerate() {
-            let (x, y) = (part.x + index % part.width, part.y + index / part.width);
-            let expected = whole[y * width + x];
-            assert!(value.to_bits() == expected.to_bits(), "{x}, {y}");
-            is_empty_somewhere |= value.is_nan();
+        for smoothing in [0, 4] {
+            let gaps = Gaps {
+                reach: 8,
+                mixes: true,
+                smoothing,
+            };
+            let whole = fill(gaps, &values, width, all(width, height));
+            let part = Window {
+                x: 15,
+                y: 13,
+                width: 30,
+                height: 25,
+            };
+            let filled = fill(gaps, &values, width, part);
+            let mut is_empty_somewhere = false;
+            for (index, value) in filled.iter().enumerate() {
+                let (x, y) = (part.x + index % part.width, part.y + index / part.width);
+                let expected = whole[y * width + x];
+                assert!(value.to_bits() == expected.to_bits(), "{x}, {y}");
+                is_empty_somewhere |= value.is_nan();
+            }
+            assert!(is_empty_somewhere);
         }
-        assert!(is_empty_somewhere);
+    }
+
+    #[test]
+    fn smoothing_changes_only_what_was_filled_and_takes_the_rest_into_account() {
+        let (width, height, smoothing) = (40, 30, 3);
+        let is_gap = |index: usize| {
+            let (x, y) = (index % width, index / width);
+            (10..24).contains(&x) && (8..20).contains(&y) || x > 34
+        };
+        let values: Vec<f64> = (0..width * height)
+            .map(|index| match is_gap(index) {
+                true => GAP,
+                false => (index * 37 % 101) as f64,
+            })
+            .collect();
+        let plain = Gaps {
+            reach: 3,
+            mixes: true,
+            smoothing: 0,
+        };
+        let filled = fill(plain, &values, width, all(width, height));
+        let smooth = Gaps { smoothing, ..plain };
+        let smooth = fill(smooth, &values, width, all(width, height));
+        // Each pixel by itself, from the plain fill.
+        let expected = smoothed(&filled, width, all(width, height), smoothing);
+        let (mut changed, mut empty) = (0, 0);
+        for index in 0..values.len() {
+            let value = smooth[index];
+            if !is_gap(index) {
+                assert_eq!(value, values[index], "{index}");
+            } else if filled[index].is_nan() {
+                assert!(value.is_nan(), "{index}");
+                empty += 1;
+            } else {
+                assert!((value - expected[index]).abs() < 1e-9, "{index}");
+                changed += usize::from((value - filled[index]).abs() > 0.1);
+            }
+        }
+        assert!(changed > 50 && empty > 0, "{changed} {empty}");
     }
 }

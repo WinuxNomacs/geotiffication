@@ -693,7 +693,7 @@ impl Computed<'_> {
             worked,
         } = pixels;
         let reach = match (&self.gaps, &self.work) {
-            (Some(gaps), _) => gaps.reach,
+            (Some(gaps), _) => gaps.margin(),
             (None, Some(work)) => work.reach(),
             (None, None) => 0,
         };

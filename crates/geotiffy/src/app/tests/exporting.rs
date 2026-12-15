@@ -325,12 +325,39 @@ fn a_layer_that_is_hidden_is_not_merged_unless_the_user_says_so() {
 #[test]
 fn gaps_are_filled_in_an_export() {
     let (folder, mut window) = open_two_for_export();
+    assert!(window.query_by_label("Smooth what is filled").is_none());
     write_in(&mut window, "Fill gaps:", "far");
     window.get_by_label("The distance to fill gaps from has to be a whole number");
     write_in(&mut window, "Fill gaps:", "5");
     let result = folder.path().join("result.tif");
     export(&mut window, &result);
     assert_eq!(three_pixels(&result, 1), [20.0, 20.0, 20.0]);
+}
+
+#[test]
+fn what_an_export_fills_is_smoothed_only_when_the_user_says_so() {
+    let (folder, path) = file(|path| test_files::write(path, "ZSTD"));
+    let (hole, beside) = ((52, 41), (49, 41));
+    let holes: Vec<_> = (50..56)
+        .flat_map(|x| (38..44).map(move |y| (x, y)))
+        .collect();
+    test_files::make_holes(&path, &holes);
+    let mut window = open_export(&path);
+    write_in(&mut window, "Fill gaps:", "20");
+    let exported = |name: &str, window: &mut Window| {
+        wait(window, "what will be made", is_quiet);
+        let result = folder.path().join(name);
+        export(window, &result);
+        [hole, beside].map(|pixel| editing::held(&result, pixel))
+    };
+    let plain = exported("plain.tif", &mut window);
+    click(&mut window, "Smooth what is filled");
+    type_number(&mut window, "Radius:", "7");
+    let smooth = exported("smooth.tif", &mut window);
+    assert_ne!(plain[0], smooth[0]);
+    assert_eq!(plain[1], smooth[1]);
+    click(&mut window, "Smooth what is filled");
+    assert_eq!(exported("again.tif", &mut window), plain);
 }
 
 /// Windows would refuse only once everything is written, and other systems would mix the old file with the new one.

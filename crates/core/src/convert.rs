@@ -14,7 +14,7 @@ use crate::cut::{Cut, Fill, Polygon, Shape};
 use crate::description::control_points;
 use crate::engine::Setting;
 use crate::error::{Error, Result};
-use crate::gaps::{FARTHEST, Gaps};
+use crate::gaps::{FARTHEST, FillGaps, Gaps};
 use crate::job::{OnProgress, report};
 use crate::new_file::NewFile;
 use crate::numbers::Numbers;
@@ -22,6 +22,7 @@ use crate::parts::Parts;
 use crate::placed::{Affine, Area};
 use crate::raster::{BandInfo, Raster, Window, check_block_size, read_raw, value_bytes};
 use crate::sheets::{Grid, Joining, Sheet, Target, arrange, cover};
+use crate::smooth::check_smoothing;
 use crate::style::Range;
 use crate::translate::translate;
 
@@ -118,8 +119,8 @@ pub struct ConvertOptions {
     pub resampling: Option<Resampling>,
     /// Counted from 1, in the order they are to have. Empty for all. What an opacity band hides stays hidden without it.
     pub bands: Vec<usize>,
-    /// Gives pixels without data a value from those around them, up to this many pixels of the result away.
-    pub fill_gaps: Option<usize>,
+    /// Gives pixels without data a value from those around them, in the pixels of the result.
+    pub fill_gaps: Option<FillGaps>,
     pub numbers: Option<Numbers>,
     pub fit: Fit,
     pub compression: Compression,
@@ -436,10 +437,19 @@ impl<'a> Plan<'a> {
         let is_resampled = new_crs.is_some() || new_size.is_some();
         let has_polygons =
             (options.cut.as_ref()).is_some_and(|cut| matches!(cut.shape, Shape::Polygons(_)));
-        if (options.fill_gaps).is_some_and(|reach| !(1..=FARTHEST).contains(&reach)) {
-            return Err(Error::new(format!(
-                "gaps can be filled from data that lies 1 to {FARTHEST} pixels away"
-            )));
+        if let Some(FillGaps {
+            distance,
+            smoothing,
+        }) = options.fill_gaps
+        {
+            if !(1..=FARTHEST).contains(&distance) {
+                return Err(Error::new(format!(
+                    "gaps can be filled from data that lies 1 to {FARTHEST} pixels away"
+                )));
+            }
+            if let Some(radius) = smoothing {
+                check_smoothing(radius, has_classes)?;
+            }
         }
 
         // What they hold.
@@ -645,9 +655,10 @@ impl<'a> Plan<'a> {
                 colours,
                 opacity,
                 work: None,
-                gaps: options.fill_gaps.map(|reach| Gaps {
-                    reach,
+                gaps: options.fill_gaps.map(|fill| Gaps {
+                    reach: fill.distance,
                     mixes: !has_classes,
+                    smoothing: fill.smoothing.unwrap_or(0),
                 }),
                 fill,
                 numbers,
