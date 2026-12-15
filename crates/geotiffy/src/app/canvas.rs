@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use eframe::egui::{self, Id, Key, Rect, RichText, Ui, vec2};
-use geotiffy_core::LayerId;
+use geotiffy_core::{FINEST_LEVEL, LayerData, LayerId};
 
 use super::measuring::{Kind, Measuring};
 use super::tiles::{Division, Seen};
@@ -42,7 +42,7 @@ impl App {
                 unit: position.pixel_size,
             });
         }
-        if let (Some(mut view), Some(division)) = (self.view, self.division) {
+        if let Some(mut view) = self.view {
             self.follow_input(ui, &map, window, &mut view);
             self.view = Some(view);
             let now = context.input(|input| input.time);
@@ -50,12 +50,11 @@ impl App {
                 context.request_repaint_after(Duration::from_secs_f64(left));
             }
             let painter = ui.painter().with_clip_rect(window);
-            let seen = self.seen();
-            let wanted = self.tiles.draw(&painter, window, view, division, &seen);
-            self.reader.want(wanted);
+            self.draw_layers(&painter, window, view);
             self.use_tools(ui, &map, window, view);
         } else {
             self.reader.want(Vec::new());
+            self.basemaps.want(&[], &context);
         }
         let is_opening = self.opening.is_some()
             || !self.waiting.is_empty()
@@ -66,6 +65,7 @@ impl App {
             self.waiting.extend(chosen);
         }
         self.show_tools(&context, window, frame);
+        self.show_credits(&context, window);
         self.show_messages(&context, window);
         if context.input(|input| !input.raw.hovered_files.is_empty()) {
             let stroke = egui::Stroke::new(4.0, ui.visuals().selection.stroke.color);
@@ -169,21 +169,40 @@ impl App {
         }
     }
 
-    /// The layers to draw, from the bottom up.
-    fn seen(&self) -> Vec<Seen> {
-        let mut seen: Vec<_> = self
-            .visible()
-            .filter_map(|(layer, shown)| {
-                Some(Seen {
-                    layer: layer.id(),
-                    extent: shown.position.as_ref().ok()?.extent,
-                    opacity: layer.opacity,
+    /// Draws the layers from the bottom up, and asks for what is missing of them.
+    fn draw_layers(&mut self, painter: &egui::Painter, window: Rect, view: View) {
+        let crs = self.shown_crs().cloned();
+        let mut seen = Vec::new();
+        let mut under = Vec::new();
+        let mut basemaps = Vec::new();
+        let layers = self.map.layers().iter().rev();
+        for layer in layers.filter(|layer| layer.is_visible && layer.opacity > 0.0) {
+            let (id, opacity) = (layer.id(), layer.opacity);
+            if let LayerData::Basemap(basemap) = &layer.data {
+                let (service, place) = (&basemap.service, (window, view));
+                let shape = (self.basemaps).draw(id, service, opacity, crs.as_ref(), place);
+                basemaps.extend(shape.is_some().then_some(id));
+                under.extend(shape);
+            } else if let Some(shown) = self.shown.get(&id)
+                && let Ok(position) = &shown.position
+            {
+                seen.push(Seen {
+                    layer: id,
+                    extent: position.extent,
+                    opacity,
                     version: shown.version,
-                })
-            })
-            .collect();
-        seen.reverse();
-        seen
+                    under: std::mem::take(&mut under),
+                });
+            }
+        }
+        // Without a division no layer has a place, so there is none to draw.
+        let wanted = match self.division {
+            Some(division) => self.tiles.draw(painter, window, view, division, &seen),
+            None => Vec::new(),
+        };
+        painter.extend(under);
+        self.reader.want(wanted);
+        self.basemaps.want(&basemaps, painter.ctx());
     }
 
     fn follow_input(&self, ui: &Ui, map: &egui::Response, window: Rect, view: &mut View) {
@@ -195,8 +214,16 @@ impl App {
             .map(|position| position.pixel_size)
             .fold(f64::INFINITY, f64::min);
         // From a pixel that is 200 points wide, to all layers together in 20 points.
-        let largest = all.width().max(all.height()) / 20.0;
-        let scales = (smallest / 200.0, largest.max(smallest));
+        let mut largest = all.width().max(all.height()) / 20.0;
+        let mut smallest = smallest / 200.0;
+        if let Some(world) = self.world() {
+            let side = world.width().max(world.height());
+            // Until everything that the coordinate system is made for is seen.
+            largest = largest.max(side / f64::from(window.width().min(window.height()).max(1.0)));
+            // Without a raster, as far as the finest tiles that a service can have.
+            smallest = smallest.min(side / 256.0 / f64::from(1 << FINEST_LEVEL));
+        }
+        let scales = (smallest, largest.max(smallest));
         // The left button paints while the brush is chosen.
         let is_painting = map.dragged_by(egui::PointerButton::Primary) && self.brush().is_some();
         if map.dragged() && !is_painting {

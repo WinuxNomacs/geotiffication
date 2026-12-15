@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashMap};
 
+use super::super::basemaps::KeptService;
 use super::super::open_dialog::Folders;
 use super::super::settings::{KEY, MOST_RECENT, Settings, Side, chosen_file};
 use super::*;
@@ -67,6 +68,15 @@ fn settings_are_kept_between_runs_and_what_makes_no_sense_in_them_is_left_out() 
             .chain((0..20).map(|number| folder.path().join(format!("{number}.tif"))))
             .collect(),
         folders: BTreeMap::from([("Open files".into(), PathBuf::from("relative"))]),
+        basemaps: vec!["openstreetmap".into(), "unknown".into()],
+        services: ["https://a.org/{z}/{x}/{y}.png", "file:///{z}/{x}/{y}.png"]
+            .map(|address| KeptService {
+                name: "Mine".into(),
+                address: address.into(),
+                finest_level: 19,
+                credit: String::new(),
+            })
+            .to_vec(),
     };
     eframe::set_value(&mut storage, KEY, &nonsense);
     let mut window = restart(&storage);
@@ -77,6 +87,8 @@ fn settings_are_kept_between_runs_and_what_makes_no_sense_in_them_is_left_out() 
     assert_eq!(settings.recent.len(), MOST_RECENT);
     assert_eq!(settings.recent[0], folder.path().join("0.tif"));
     assert!(settings.folders.is_empty());
+    assert_eq!(settings.basemaps, ["openstreetmap"]);
+    assert_eq!(settings.services, nonsense.services[..1]);
 
     // A damaged file of settings is as if there were none.
     eframe::Storage::set_string(&mut storage, KEY, "(panels: {".into());

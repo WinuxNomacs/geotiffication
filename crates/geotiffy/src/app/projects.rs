@@ -302,7 +302,9 @@ impl App {
                         style: other_style,
                     },
                 ) => file == other_file && looks_alike(style, other_style),
-                (one, other) => one == other,
+                // With another key it is still the same service.
+                (LayerContent::Basemap(one), LayerContent::Basemap(other)) => one.is_same(other),
+                _ => false,
             };
             is_same_content
                 && one.name == other.name
@@ -326,16 +328,10 @@ impl App {
             let file = current.file.clone();
             return self.save_project_with(then, context, move || Ok(Some((file, true))));
         }
-        let name = match &self.project {
-            Some(current) => current
-                .file
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned()),
-            None => (self.map.layers().last()).map(|layer| saving::possible_name(&layer.name)),
-        };
+        let name = self.suggested_project_name();
         let mut dialog = rfd::FileDialog::new()
             .add_filter("Projects", &[PROJECT_ENDING])
-            .set_file_name(name.unwrap_or_else(|| "map".into()));
+            .set_file_name(name);
         if let Some(frame) = frame {
             dialog = dialog.set_parent(frame);
         }
@@ -344,6 +340,20 @@ impl App {
             let chosen = open_dialog::ask_where_to_save(dialog, "Save the project", &folders)?;
             Ok(chosen.map(saving::project_name))
         });
+    }
+
+    /// The name it has, or else that of the raster at the bottom.
+    pub(super) fn suggested_project_name(&self) -> String {
+        let name = match &self.project {
+            Some(current) => (current.file.file_name()).map(|it| it.to_string_lossy().into_owned()),
+            None => {
+                let is_file = |data: &LayerData| !matches!(data, LayerData::Basemap(_));
+                let mut layers = self.map.layers().iter().rev();
+                let lowest = layers.find(|layer| is_file(&layer.data));
+                lowest.map(|layer| saving::possible_name(&layer.name))
+            }
+        };
+        name.unwrap_or_else(|| "map".into())
     }
 
     /// `ask` gives the file to save in and whether it may replace one, or `None` when the user chose none.
@@ -390,6 +400,7 @@ impl App {
     /// Empties the map, and forgets the project.
     pub(super) fn new_map(&mut self, context: &egui::Context) {
         self.project_layers.clear();
+        self.basemaps.forget_question();
         self.opening = None;
         self.opening_layer = None;
         let layers: Vec<LayerId> = self.map.layers().iter().map(|layer| layer.id()).collect();
@@ -403,6 +414,7 @@ impl App {
     pub(super) fn replace_map(&mut self, next: Next, may_connect: bool, context: &egui::Context) {
         self.new_map(context);
         self.map.crs = next.project.crs.clone();
+        self.ask_about_basemaps_of(&next.project);
         let size = self.canvas.size();
         self.view = (next.project.view).map(|area| {
             let across = area.width() / f64::from(size.x.max(1.0));

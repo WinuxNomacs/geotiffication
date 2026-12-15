@@ -8,7 +8,8 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Up next**
 
-1. Basemap ([design](#basemap)). Part 1, core and command line, is done; next: part 2, the window
+1. Basemap ([design](#basemap)). Part 1, core and command line, is done; next: part 2, the window,
+   on the branch `phase-basemap-window`: built, with its tests. To do: deliberate mistakes, the Linux container, the real window, README
 
 **Then, up to the first release**
 

@@ -14,6 +14,7 @@ use super::panels::Place;
 use super::*;
 
 mod analysing;
+mod basemaps;
 mod editing;
 mod exporting;
 mod map;
@@ -36,6 +37,10 @@ fn window() -> Window {
             None,
         );
     window.step();
+    // No test reaches a real service, also when it forgets to name one of its own.
+    for service in &mut app(&mut window).basemaps.listed {
+        service.url = "http://127.0.0.1:9/{z}/{x}/{y}.png".into();
+    }
     window
 }
 
@@ -80,6 +85,7 @@ fn is_quiet(app: &App) -> bool {
         && app.project_layers.is_empty()
         && app.saving_project.is_none()
         && app.finding_file.is_none()
+        && app.basemaps.is_idle()
         // A project waits for an answer, or for nothing.
         && (app.next_project.is_none() || app.question.is_some() || app.project_question.is_some()
             || app.next_project.as_ref().is_some_and(|next| next.is_asking))
@@ -174,10 +180,13 @@ fn choose(window: &mut Window, list: &str, entry: &str) {
 fn colour(window: &mut Window) -> [u8; 4] {
     let order = app(window).order(1.0).unwrap();
     let part = order.layers.last().unwrap();
-    let raster = part.file.open_to_draw().unwrap();
+    let saving::Content::Raster(file, style) = &part.content else {
+        panic!("not a raster")
+    };
+    let raster = file.open_to_draw().unwrap();
     let raster = geotiffy_core::PlacedRaster::new(raster, order.map.as_ref()).unwrap();
     let (width, height) = (order.width, order.height);
-    let drawing = raster.draw(&part.style, order.area, width, height).unwrap();
+    let drawing = raster.draw(style, order.area, width, height).unwrap();
     drawing.picture.rgba.as_chunks().0[height / 2 * width + width / 2]
 }
 

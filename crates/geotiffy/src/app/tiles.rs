@@ -86,6 +86,8 @@ pub struct Seen {
     pub opacity: f32,
     /// Of the source the layer is drawn from now.
     pub version: Version,
+    /// Basemaps between this layer and the one below it, as they are drawn.
+    pub under: Vec<egui::Shape>,
 }
 
 #[derive(Default)]
@@ -206,6 +208,7 @@ impl Tiles {
 
         let mut wanted = Vec::new();
         for (seen, span) in layers.iter().zip(spans(level)) {
+            painter.extend(seen.under.iter().cloned());
             let Some(span) = span else {
                 continue;
             };

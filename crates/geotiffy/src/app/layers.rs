@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use eframe::egui::{self, Color32, DragAndDrop, Id, RichText, Ui};
 use geotiffy_core::{Crs, LayerData, LayerId, Map, RasterInfo, Style, Table};
 
+use super::basemaps::{self, Basemaps};
 use super::editing::{Editor, Step};
 use super::jobs::Build;
 use super::making::Maker;
@@ -74,6 +75,12 @@ pub enum Action {
     LookAgain(LayerId),
     /// Asks for the file of a layer whose file is missing.
     FindFile(LayerId),
+    /// Lets a listed service see which area is looked at, now and for later projects.
+    AgreeToBasemap(String),
+    /// Opens the window to add the service in that a layer of a project names.
+    AddService(LayerId),
+    /// Asks for the tiles of a basemap that failed again.
+    TryBasemapAgain(LayerId),
 }
 
 /// The layer whose name is being changed, and the new name.
@@ -82,6 +89,7 @@ pub type Renaming = Option<(LayerId, String)>;
 pub struct Panel<'a> {
     pub map: &'a mut Map,
     pub shown: &'a HashMap<LayerId, Shown>,
+    pub basemaps: &'a Basemaps,
     pub building: Option<&'a Build>,
     pub editing: &'a Editor,
     /// Names of files: the one being opened, and those that are next.
@@ -123,11 +131,15 @@ impl Panel<'_> {
 
     fn row(&mut self, ui: &mut Ui, place: usize, id: LayerId) {
         let is_last = place + 1 == self.map.layers().len();
-        let has_map_crs = self.map.crs.is_some();
+        let crs = match basemaps::is_bare(self.map) {
+            true => self.map.crs.as_ref().or(basemaps::mercator()).cloned(),
+            false => self.map.crs.clone(),
+        };
         let Some(layer) = self.map.layer_mut(id) else {
             return;
         };
         let is_missing = matches!(layer.data, LayerData::Missing(_));
+        let is_raster = matches!(layer.data, LayerData::Raster(_));
         ui.horizontal(|ui| {
             let handle = Id::unique(("handle", id));
             ui.dnd_drag_source(handle, id, show_handle)
@@ -142,7 +154,8 @@ impl Panel<'_> {
                 let menu = ui.menu_button("...", |ui| {
                     let up = place.checked_sub(1).map(|place| Action::Move(id, place));
                     let down = (!is_last).then_some(Action::Move(id, place + 1));
-                    let file = (!is_missing).then_some(id);
+                    let file = is_raster.then_some(id);
+                    let has_file = is_raster || is_missing;
                     for (text, action) in [
                         ("Find the file", is_missing.then_some(Action::FindFile(id))),
                         ("Zoom to layer", file.map(Action::ZoomTo)),
@@ -156,7 +169,9 @@ impl Panel<'_> {
                         ("Reload", file.map(Action::Reload)),
                         ("Remove from the map", Some(Action::Remove(id))),
                     ] {
-                        if text == "Find the file" && !is_missing {
+                        let is_for_files =
+                            !["Move up", "Move down", "Remove from the map"].contains(&text);
+                        if (text == "Find the file" && !is_missing) || (is_for_files && !has_file) {
                             continue;
                         }
                         let button = egui::Button::new(text);
@@ -200,10 +215,14 @@ impl Panel<'_> {
                     self.actions.push(Action::FindFile(id));
                 }
             }
+            LayerData::Basemap(basemap) => {
+                let service = &basemap.service;
+                basemaps::show_row(ui, id, service, self.basemaps, crs.as_ref(), self.actions);
+            }
             _ => {}
         }
         if let Some(shown) = self.shown.get(&id) {
-            self.notes(ui, id, shown, has_map_crs);
+            self.notes(ui, id, shown, crs.is_some());
         }
     }
 
