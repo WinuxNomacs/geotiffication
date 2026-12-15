@@ -8,7 +8,7 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Up next**
 
-1. Basemap
+1. Basemap ([design](#basemap)). Planning: waiting for the user's answers to the open decisions
 
 **Then, up to the first release**
 
@@ -184,6 +184,84 @@ UI.
   distribution version to choose.
 - Upstream's CI config does not cover 64-bit ARM Linux, so treat it as untested.
 - GEOS is LGPL, and linking it statically affects the program's licence. Leave it out unless a feature needs it.
+
+## Basemap
+
+In the first plan (2026-12-12): "One map tile layer, off until the user turns it on, since the tile service sees which area is
+viewed. Needs a network library, and credit to the map's source on screen." Planned with the user from 2026-12-15.
+
+### What there is now
+
+- The program never uses the network: GDAL is built without curl (`ENABLE_CURL` off in `crates/gdal-src/build.rs`), no HTTP library
+  is in the build, and coordinate systems are read with network access off.
+- GDAL's PNG and JPEG drivers are in the build, so tiles can be decoded without a new library.
+- `placed.rs` draws a raster in the map's coordinate system through a grid of converted points; `app/reader.rs` draws tiles of 512
+  pixels on up to 6 threads; `map.rs` knows two kinds of layer, a raster and a missing file.
+- The map's coordinate system is set by the first layer, or chosen in the window "Coordinate system".
+
+### Proposed design
+
+- **A basemap is a kind of layer** in the core library (`LayerData::Basemap`), so it has a row in "Layers" with shown, opacity,
+  order, name and "Remove from the map", and the command line and the SDK can draw it. It is added from the menu "..." of the panel
+  "Layers": "Add a basemap", with the services listed. Nothing connects before that.
+- **Core, `basemap.rs`:** the services, tile numbers of Web Mercator, and drawing an area of the map in any coordinate system from
+  tiles, through the grid of converted points that rasters use. The level of tiles is the one whose pixels are as large as those
+  drawn, or a little smaller, and is not finer than the service has (larger pixels beyond it). Where the service has no tiles (past
+  85 degrees, or outside the USA for USGS) the basemap is see-through.
+- **Core, `web.rs`:** downloads with ureq (below). The User-Agent names the program, its version and the repository, as the
+  OpenStreetMap policy asks. HTTPS only for the services in the list. A tile is at most 2 MB and 512 x 512 pixels, decoded by GDAL
+  from memory; anything else is an error for that tile, never a crash. At most 2 connections to a server; a server that answers 429
+  or 503 is left alone for as long as it says (`Retry-After`), or a minute.
+- **Core, `tile_cache.rs`:** tiles are kept on disk in the system's cache folder (`%LOCALAPPDATA%\geotiffy\cache` on Windows,
+  `~/.cache/geotiffy` on Linux, or beside the file `GEOTIFFY_SETTINGS` names), as long as the server's `Cache-Control` or `Expires`
+  allow, 7 days when they say nothing, and asked again with `If-None-Match` or `If-Modified-Since`. At most 500 MB: the tiles used
+  longest ago go first. Each tile is written whole under a temporary name, then renamed. No area is downloaded ahead of being
+  viewed (the OpenStreetMap policy forbids it).
+- **Credit on screen:** at the bottom right of the map, whenever a basemap is shown, never behind a button, with a link to the
+  service's page. A saved picture (window and `geotiffy picture`) carries the credit in the PNG's text, and the program says to
+  credit the service when the picture is shared.
+- **When it fails:** without a network the cached tiles still show, and the basemap's row says "Cannot reach <service>: <reason>".
+  A Linux system without certificates says so ("no CA certificates were found on this system").
+- **The map's coordinate system** is not set by a basemap: on a map with only basemaps it is Web Mercator and the view is the world;
+  the first raster added then sets it, as now. A map without a coordinate system (rasters with no position) cannot show a basemap,
+  and its row says so.
+- **Command line:** `geotiffy picture hills.tif map.png --basemap openstreetmap`, and `geotiffy picture` of a project with one.
+- **Projects** save a basemap layer by its service (and the URL when it is the user's own). See the open decisions.
+
+### Services, checked 2026-12-15 from each provider's own pages
+
+| Service | Kind | Third-party apps | Credit | Rules |
+|---|---|---|---|---|
+| OpenStreetMap (`tile.openstreetmap.org`) | Map, world | Allowed: "We do not review websites or apps in advance." Best effort, no guarantee | "© OpenStreetMap contributors", on the map, bottom right | Own User-Agent; cache by the headers or 7 days; no bulk or offline download; HTTPS; avoid hard-coding the URL. QGIS ships it |
+| Sentinel-2 cloudless by EOX | Imagery, 10 m, world | "Feel free to use the provided service endpoints ... directly in your application." 2018-2025: CC BY-NC-SA 4.0, non-commercial only | "Sentinel-2 cloudless by EOX IT Services GmbH (Contains modified Copernicus Sentinel data <year>)" | None stated |
+| OpenTopoMap | Topographic map, world | Allowed unless the server is overloaded by mass downloads; commercial use allowed | "© OpenStreetMap contributors, SRTM; map style © OpenTopoMap (CC-BY-SA)" | Volunteers, no guarantee |
+| USGS The National Map, imagery | Imagery, USA only | Public domain: "There are no restrictions." | "USGS The National Map" | Its "Imagery Topo" service was retired on 2026-11-16; "Imagery Only" remains |
+| Esri World Imagery | Imagery | **Not allowed**: needs Esri software or a paid ArcGIS subscription | | Answers without a key, but its terms forbid it |
+| CARTO | Map | **Not without a key** of one's own (free, 5 million requests a month non-commercial) | | Could be a user's own URL |
+| Wikimedia Maps | Map | **Forbidden** outside Wikimedia projects | | |
+
+### Network library, checked 2026-12-15
+
+ureq 3.6.0 (2026-12-05, 11 releases in a year, two maintainers, issues answered within days) with rustls 0.23.49, aws-lc-rs 1.20.0
+and rustls-platform-verifier 0.7.1: 37 crates on Windows, no OpenSSL (on AlmaLinux 9 the program still needs only libc and libgcc_s),
+the system's certificates (so a company's own roots are trusted), proxies from `HTTPS_PROXY` and from the Windows settings. All
+licences are on the allowed list, with no exception: ureq's own `rustls` feature is left out, since its bundled roots
+(webpki-roots) are CDLA-Permissive-2.0 and would not trust a company's roots. Windows needs no NASM (prebuilt objects). No RustSec
+advisory open for these versions. Not covered: proxies that need NTLM or Kerberos logins, and PAC files. reqwest was weighed: 91 to
+95 crates with tokio and hyper, nothing more that is needed. Building our own HTTPS is not reasonable. The size it adds to the
+program is to be measured. The same library can serve the remote files phase later, through a GDAL file system plugin.
+
+### Parts
+
+1. **Core and command line:** `basemap.rs`, `web.rs`, `tile_cache.rs`, `LayerData::Basemap`, `picture --basemap`, projects.
+2. **Window:** the menu, the row in "Layers", the credit, tiles drawn by the reader threads as they arrive, the messages.
+
+### Open decisions
+
+1. Which services are listed.
+2. Whether a user can type the URL of another service.
+3. What a project remembers of a basemap, and whether opening one connects without asking.
+4. Whether tests may start a server on 127.0.0.1, and checks may download real tiles (the security rules ask first).
 
 ## Done: projects and settings
 
