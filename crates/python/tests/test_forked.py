@@ -20,7 +20,9 @@ def source(tmp_path):
     path = tmp_path / "source.tif"
     values = np.random.default_rng(1).random((1500, 1500), dtype="float32")
     profile = {"width": 1500, "height": 1500, "count": 1, "dtype": "float32", "crs": "EPSG:32631"}
-    with rasterio.open(path, "w", driver="GTiff", transform=rasterio.transform.from_origin(500000, 4983000, 1, 1), **profile) as file:
+    with rasterio.open(
+        path, "w", driver="GTiff", transform=rasterio.transform.from_origin(500000, 4983000, 1, 1), **profile
+    ) as file:
         file.write(values, 1)
     return path
 
@@ -56,17 +58,17 @@ def in_forks(work, count=4, seconds=30):
 
 
 def test_a_fork_converts_after_its_parent_did(tmp_path, source):
-    geotiffy.open(source).convert(tmp_path / "parent.tif", epsg=4326)
+    geotiffy.open(source).convert(tmp_path / "parent.tif", crs=4326)
     expected = geotiffy.open(tmp_path / "parent.tif").read()
 
     def work(number):
         result = tmp_path / f"{number}.tif"
-        geotiffy.open(source).convert(result, epsg=4326)
+        geotiffy.open(source).convert(result, crs=4326)
         assert np.array_equal(geotiffy.open(result).read(), expected, equal_nan=True)
 
     assert in_forks(work) == [0, 0, 0, 0]
     # The parent still has its own threads.
-    geotiffy.open(source).convert(tmp_path / "after.tif", epsg=4326)
+    geotiffy.open(source).convert(tmp_path / "after.tif", crs=4326)
 
 
 def test_a_file_opened_before_a_fork_is_refused_in_it(source):

@@ -27,6 +27,19 @@ impl Numbers {
         Numbers::Float64,
     ];
 
+    pub const ALL: [Numbers; 10] = [
+        Numbers::UInt8,
+        Numbers::UInt16,
+        Numbers::Int16,
+        Numbers::UInt32,
+        Numbers::Int32,
+        Numbers::Float32,
+        Numbers::Float64,
+        Numbers::Int8,
+        Numbers::Int64,
+        Numbers::UInt64,
+    ];
+
     /// What [`crate::BandInfo::data_type`] calls it.
     pub fn name(self) -> &'static str {
         match self {
@@ -44,8 +57,7 @@ impl Numbers {
     }
 
     pub(crate) fn named(name: &str) -> Option<Numbers> {
-        let rare = [Numbers::Int8, Numbers::Int64, Numbers::UInt64];
-        (Numbers::COMMON.into_iter().chain(rare)).find(|numbers| numbers.name() == name)
+        (Numbers::ALL.into_iter()).find(|numbers| numbers.name() == name)
     }
 
     pub(crate) fn bytes(self) -> usize {
@@ -190,8 +202,7 @@ mod tests {
 
     #[test]
     fn a_value_is_read_as_it_was_stored() {
-        let rare = [Numbers::Int8, Numbers::Int64, Numbers::UInt64];
-        for numbers in Numbers::COMMON.into_iter().chain(rare) {
+        for numbers in Numbers::ALL {
             let (lowest, highest) = numbers.limits();
             let expected = [lowest, highest, 7.0];
             let mut stored = vec![0; 3 * numbers.bytes()];

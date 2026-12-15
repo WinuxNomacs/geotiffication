@@ -28,7 +28,7 @@ impl Crs {
     }
 
     /// A system written as PROJJSON by someone else. GDAL may neither open a file nor connect anywhere to read it.
-    pub(crate) fn from_projjson(text: &str) -> Result<Self> {
+    pub fn from_projjson(text: &str) -> Result<Self> {
         engine::start();
         let wrong = || Error::new("its coordinate system is not one that can be read");
         if !text.starts_with('{') {
@@ -69,8 +69,8 @@ impl Crs {
         }
     }
 
-    /// All of it as text that GDAL reads.
-    pub(crate) fn definition(&self) -> Result<&str> {
+    /// All of it, as PROJJSON. Fails when the file describes a system that cannot be written down whole.
+    pub fn definition(&self) -> Result<&str> {
         self.definition
             .as_deref()
             .ok_or_else(|| Error::new(format!("the coordinate system {} is incomplete", self.name)))
@@ -132,6 +132,11 @@ impl Crs {
 
 /// Takes points from one coordinate system to another, always as easting and northing, or longitude and latitude.
 pub(crate) struct Conversion(CoordTransform);
+
+// SAFETY: one thread after the other may use it, though not two at once. GDAL gives it the context of the current thread before
+// each use and before it is deleted (`proj_assign_context` in `OGRProjCT::TransformWithErrorCodes` and in the deleter of its
+// `PjPtr`), and nothing else has a hold on it.
+unsafe impl Send for Conversion {}
 
 impl Conversion {
     /// `None` when both are the same system, so nothing needs converting.

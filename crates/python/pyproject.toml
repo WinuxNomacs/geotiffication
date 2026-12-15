@@ -12,10 +12,12 @@ dynamic = ["version"]
 
 [dependency-groups]
 dev = [
+    "mypy==2.4.1",
     "pyproj==3.8.0; python_version >= '3.12'",
     "pytest==9.2.0",
     # What the results are compared with. It needs Python 3.12.
     "rasterio==1.5.2; python_version >= '3.12'",
+    "ruff==0.17.7",
 ]
 
 [tool.uv]
@@ -39,3 +41,17 @@ python-source = "."
 python-packages = ["geotiffy"]
 # The Cargo.lock of the workspace decides the versions.
 locked = true
+
+[tool.mypy]
+strict = true
+packages = ["geotiffy"]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = ["B", "E", "F", "I", "RUF", "UP", "W"]
+
+[tool.ruff.lint.pycodestyle]
+# For comments, as in the Rust code. The formatter keeps code to 120.
+max-line-length = 130

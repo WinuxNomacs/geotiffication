@@ -1,108 +1,87 @@
-//! What Python sees of the engine. It only translates: what it lacks belongs in the core library.
+//! What Python sees of the engine, under the name `geotiffy._engine`. It only translates: what it lacks belongs in the core
+//! library. The Python code in `geotiffy/` gives it the shape that scripts use.
 
-use std::ops::ControlFlow;
-use std::path::PathBuf;
-use std::sync::{Mutex, PoisonError};
+mod crs;
+mod job;
+mod raster;
+mod writing;
 
-use geotiffy_core::{ConvertOptions, Crs, Window};
 use pyo3::create_exception;
 use pyo3::exceptions::PyException;
 use pyo3::prelude::*;
-use pyo3::types::PyByteArray;
 
-create_exception!(geotiffy, Error, PyException, "What went wrong, in words.");
+create_exception!(
+    geotiffy,
+    Error,
+    PyException,
+    "What went wrong, in words meant for people."
+);
 
 fn failed(error: geotiffy_core::Error) -> PyErr {
     Error::new_err(error.to_string())
 }
 
-/// Threads of Python take turns with an open file.
-#[pyclass(frozen)]
-struct Raster {
+/// Something that is open in this process, until it is closed. Threads take turns with it.
+struct Open<T> {
     /// The process that opened it.
     process: u32,
-    raster: Mutex<geotiffy_core::Raster>,
-    #[pyo3(get)]
-    width: usize,
-    #[pyo3(get)]
-    height: usize,
+    inner: std::sync::Mutex<Option<T>>,
 }
 
-impl Raster {
-    /// Runs work on the file while other threads of Python go on.
-    fn with<T: Send>(
+impl<T: Send> Open<T> {
+    fn new(inner: T) -> Self {
+        Open {
+            process: std::process::id(),
+            inner: std::sync::Mutex::new(Some(inner)),
+        }
+    }
+
+    /// Runs work while other threads of Python go on.
+    fn with<R: Send>(&self, py: Python, work: impl FnOnce(&mut T) -> R + Send) -> PyResult<R> {
+        self.reach(py, |inner| inner.as_mut().map(work))
+    }
+
+    fn take(&self, py: Python) -> PyResult<T> {
+        self.reach(py, Option::take)
+    }
+
+    /// Returns whether it was open.
+    fn close(&self, py: Python) -> bool {
+        self.take(py).is_ok()
+    }
+
+    fn reach<R: Send>(
         &self,
         py: Python,
-        work: impl FnOnce(&geotiffy_core::Raster) -> geotiffy_core::Result<T> + Send,
-    ) -> PyResult<T> {
+        work: impl FnOnce(&mut Option<T>) -> Option<R> + Send,
+    ) -> PyResult<R> {
         // A forked process shares the place in the file with the one that opened it: each would read what the other looks for.
         if self.process != std::process::id() {
             return Err(Error::new_err(
                 "the file was opened before this process was forked: open it again in this one",
             ));
         }
-        py.detach(|| work(&self.raster.lock().unwrap_or_else(PoisonError::into_inner)))
-            .map_err(failed)
-    }
-}
-
-#[pymethods]
-impl Raster {
-    #[new]
-    fn open(py: Python, path: PathBuf) -> PyResult<Self> {
-        let raster = py
-            .detach(|| geotiffy_core::Raster::open(path))
-            .map_err(failed)?;
-        let (width, height) = (raster.info().width, raster.info().height);
-        Ok(Raster {
-            process: std::process::id(),
-            raster: Mutex::new(raster),
-            width,
-            height,
+        // Waiting for a turn while holding on to Python would stop the thread that has it.
+        py.detach(|| {
+            let mut inner = (self.inner.lock()).unwrap_or_else(std::sync::PoisonError::into_inner);
+            work(&mut inner)
         })
-    }
-
-    fn read<'py>(
-        &self,
-        py: Python<'py>,
-        band: usize,
-        x: usize,
-        y: usize,
-        width: usize,
-        height: usize,
-    ) -> PyResult<Bound<'py, PyByteArray>> {
-        let window = Window {
-            x,
-            y,
-            width,
-            height,
-        };
-        let values = self.with(py, |raster| raster.read(band, window, width, height))?;
-        PyByteArray::new_with(py, values.len() * size_of::<f64>(), |bytes| {
-            for (bytes, value) in bytes.as_chunks_mut().0.iter_mut().zip(&values) {
-                *bytes = value.to_ne_bytes();
-            }
-            Ok(())
-        })
-    }
-
-    fn convert(&self, py: Python, result: PathBuf, epsg: Option<u32>) -> PyResult<()> {
-        self.with(py, |raster| {
-            let options = ConvertOptions {
-                crs: epsg.map(Crs::from_epsg).transpose()?,
-                ..Default::default()
-            };
-            let on_progress = &mut |_| ControlFlow::Continue(());
-            geotiffy_core::convert(raster, &result, &options, on_progress)
-        })
+        .ok_or_else(|| Error::new_err("the file is closed"))
     }
 }
 
 #[pymodule]
 mod _engine {
-    #[pymodule_export]
-    use super::{Error, Raster};
     use pyo3::prelude::*;
+
+    #[pymodule_export]
+    use super::Error;
+    #[pymodule_export]
+    use super::crs::{crs_from_epsg, crs_from_json};
+    #[pymodule_export]
+    use super::raster::Raster;
+    #[pymodule_export]
+    use super::writing::NewRaster;
 
     /// The version of GDAL inside the package.
     #[pyfunction]

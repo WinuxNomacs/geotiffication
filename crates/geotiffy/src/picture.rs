@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use clap::Args;
 use geotiffy_core::{
-    LayerContent, MapPicture, PlacedRaster, Project, ProjectLayer, Raster, Service, Style, Web,
+    LayerContent, MapPicture, PlacedRaster, Project, ProjectLayer, Raster, Service, Web,
 };
 
 #[derive(Args)]
@@ -54,7 +54,7 @@ pub fn run(arguments: &Arguments) -> Result<(), Box<dyn Error>> {
         (picture, files.map(Path::to_path_buf).collect())
     } else {
         let raster = Raster::open(&arguments.file)?;
-        let style = style_for(&raster, arguments.style.as_deref())?;
+        let style = raster.style(arguments.style.as_deref())?;
         match basemap {
             None => {
                 let raster = PlacedRaster::new(raster, None)?;
@@ -143,19 +143,4 @@ fn service(text: &str) -> Result<Service, Box<dyn Error>> {
 /// Tiles are kept where the window keeps them, so that each is downloaded once.
 fn web() -> Web {
     Web::new(Web::usual_cache())
-}
-
-/// The style in a file, or else the one that is kept beside the raster, or the first look.
-pub fn style_for(raster: &Raster, file: Option<&Path>) -> Result<Style, Box<dyn Error>> {
-    let Some(file) = file else {
-        // Another style than the one that was saved would go unnoticed in a script.
-        return Ok(raster
-            .saved_style()
-            .unwrap_or_else(|| raster.first_style())?);
-    };
-    let style = raster.find_ranges(&Style::load(file)?).map_err(|error| {
-        let (style, raster) = (file.display(), raster.info().path.display());
-        format!("cannot use the style {style} for {raster}: {error}")
-    })?;
-    Ok(style)
 }

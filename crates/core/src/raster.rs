@@ -140,6 +140,14 @@ pub struct Window {
 }
 
 impl Window {
+    /// Whether it holds pixels, and all of them are in a raster of this size.
+    pub(crate) fn lies_in(self, width: usize, height: usize) -> bool {
+        let fits = |start: usize, length: usize, whole: usize| {
+            length > 0 && start.checked_add(length).is_some_and(|end| end <= whole)
+        };
+        fits(self.x, self.width, width) && fits(self.y, self.height, height)
+    }
+
     /// The pixels that lie in both.
     pub(crate) fn overlap(self, other: Window) -> Option<Window> {
         let (x, y) = (self.x.max(other.x), self.y.max(other.y));
@@ -350,12 +358,7 @@ impl Raster {
                 "cannot read {width} x {height} pixels at once"
             )));
         }
-        let fits = |start: usize, length: usize, whole: usize| {
-            length > 0 && start.checked_add(length).is_some_and(|end| end <= whole)
-        };
-        if !fits(window.x, window.width, self.info.width)
-            || !fits(window.y, window.height, self.info.height)
-        {
+        if !window.lies_in(self.info.width, self.info.height) {
             return Err(Error::new("the area to read is not inside the raster"));
         }
         check_block_size(band.block_size())?;
@@ -526,12 +529,22 @@ pub(crate) fn value_bytes(band: &RasterBand) -> usize {
 
 /// Reads pixels as the file stores them, into `pixels`, which is resized to fit.
 pub(crate) fn read_raw(band: &RasterBand, window: Window, pixels: &mut Vec<u8>) -> Result<()> {
+    read_raw_resized(band, window, (window.width, window.height), pixels)
+}
+
+/// The same for a result of another size, which gets the nearest pixels, from an overview if there is one.
+pub(crate) fn read_raw_resized(
+    band: &RasterBand,
+    window: Window,
+    (width, height): (usize, usize),
+    pixels: &mut Vec<u8>,
+) -> Result<()> {
     let number = |value: usize| {
         c_int::try_from(value).map_err(|_| Error::new("the area to read is too large"))
     };
     // SAFETY: the handle belongs to `band`, which outlives the call.
     let pixel_type = unsafe { gdal_sys::GDALGetRasterDataType(band.c_rasterband()) };
-    let bytes = window.width * window.height * value_bytes(band);
+    let bytes = width * height * value_bytes(band);
     // What an earlier read left is overwritten, so it needs no clearing: that takes long for large blocks.
     pixels
         .try_reserve_exact(bytes.saturating_sub(pixels.len()))
@@ -548,8 +561,8 @@ pub(crate) fn read_raw(band: &RasterBand, window: Window, pixels: &mut Vec<u8>) 
             number(window.width)?,
             number(window.height)?,
             pixels.as_mut_ptr().cast(),
-            number(window.width)?,
-            number(window.height)?,
+            number(width)?,
+            number(height)?,
             pixel_type,
             0,
             0,

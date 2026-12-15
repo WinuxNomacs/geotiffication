@@ -824,7 +824,7 @@ impl Computed<'_> {
 }
 
 /// Fails for a whole number that may stand for another one.
-fn check_is_exact(value: f64) -> Result<()> {
+pub(crate) fn check_is_exact(value: f64) -> Result<()> {
     match value.abs() >= Numbers::EXACT {
         true => Err(Error::new(
             "it holds whole numbers of 2^53 or more, which can only be copied as they are",

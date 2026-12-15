@@ -306,6 +306,15 @@ pub(crate) fn write_new(
     overwrite: bool,
     write: impl FnOnce(&NewFile) -> Result<()>,
 ) -> Result<()> {
+    let new = begin_new(sources, result, overwrite)?;
+    // Damage that a picture viewer passes over must not get into the result.
+    let _damage = Setting::set(STRICT_JPEG, "YES");
+    write(&new)?;
+    new.finish()
+}
+
+/// A GeoTIFF file that has no name yet.
+pub(crate) fn begin_new(sources: &[&Path], result: &Path, overwrite: bool) -> Result<NewFile> {
     let is_tiff = result.extension().is_some_and(|extension| {
         ["tif", "tiff"]
             .iter()
@@ -314,11 +323,26 @@ pub(crate) fn write_new(
     if !is_tiff {
         return Err(Error::new("its name must end in .tif or .tiff"));
     }
-    let new = NewFile::create(result, sources, overwrite)?;
-    // Damage that a picture viewer passes over must not get into the result.
-    let _damage = Setting::set(STRICT_JPEG, "YES");
-    write(&new)?;
-    new.finish()
+    NewFile::create(result, sources, overwrite)
+}
+
+/// Fails when pixels that take this many bytes will not fit on the disk, however well they are compressed.
+pub(crate) fn check_room(
+    new: &NewFile,
+    (width, height): (usize, usize),
+    bytes: u64,
+    compression: Compression,
+) -> Result<()> {
+    let least = match compression {
+        Compression::None => bytes,
+        _ => bytes / MOST_COMPRESSED,
+    };
+    match new.free_space() {
+        Some(free) if least > free => Err(Error::new(format!(
+            "the result would have {width} x {height} pixels, which is more than fits on the disk"
+        ))),
+        _ => Ok(()),
+    }
 }
 
 pub(crate) fn check_pixel_size(size: Option<f64>) -> Result<()> {
@@ -690,20 +714,13 @@ impl<'a> Plan<'a> {
 
     /// A tiny pixel size or a faraway coordinate system can ask for far more than a disk holds.
     pub(crate) fn check_room(&self, new: &NewFile, compression: Compression) -> Result<()> {
-        let outlook = self.outlook();
-        let least = match compression {
-            Compression::None => outlook.bytes,
-            // A copy does not grow.
-            _ if self.computed.is_none() => 0,
-            _ => outlook.bytes / MOST_COMPRESSED,
-        };
-        match new.free_space() {
-            Some(free) if least > free => Err(Error::new(format!(
-                "the result would have {} x {} pixels, which is more than fits on the disk",
-                outlook.width, outlook.height
-            ))),
-            _ => Ok(()),
+        // A copy does not grow.
+        if self.computed.is_none() && compression != Compression::None {
+            return Ok(());
         }
+        let outlook = self.outlook();
+        let size = (outlook.width, outlook.height);
+        check_room(new, size, outlook.bytes, compression)
     }
 
     pub(crate) fn write(
