@@ -8,7 +8,7 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Up next, up to the first release**
 
-1. Python SDK
+1. Python SDK ([planned](#up-next-python-sdk), not begun)
 2. Packaging and first release (Windows, Linux)
 
 **Later**
@@ -201,6 +201,96 @@ UI.
   distribution version to choose.
 - Upstream's CI config does not cover 64-bit ARM Linux, so treat it as untested.
 - GEOS is LGPL, and linking it statically affects the program's licence. Leave it out unless a feature needs it.
+
+## Up next: Python SDK
+
+Planned with the user on 2026-12-15. Nothing is built yet: part 1 is next.
+
+### What there is now
+
+- The core library has everything the commands and the panels do, with no GDAL types in its public API. Long work reports through
+  `OnProgress` and can be stopped, and errors are one kind with a message (`Error`, with `is_cancelled`).
+- `Raster::read` gives values as `f64` only, at most 64 million pixels at once (`MAX_PIXELS_PER_READ`).
+- Nothing in the public API makes a raster from pixels: every new file comes from other files. The engine has to learn it.
+- The fault that made files written at the same time wait forever is repaired in our build of GDAL (`repair_threads`). Scripts are the
+  most likely to run several jobs at once.
+
+### Decided by the user, 2026-12-15
+
+- **Style:** a script opens a file and uses its tools (`dsm = geotiffy.open("dsm.tif")`, `dsm.convert(...)`). Tools that take several files,
+  such as `calculate` and `merge`, are functions of the module.
+- **Own arrays:** scripts read pixels as numpy arrays, and can save their own as a GeoTIFF. numpy is installed along with geotiffy.
+- **Package:** `pip install geotiffy` brings only the library. The window and the commands stay in the one program file.
+
+### Proposed design
+
+```python
+import geotiffy
+
+dsm = geotiffy.open("dsm.tif")
+dsm.crs, dsm.width, dsm.bands[0].unit
+heights = dsm.read(band=1, window=(0, 0, 512, 512))
+
+dsm.convert("small.tif", pixel_size=0.5, compression="zstd")
+geotiffy.calculate("A - B", dsm, "dtm.tif", "height.tif")
+for zone in dsm.zones("fields.geojson"):
+    print(zone.name, zone.mean, zone.area)
+
+with dsm.edit() as edit:
+    edit.fill(inside="hole.geojson", smooth=10)
+    edit.undo()
+    edit.save_as("fixed.tif")
+```
+
+- **`crates/python`**, with PyO3 and maturin, only translates between Python and the core library. What it lacks is added to the core
+  library, so that Rust and the commands can have it too.
+- **It covers** every command and the panel "Edit", and draws any part of a map as a picture. No window is needed, so that a plugin for
+  WebODM could use it on the server later.
+- **Names and limits** are those of the commands (`docs/command-line.md`).
+- **Pixels:** missing ones are `NaN` and the scale and offset are applied, as a click on the map shows. An option gives the file's own
+  numbers in their own kind.
+- **Safety:** files are only replaced with `overwrite=True`, or when an edit is saved in place. A read beyond the limit is an error that
+  names it. The network is used only for a basemap that was asked for.
+- **Long jobs** take a function for the progress, stop at Ctrl+C and leave no half file, and let other Python threads run meanwhile.
+- **Errors** are `geotiffy.Error` with the engine's message. Wrong arguments are Python's own `TypeError` and `ValueError`.
+- **Python 3.11 and later**, through the stable interface (abi3): one package for Windows and one for Linux (glibc 2.34, from the container).
+- **Type hints** (`.pyi`) are written by hand and checked in a test, since PyO3 still calls making them "in active development".
+- Publishing on PyPI belongs to the phase "Packaging and first release".
+
+### Libraries, checked 2026-12-15 from crates.io, PyPI and the projects' own pages
+
+| | Version | Licence | Notes |
+|---|---|---|---|
+| PyO3 | 0.30.1 (2026-10-14) | MIT or Apache-2.0 | Needs Rust 1.85. RUSTSEC-2026-0176, -0177 and -0013 and RUSTSEC-2025-0020 are fixed in it. Three older advisories were not read: `cargo deny` will tell |
+| maturin | 1.16.0 (2026-10-29) | MIT or Apache-2.0 | Only builds the package |
+| numpy (the crate) | 0.30.0 (2026-10-15) | BSD-2-Clause | Not chosen yet: the buffers of the stable interface may do, without one more library |
+
+- Not looked at yet, and due before they are added: how many people maintain them and whether issues get answers.
+- The name `geotiffy` is free on PyPI. A file there may have 100 MB, a project 10 GB.
+- Python 3.10 reached its end of life on 2026-10-01. WebODM uses Python 3.14 on Ubuntu 24.04, with numpy 2.5.4 and rasterio 1.5.2.
+
+### Parts
+
+1. **Trial:** the package opens a file on Windows and on Linux, in one script with rasterio, which brings its own GDAL and PROJ. Both orders of
+   `import`, both used in turn and in threads. The size of the package is measured. If they clash, the plan is looked at again with the user.
+2. **Files and pixels:** `open`, the description, `read`, values at a place, pictures, and `write` for arrays, which the engine learns first.
+3. **Tools:** convert, merge, stack, fill, calculate, reclassify, sieve, terrain, colours, contours, overviews, stats, profile, zones, volume, validate.
+4. **Editing, projects and documentation.**
+
+### What can go wrong (each gets a test that makes it happen)
+
+| What | What happens |
+|---|---|
+| rasterio or another GDAL in the same process | Both work, and neither sees the other's settings |
+| An array of a wrong shape or kind, not contiguous, or empty | A `ValueError` that says what is expected. Nothing is written |
+| A file larger than memory is read whole | An error that names the limit |
+| Two threads use one open file | They take turns |
+| The progress function raises an error, or Ctrl+C is pressed | The job stops, the error reaches the script, no half file stays |
+| A file or an edit is used after it was closed | An error that says so |
+| A script ends with unsaved edits | They are given up, the file is as it was, and the temporary files are gone |
+| Something panics in Rust | An error in Python, and the process goes on |
+
+References in the tests: rasterio for pixels and positions, numpy for computed values, and the commands for the tools.
 
 ## Done: basemap
 
@@ -1509,7 +1599,7 @@ On 2026-12-13, with rasterio 1.5.2 on 20 threads, on a generated 40,000 x 40,000
 Each is planned in detail with the user before it is built.
 
 1. **Python SDK.** The core library is the Rust SDK already, with an API kept easy to wrap. This phase adds the
-   Python package.
+   Python package. Planned: see [above](#up-next-python-sdk).
 2. **Packaging and first release.** Downloads, checksums, signing, the association with file types, third-party notices
     (also the sentence that the Independent JPEG Group asks for) and the release workflow. Signing can cost money, and workflows need the user's approval.
 3. **macOS.** Needs a Mac to check the app by hand.
@@ -1527,12 +1617,16 @@ QGIS is GPL-2.0 and this program is MIT or Apache-2.0: follow its behaviour, but
 ## Open decisions
 
 - geotiffy in a web browser, such as a plugin for WebODM (asked by the user on 2026-12-15, not important now). Looked into, nothing built:
-  - **Not possible today.** egui runs in browsers, but GDAL and PROJ are C++ and need the target `wasm32-unknown-emscripten`, whose support in
-    wasm-bindgen is marked experimental (its guide, 2026-12-15). gdal3.js shows that GDAL itself can run there; its last release, 2.8.1 with GDAL 3.8.4, is
-    of February 2024.
-  - **What would have to change:** files, threads (14 of our source files start some), file dialogs, the download of tiles, and the size: the
-    program is 75 MB. WebODM serves GeoTIFFs only whole, not in parts (`app/api/tasks.py`), so a browser would first download a file that can be
-    several GB, and send it back after an edit.
+  - **The whole window in a browser: very large, and unproven.** egui runs in browsers, but GDAL and PROJ are C++ and need the target
+    `wasm32-unknown-emscripten`, for which wasm-bindgen's support is experimental (its guide, 2026-12-15). A way around that, not tried: two
+    programs, the window and the engine, that send each other messages. 29 source files of the window use the engine directly. gdal3.js shows
+    that GDAL itself can run there; its last release, 2.8.1 with GDAL 3.8.4, is of February 2024.
+  - **What else would have to change:** files (a browser reads a large local file in parts, but cannot write to it so), threads (7 of our source
+    files start some, and they need special headers from the web server), file dialogs, the download of tiles, and the size: the program is 75 MB.
+    WebODM serves GeoTIFFs only whole, not in parts (`app/api/tasks.py`), so a browser would first download a file that can be several GB, and
+    send it back after an edit.
+  - **If it is ever wanted,** begin with a trial: the engine opens one GeoTIFF in a browser and draws a piece of it.
+  - **Viewing alone** would bring WebODM little: it draws maps on its server already, with colours, hillshade and formulas (`app/api/tiler.py`).
   - **For WebODM the better way** is a plugin that runs geotiffy on the server, beside the files, through the Python SDK: WebODM's plugins can bring Python
     packages, pages and background jobs. The browser then only shows pictures and sends what was drawn. So the SDK should need no window, draw any part
     of a map to a picture, and make every edit that the window makes.
@@ -1564,3 +1658,5 @@ QGIS is GPL-2.0 and this program is MIT or Apache-2.0: follow its behaviour, but
   recent files; settings kept by eframe ([details](#done-projects-and-settings)).
 - 2026-12-15: basemaps: OpenStreetMap and Sentinel-2 cloudless are listed, and a user can add others by their address; projects keep
   a basemap, and the window asks once before it connects to a service for one ([details](#done-basemap)).
+- 2026-12-15: the Python SDK: a script opens a file and uses its tools, reads and writes numpy arrays, and the package holds only the library
+  ([details](#up-next-python-sdk)).
