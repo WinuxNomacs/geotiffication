@@ -22,6 +22,10 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Done**
 
+- The editor no longer checks the code without end after a change to GDAL's build (2026-12-15, reported by the user): the build unpacks GDAL and
+  PROJ without their `.md` and `.toml` files (`unpack` in `crates/gdal-src/build.rs`). rust-analyzer watches the folder they went to, and each
+  change there made it start its check, and with it the build of GDAL, again. Shown with rust-analyzer on a copy of the repository and a script in
+  the place of the editor: 93 checks in two minutes before, and 4 until GDAL was built after.
 - Files written at the same time no longer wait forever (2026-12-15, found by a test that hung): a fault in GDAL, repaired in our build
   (`repair_threads` in `crates/gdal-src/build.rs`), test in `crates/core/tests/converting.rs`. All files that are being written share GDAL's
   threads, and a finished job woke only one of those waiting. It showed when several conversions were stopped, or failed on damaged files, at the

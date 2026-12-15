@@ -27,8 +27,7 @@ fn main() {
     fs::create_dir_all(&out).expect("cannot create the build folder");
     for archive in [downloads::gdal(), downloads::proj(), downloads::png()] {
         let bytes = read(workspace, &archive);
-        tar::Archive::new(flate2::read::GzDecoder::new(bytes.as_slice()))
-            .unpack(&out)
+        unpack(&bytes, &out)
             .unwrap_or_else(|error| panic!("cannot unpack {}: {error}", archive.path));
     }
     let gdal = out.join(format!("gdal-{}", downloads::GDAL_VERSION));
@@ -130,6 +129,19 @@ fn main() {
     }
 }
 
+/// Unpacks an archive without its `.md` and `.toml` files. rust-analyzer watches this folder for them: each one that appeared
+/// or went made it check the workspace again and give up the check that was building GDAL, so that it never came to an end.
+fn unpack(archive: &[u8], folder: &Path) -> std::io::Result<()> {
+    for file in tar::Archive::new(flate2::read::GzDecoder::new(archive)).entries()? {
+        let mut file = file?;
+        let is_watched = (file.path()?.extension()).is_some_and(|it| it == "md" || it == "toml");
+        if !is_watched {
+            file.unpack_in(folder)?;
+        }
+    }
+    Ok(())
+}
+
 /// Repairs what GDAL's readers do with damaged files.
 fn repair_readers(gdal: &Path) {
     // The reader of ASCII grids goes on after a line that it cannot read. The next one starts again at the damage, so that
@@ -211,7 +223,7 @@ fn repair_threads(gdal: &Path) {
     );
 }
 
-/// Replaces text in a file of GDAL, which must hold each of the old ones once.
+/// Replaces text in a file of GDAL or PROJ, which must hold each of the old ones once.
 fn change(file: &Path, changes: &[(&str, &str)]) {
     let name = file.display();
     let mut code =
@@ -293,6 +305,14 @@ fn build_proj(workspace: &Path, out: &Path, gdal: &Path, msvc: bool) -> PathBuf 
     fs::write(tiff.join("tiffconf.h"), TIFF_NUMBERS).expect("cannot write a header");
 
     let source = out.join(format!("proj-{}", downloads::PROJ_VERSION));
+    // `unpack` leaves them out.
+    change(
+        &source.join("CMakeLists.txt"),
+        &[(
+            "set(docfiles COPYING NEWS.md AUTHORS.md)",
+            "set(docfiles COPYING)",
+        )],
+    );
     let database = source.join("data/sql");
     let changes = database.join("customizations.sql");
     let mut sql = fs::read_to_string(&changes).expect("cannot read the changes to PROJ's database");
