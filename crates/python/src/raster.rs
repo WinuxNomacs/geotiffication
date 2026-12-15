@@ -43,6 +43,8 @@ enum Size {
 }
 
 type Corners = (f64, f64, f64, f64);
+/// Six numbers in GDAL's order.
+type Position = (f64, f64, f64, f64, f64, f64);
 
 #[pymethods]
 impl Raster {
@@ -154,7 +156,7 @@ impl Raster {
         &self,
         py: Python,
         window: (usize, usize, usize, usize),
-    ) -> PyResult<Option<(f64, f64, f64, f64, f64, f64)>> {
+    ) -> PyResult<Option<Position>> {
         (self.open).with(py, |open| {
             open.raster.position_of(part(window)).map(Into::into)
         })
