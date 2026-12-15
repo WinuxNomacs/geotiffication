@@ -263,6 +263,9 @@ fn a_service_that_the_user_adds_is_kept_with_its_key_which_projects_leave_out() 
     click(&mut window, "Add this service");
     let name = window.get_by_role_and_label(egui::Role::TextInput, "Name:");
     assert_eq!(name.value().unwrap(), "Town map");
+    let filled_in = window.get_by_role_and_label(egui::Role::TextInput, "Address:");
+    assert_eq!(filled_in.value().unwrap(), server.url());
+    write_in(&mut window, "Address:", &address);
     click(&mut window, "Add the basemap");
     wait(&mut window, "the basemap", is_quiet);
     assert_eq!(layers(&mut window), ["map", "Town map"]);

@@ -87,6 +87,7 @@ program on a USB stick, name a file in the variable `GEOTIFFY_SETTINGS`.
 - Old coordinate systems, such as NAD27, OSGB36 or ED50, are converted with the official correction grids of the USA, Canada,
   Britain, France, Spain, Germany, New Zealand and Australia (AGD66), which are part of the program. When a conversion is not
   exact, "Export", `convert` and `info` say how far off places can be, and whether another grid would do better.
+- "Add a basemap" in the "..." menu of the panel "Layers" puts a map or satellite pictures under the layers ([more](#basemaps)).
 - The bar at the bottom shows where the pointer is, the scale, and the coordinate system, which can be changed there.
 - The panels can float over the map or dock at its left, right or lower side: drag them by their title, or use their "..." menu.
 - A file of 50 million pixels or more gets smaller copies of itself (overviews) the first time it is opened, so that it
@@ -98,17 +99,23 @@ program on a USB stick, name a file in the variable `GEOTIFFY_SETTINGS`.
 A basemap is a layer of map tiles downloaded from a service, under the rasters, in any coordinate system. geotiffy lists two:
 OpenStreetMap, and Sentinel-2 cloudless by EOX, satellite pictures of 2025 that are free for non-commercial use only. The address
 of any other service that serves tiles by level, column and row (`https://tiles.example.com/{z}/{x}/{y}.png`) can be given too.
-So far `picture --basemap` draws them, and a project keeps them; the window gets them next.
 
-- A service sees which area is looked at. Nothing is downloaded unless a basemap is asked for.
+In the window, "Add a basemap" in the "..." menu of the panel "Layers" offers them, and "Another service..." adds one by its
+address. Added services are kept in the settings, with the credit and the finest level typed in. A map that holds nothing but a
+basemap shows the world. On the command line, `picture --basemap` takes the word of a listed service or an address; it does not
+read the services added in the window.
+
+- A service sees which area is looked at. Nothing is downloaded unless a basemap is asked for. A project with a basemap connects to
+  a listed service only after a yes, asked once on each computer, and to any other only after "Add this service".
 - Each service asks for its credit (for OpenStreetMap, "© OpenStreetMap contributors") to be shown with its tiles. A picture carries
-  it in its `Copyright` text, and `picture` reminds of it.
+  it in its `Copyright` text, and `picture` and "Save picture" remind of it. The window shows it at the bottom right of the map.
 - Tiles are kept on the disk while their service says they are fresh, up to 500 MB, in `%LOCALAPPDATA%\geotiffy\tiles` on Windows,
   `~/.cache/geotiffy/tiles` on Linux and `~/Library/Caches/geotiffy/tiles` on macOS, or in `cache/tiles` beside the file that
   `GEOTIFFY_SETTINGS` names. Without a network, kept tiles are still used. Deleting the folder is safe.
 - A service is asked for at most two tiles at once, and left alone as long as it asks to be, as
   OpenStreetMap's tile usage policy asks.
-- A key in the address of a service is never written into a project or an error message.
+- A key in the address of a service is never written into a project or an error message. The settings do hold it, as it was typed.
+- When tiles are missing, the basemap's row in "Layers" says why, and "Try again" asks for them at once.
 
 ## Build it
 

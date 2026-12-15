@@ -170,3 +170,43 @@ fn work(shared: &Shared, sender: &Sender<Arrived>, web: &SharedWeb, context: &eg
         context.request_repaint();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use geotiffy_core::{BasemapLayer, LayerData, Map};
+
+    use super::*;
+
+    #[test]
+    fn a_tile_that_has_arrived_is_not_asked_for_again_unless_the_window_then_wants_it() {
+        let service = Service::own("Mine", "http://127.0.0.1:9/{z}/{x}/{y}.png", 19, "").unwrap();
+        let data = LayerData::Basemap(Box::new(BasemapLayer {
+            service: service.clone(),
+        }));
+        let asked = Asked {
+            layer: Map::default().add("Mine", data),
+            service: Arc::new(service),
+            tile: TileNumber {
+                level: 3,
+                x: 4,
+                y: 5,
+            },
+        };
+        // As a thread leaves it when the window has wanted the tile once more in the meantime.
+        let downloads = Downloads::new();
+        let this = (asked.layer, asked.tile);
+        downloads.shared.lock().waiting.push(this);
+        downloads.shared.lock().wanted.push(asked.clone());
+        let arrived = Arrived {
+            asked: asked.clone(),
+            result: Ok(None),
+        };
+        downloads.sender.send(arrived).unwrap();
+        assert!(downloads.shared.lock().take().is_none());
+        assert!(downloads.next().is_some());
+        assert!(downloads.shared.lock().take().is_none());
+
+        downloads.shared.lock().wanted.push(asked);
+        assert!(downloads.shared.lock().take().is_some());
+    }
+}

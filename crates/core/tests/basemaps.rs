@@ -393,10 +393,12 @@ fn a_coordinate_system_says_what_it_is_made_for() {
     close(3857, [-half, -half, half, half], 12_000.0);
     close(32631, [166_021.44, 0.0, 833_978.56, 9_329_005.18], 0.01);
     close(4326, [-180.0, -90.0, 180.0, 90.0], 1e-9);
-    // It reaches over the 180th meridian.
-    let pacific = Crs::from_epsg(3832).unwrap().extent().unwrap();
-    assert!(
-        pacific.width() > 1e7 && pacific.width() < 2.0 * half,
-        "{pacific:?}"
-    );
+    // It reaches over the 180th meridian. The numbers are those of pyproj, for points as many as here.
+    let pacific = [
+        -5_711_803.073,
+        -8_362_698.549,
+        15_807_367.693,
+        10_023_392.492,
+    ];
+    close(3832, pacific, 0.01);
 }

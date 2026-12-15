@@ -928,6 +928,12 @@ mod tests {
         let (mut part, pictures) = placed(&finer);
         let (drawn, _) = check(&mut part, &pictures);
         assert!(drawn > 50 && drawn < places, "{drawn} of {places}");
+
+        // With the one in the middle there too, they are not needed, also while another one is missing.
+        let all_but_one = needed[..needed.len() - 1].iter().chain(&finer);
+        let (mut most, pictures) = placed(&all_but_one.copied().collect::<Vec<_>>());
+        let (drawn, _) = check(&mut most, &pictures);
+        assert!(drawn > places / 2 && drawn < places, "{drawn} of {places}");
     }
 
     #[test]
