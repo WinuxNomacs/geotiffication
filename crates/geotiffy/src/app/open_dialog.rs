@@ -145,7 +145,8 @@ mod tests {
         }
         let message = ask(rfd::FileDialog::new(), "Open files", &Folders::default()).unwrap_err();
         assert!(message.contains("no file dialog"), "{message}");
-        let message = ask_where_to_save(rfd::FileDialog::new()).unwrap_err();
+        let message =
+            ask_where_to_save(rfd::FileDialog::new(), "Save as", &Folders::default()).unwrap_err();
         assert!(message.contains("no file dialog"), "{message}");
     }
 }
