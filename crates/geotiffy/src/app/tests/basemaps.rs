@@ -439,3 +439,21 @@ fn a_basemap_is_drawn_at_its_place_between_the_rasters() {
     click(&mut window, "Move up");
     assert_eq!(drawn(&mut window), [false, true]);
 }
+
+#[test]
+fn messages_do_not_cover_the_credit_of_a_basemap() {
+    let (_folder, path) = file(|path| test_files::write(path, "ZSTD"));
+    let server = TileServer::of_tiles();
+    let mut window = open(&[&path]);
+    serve(&mut window, &server);
+    let credit = "Pictures by a town with a long name and many helpers. ".repeat(4);
+    app(&mut window).basemaps.listed[0].credit = credit.clone();
+    app(&mut window).messages.push("Saved the map.".repeat(20));
+    add(&mut window, "OpenStreetMap");
+    window.run_steps(3);
+    let credit = window.get_by_label(&credit).rect();
+    let message = window.get_by_label_contains("Saved the map.").rect();
+    // Beside each other there is no room.
+    assert!(credit.left() < message.right());
+    assert!(message.bottom() < credit.top(), "{message:?} {credit:?}");
+}

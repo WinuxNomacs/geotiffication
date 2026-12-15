@@ -65,8 +65,9 @@ impl App {
             self.waiting.extend(chosen);
         }
         self.show_tools(&context, window, frame);
-        self.show_credits(&context, window);
-        self.show_messages(&context, window);
+        let credits = self.show_credits(&context, window);
+        let above = window.with_max_y(window.bottom() - credits);
+        self.show_messages(&context, above);
         if context.input(|input| !input.raw.hovered_files.is_empty()) {
             let stroke = egui::Stroke::new(4.0, ui.visuals().selection.stroke.color);
             let painter = context.layer_painter(egui::LayerId::new(

@@ -699,8 +699,9 @@ impl App {
         }
     }
 
-    /// The credit of each service that is shown, always in sight, as the services ask for.
-    pub(super) fn show_credits(&self, context: &egui::Context, window: Rect) {
+    /// The credit of each service that is shown, always in sight, as the services ask for. Returns how much of the lower
+    /// side of the window must be left to it.
+    pub(super) fn show_credits(&self, context: &egui::Context, window: Rect) -> f32 {
         let mut credits: Vec<(&str, Option<&str>)> = Vec::new();
         for layer in self.map.layers() {
             let LayerData::Basemap(basemap) = &layer.data else {
@@ -715,9 +716,9 @@ impl App {
             }
         }
         if credits.is_empty() {
-            return;
+            return 0.0;
         }
-        egui::Area::new(Id::unique("credits"))
+        let area = egui::Area::new(Id::unique("credits"))
             .fixed_pos(window.right_bottom() - vec2(4.0, 4.0))
             .pivot(egui::Align2::RIGHT_BOTTOM)
             .show(context, |ui| {
@@ -736,6 +737,7 @@ impl App {
                         }
                     });
             });
+        area.response.rect.height() + 4.0
     }
 }
 
