@@ -91,10 +91,16 @@ impl TileServer {
                 let (answer, kept, at_once, most) =
                     (answer.clone(), kept.clone(), at_once.clone(), most.clone());
                 thread::spawn(move || {
-                    let now = at_once.fetch_add(1, Ordering::SeqCst) + 1;
-                    most.fetch_max(now, Ordering::SeqCst);
-                    serve(stream, &*answer, &kept);
-                    at_once.fetch_sub(1, Ordering::SeqCst);
+                    let counted = |request: &Request| {
+                        let now = at_once.fetch_add(1, Ordering::SeqCst) + 1;
+                        most.fetch_max(now, Ordering::SeqCst);
+                        let reply = answer(request);
+                        thread::sleep(reply.delay);
+                        // Before it is sent: whoever has it may ask for the next one at once.
+                        at_once.fetch_sub(1, Ordering::SeqCst);
+                        reply
+                    };
+                    serve(stream, &counted, &kept);
                 });
             }
         });
@@ -130,7 +136,7 @@ impl TileServer {
     }
 }
 
-fn serve(mut stream: TcpStream, answer: &Answer, kept: &Mutex<Vec<Request>>) {
+fn serve(mut stream: TcpStream, answer: &dyn Fn(&Request) -> Reply, kept: &Mutex<Vec<Request>>) {
     let mut head = Vec::new();
     let mut byte = [0; 1];
     while !head.ends_with(b"\r\n\r\n") && head.len() < 16 * 1024 {
@@ -151,7 +157,6 @@ fn serve(mut stream: TcpStream, answer: &Answer, kept: &Mutex<Vec<Request>>) {
     let request = Request { path, headers };
     kept.lock().unwrap().push(request.clone());
     let reply = answer(&request);
-    thread::sleep(reply.delay);
     let mut text = format!("HTTP/1.1 {} Test\r\nConnection: close\r\n", reply.status);
     if !matches!(reply.status, 204 | 304) {
         text += &format!("Content-Length: {}\r\n", reply.body.len());
