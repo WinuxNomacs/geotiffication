@@ -31,6 +31,13 @@ public static class Shot {
   // click. So everything is sent at once.
   public static void Click(IntPtr h, int x, int y) { var at = (IntPtr)((y << 16) | x);
     Move(h, x, y); PostMessage(h, 0x201, (IntPtr)1, at); PostMessage(h, 0x202, IntPtr.Zero, at); }
+  // With the left button down, in steps, so that the program sees the pointer move between frames.
+  public static void Drag(IntPtr h, int x0, int y0, int x1, int y1) {
+    Move(h, x0, y0); System.Threading.Thread.Sleep(50);
+    PostMessage(h, 0x201, (IntPtr)1, (IntPtr)((y0 << 16) | x0)); System.Threading.Thread.Sleep(50);
+    for (int i = 1; i <= 20; i++) { int x = x0 + (x1 - x0) * i / 20, y = y0 + (y1 - y0) * i / 20;
+      PostMessage(h, 0x200, (IntPtr)1, (IntPtr)((y << 16) | x)); System.Threading.Thread.Sleep(30); }
+    PostMessage(h, 0x202, IntPtr.Zero, (IntPtr)((y1 << 16) | x1)); }
   [DllImport("user32.dll")] static extern uint MapVirtualKey(uint key, uint kind);
   // Windows puts the character at the end of the queue, and the program looks for it right behind the key. So the key goes up later.
   public static void Key(IntPtr h, int key) { int scan = (int)MapVirtualKey((uint)key, 0) << 16;
