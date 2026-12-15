@@ -318,6 +318,18 @@ fn overviews_follow_the_pixels_as_gdal_would_work_them_out() {
         test_files::build_overviews(&path, "AVERAGE", factors, false);
         let mut editing = start(&path);
         edit(&mut editing, &set(placed(&ACROSS), &[250.0, 3.0, 77.0]));
+        // Values worked out from those around them, too.
+        let elsewhere = placed(&[(100.5, 500.5), (700.2, 450.0), (650.0, 880.0)]);
+        let change = Change::Smooth { radius: 3 };
+        let bands = Vec::new();
+        edit(
+            &mut editing,
+            &Edit {
+                spot: elsewhere,
+                bands,
+                change,
+            },
+        );
         save(&mut editing);
         // Those worked out from other overviews are rounded twice, by GDAL as well.
         assert_overviews_are_right(&path, "AVERAGE", factors, 1.0);
