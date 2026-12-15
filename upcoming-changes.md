@@ -8,7 +8,7 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Up next, up to the first release**
 
-1. Python SDK ([in work](#up-next-python-sdk): part 1, the trial, is done; part 2 is next)
+1. Python SDK ([in work](#up-next-python-sdk): parts 1 and 2, the trial and files and pixels, are done; part 3, the tools, is next)
 2. Packaging and first release (Windows, Linux)
 
 **Later**
@@ -298,6 +298,34 @@ with dsm.edit() as edit:
   Part 4 has to do the same for edits, whose temporary files belong to the first process.
 - **For the release phase:** what is built on a developer's machine, the program as well as the package, holds names of its folders and with them
   the name of the user. Release builds have to leave them out.
+
+### Results of the Python SDK, part 2
+
+- **What a script can do:** `open`, and then the description, `read`, `at` (the pixel at a place), `picture`, `save_picture` and `convert` (so far with a
+  coordinate system only); `write` for an array, and `create` for a file that is written in parts. The README has examples, which a test runs.
+- **Where it is:** `crates/core/src/pixels.rs` (`read_stored`, `read_data`, `NewRaster`), `crates/python/src` and `crates/python/geotiffy`. Tests:
+  `crates/core/tests/pixels.rs` and `crates/python/tests`.
+- **Rules chosen** (to be changed if the user disagrees):
+  - One band gives rows and columns; several, or all with `None`, give bands, rows and columns.
+  - Numbers have 32 bits when that holds them exactly, otherwise 64. Whole numbers of 2^53 or more are refused unless they are read raw.
+  - `like=` takes over the size, the position, the coordinate system and the value for no data. Names, units, scales and metadata are not, since the
+    new pixels may mean something else.
+  - The value for no data is NaN for fractions unless another is given, and none for whole numbers. Masked pixels without one are an error.
+  - A read above 4 GiB is refused, unless `limit` is raised.
+  - A coordinate system is an EPSG code, or anything with `to_json()` such as that of pyproj. A text never names a file or an address.
+- **A new file is as safe as any other result:** its pixels go to an unfinished file, are stored again as asked for, compared one by one, and only then
+  does the file get its name. On a full disk (tried on Linux, with two limits) the old file stays.
+- **Checked against rasterio:** 4 kinds of compression and all 3 layouts with 10 kinds of number, the Aukerman files pixel by pixel, 300 places,
+  colours, and coordinate systems from pyproj.
+- **Type hints** are checked by tests: the stub against the compiled module (`stubtest`), and a right and a wrong script with mypy.
+- **Found on the way and repaired:**
+  - PROJ takes 50 ms to read a coordinate system from its definition, and each new file needed it three times. One that is word for word the one of its
+    EPSG code is now looked up by the code (`registered` in `crs.rs`), for the program too. A small file takes 33 ms instead of 180.
+  - A forked process that let go of a file its parent was still writing could hang. It now leaves alone what is not its own.
+- **Measured on Windows** with 20,000 x 20,000 pixels of 32 bits (623 MB stored): written in parts and checked in 15.8 s, with 920 MB of
+  memory at most; read in parts in 6.7 s, or 4.7 s raw; read whole in 6.9 s. rasterio reads the parts in 4.4 s, and in 1.3 s with all threads.
+- **An idea for later:** reading with several threads, as rasterio can.
+- **The tests run on** Python 3.11, 3.12 and 3.14 on Linux, and 3.14 on Windows.
 
 ### What can go wrong (each gets a test that makes it happen)
 

@@ -45,6 +45,18 @@ impl PartialEq for Description {
     }
 }
 
+/// Says nothing: no name, no unit, and values that stand for themselves.
+impl Default for BandDescription {
+    fn default() -> Self {
+        BandDescription {
+            name: String::new(),
+            unit: String::new(),
+            scale: 1.0,
+            offset: 0.0,
+        }
+    }
+}
+
 impl PartialEq for BandDescription {
     fn eq(&self, other: &Self) -> bool {
         self.difference(other).is_none()

@@ -8,10 +8,10 @@ import warnings
 
 import numpy as np
 import pytest
+from conftest import names
 
 import geotiffy
 
-rasterio = pytest.importorskip("rasterio")
 pytestmark = pytest.mark.skipif(not hasattr(os, "fork"), reason="this system cannot fork")
 
 
@@ -19,9 +19,7 @@ pytestmark = pytest.mark.skipif(not hasattr(os, "fork"), reason="this system can
 def source(tmp_path):
     path = tmp_path / "source.tif"
     values = np.random.default_rng(1).random((1500, 1500), dtype="float32")
-    profile = {"width": 1500, "height": 1500, "count": 1, "dtype": "float32", "crs": "EPSG:32631"}
-    with rasterio.open(path, "w", driver="GTiff", transform=rasterio.transform.from_origin(500000, 4983000, 1, 1), **profile) as file:
-        file.write(values, 1)
+    geotiffy.write(path, values, crs=32631, bounds=(500000, 4981500, 501500, 4983000))
     return path
 
 
@@ -56,17 +54,17 @@ def in_forks(work, count=4, seconds=30):
 
 
 def test_a_fork_converts_after_its_parent_did(tmp_path, source):
-    geotiffy.open(source).convert(tmp_path / "parent.tif", epsg=4326)
+    geotiffy.open(source).convert(tmp_path / "parent.tif", crs=4326)
     expected = geotiffy.open(tmp_path / "parent.tif").read()
 
     def work(number):
         result = tmp_path / f"{number}.tif"
-        geotiffy.open(source).convert(result, epsg=4326)
+        geotiffy.open(source).convert(result, crs=4326)
         assert np.array_equal(geotiffy.open(result).read(), expected, equal_nan=True)
 
     assert in_forks(work) == [0, 0, 0, 0]
     # The parent still has its own threads.
-    geotiffy.open(source).convert(tmp_path / "after.tif", epsg=4326)
+    geotiffy.open(source).convert(tmp_path / "after.tif", crs=4326)
 
 
 def test_a_file_opened_before_a_fork_is_refused_in_it(source):
@@ -78,3 +76,22 @@ def test_a_file_opened_before_a_fork_is_refused_in_it(source):
 
     assert in_forks(work, count=1) == [0]
     assert raster.read().shape == (1500, 1500)
+
+
+def test_an_unfinished_file_is_left_to_the_process_that_began_it(tmp_path):
+    path = tmp_path / "new.tif"
+    ones = np.ones((600, 600), "uint8")
+    held = [geotiffy.create(path, dtype="uint8", width=600, height=600)]
+    held[0].write(ones)
+
+    def work(_):
+        with pytest.raises(geotiffy.Error, match="before this process was forked"):
+            held[0].write(ones)
+        held[0].give_up()
+        # Nothing else holds it: the copy ends here.
+        held.clear()
+
+    assert in_forks(work, count=2) == [0, 0]
+    held[0].finish()
+    assert np.array_equal(geotiffy.open(path).read(), ones)
+    assert names(tmp_path) == ["new.tif"]

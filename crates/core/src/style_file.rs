@@ -74,6 +74,19 @@ impl Raster {
         });
         Some(style)
     }
+
+    /// The style in a file, with its ranges found for this raster. Without a file: the one kept beside the raster, or else the
+    /// first look.
+    pub fn style(&self, file: Option<&Path>) -> Result<Style> {
+        let Some(file) = file else {
+            // Another style than the one that was saved would go unnoticed in a script.
+            return self.saved_style().unwrap_or_else(|| self.first_style());
+        };
+        self.find_ranges(&Style::load(file)?).map_err(|error| {
+            let (style, raster) = (file.display(), self.info().path.display());
+            error.context(format_args!("cannot use the style {style} for {raster}"))
+        })
+    }
 }
 
 fn read(file: &Path) -> Result<Style> {

@@ -4,7 +4,7 @@ View, edit and analyse GeoTIFF files, and read PNG, JPEG, ERDAS Imagine and ASCI
 automation, and an SDK for Rust and then Python, all on the same engine.
 
 **Status: early development.** There are no downloads yet. So far it can describe, measure, check,
-convert, edit, merge, draw and calculate with rasters from the command line, and show several on a map. The design and the order of work are in
+convert, edit, merge, draw and calculate with rasters from the command line, and show several on a map. A Python package is in work. The design and the order of work are in
 [upcoming-changes.md](upcoming-changes.md).
 
 ```
@@ -116,6 +116,48 @@ read the services added in the window.
   OpenStreetMap's tile usage policy asks.
 - A key in the address of a service is never written into a project or an error message. The settings do hold it, as it was typed.
 - When tiles are missing, the basemap's row in "Layers" says why, and "Try again" asks for them at once.
+
+## From Python
+
+The package `geotiffy` brings the same engine to scripts, for Python 3.11 and later. So far it describes, reads, draws, converts
+and writes files; the other tools follow. It is not on PyPI yet: after "Build it" below, `pip install ./crates/python` (or
+`uv pip install ./crates/python`) builds and installs it, along with numpy.
+
+```python
+import geotiffy
+import numpy as np
+
+with geotiffy.open("surface.tif") as surface, geotiffy.open("ground.tif") as ground:
+    print(surface.crs, surface.bounds, surface.bands[0].unit)
+    print(surface.at(13.4, 52.5, crs=4326).values)       # the values at a longitude and latitude
+
+    heights = surface.read() - ground.read()             # numpy arrays, with NaN where there is no data
+    geotiffy.write("height.tif", heights, like=surface)  # in the same place as the surface
+
+    part = surface.read(window=(0, 0, 512, 512))         # column, row, width, height
+    small = surface.read(size=(800, 600))                # samples of everything
+    surface.save_picture("surface.png", 2000)            # as it looks on the map
+    surface.convert("degrees.tif", crs=4326)
+```
+
+A file larger than the memory is read and written in parts:
+
+```python
+with geotiffy.open("surface.tif") as surface:
+    with geotiffy.create("feet.tif", dtype="float32", like=surface, units="ft") as feet:
+        for row in range(0, surface.height, 1024):
+            rows = min(1024, surface.height - row)
+            window = (0, row, surface.width, rows)
+            feet.write((surface.read(window=window) / 0.3048).astype("float32"), window=window)
+```
+
+- `read` applies the scale and offset of the file and gives NaN where there is no data. `raw=True` gives the numbers as they are
+  stored. More than 4 GiB at once is refused unless `limit` allows it.
+- A new file gets its name once all of its pixels were stored and checked. An error or Ctrl+C leaves nothing behind, and an existing
+  file is replaced only with `overwrite=True`.
+- What goes wrong is a `geotiffy.Error` that says why. `help(geotiffy)` describes everything, and editors know the types.
+- It works beside rasterio in one script, takes coordinate systems from pyproj, and lets threads share a file. A process made by
+  `multiprocessing` opens its files itself.
 
 ## Build it
 

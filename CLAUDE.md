@@ -23,6 +23,8 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt --all --check
 cargo deny check
 uv run --no-editable --project crates/python pytest crates/python    # builds the Python package, and tests it
+uv run --no-editable --project crates/python ruff check crates/python    # and: ruff format crates/python
+uv run --no-editable --project crates/python mypy --config-file crates/python/pyproject.toml crates/python/geotiffy
 ```
 
 The first build of each profile compiles GDAL and PROJ and takes minutes; later ones take seconds. Run it in the background or

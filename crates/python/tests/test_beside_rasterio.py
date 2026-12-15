@@ -67,7 +67,7 @@ for round in range(5):
     with rasterio.open(source) as theirs:
         assert np.array_equal(ours.read(), theirs.read(1))
         assert np.array_equal(ours.read(1, (100, 50, 64, 32)), theirs.read(1)[50:82, 100:164])
-    ours.convert(folder / f"{round}.tif", epsg=4326)
+    ours.convert(folder / f"{round}.tif", crs=4326)
     check(folder / f"{round}.tif")
 """,
     )
@@ -85,7 +85,7 @@ shared = geotiffy.open(source)
 def work(number):
     result = folder / f"{number}.tif"
     if number % 2:
-        geotiffy.open(source).convert(result, epsg=4326)
+        geotiffy.open(source).convert(result, crs=4326)
         check(result)
         assert np.array_equal(shared.read(), heights)
     else:
