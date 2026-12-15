@@ -424,15 +424,12 @@ fn the_kind_of_number_is_wide_enough_or_as_asked_for() {
 }
 
 #[test]
-fn numbers_that_cannot_be_computed_with_are_refused() {
+fn whole_numbers_too_large_to_compute_with_are_refused() {
     let (_folder, at) = folder();
-    let (large, complex) = (at("large.tif"), at("complex.tif"));
+    let large = at("large.tif");
     test_files::write_numbers(&large, (2, 1), &[1_i64, (1 << 53) + 1]);
     let error = refusal(&formula("A > 5"), &[&large], &Default::default());
     assert!(error.contains("2^53"), "{error}");
-    test_files::write_complex(&complex);
-    let error = refusal(&formula("A"), &[&complex], &Default::default());
-    assert!(error.contains("complex"), "{error}");
 }
 
 #[test]

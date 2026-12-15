@@ -15,8 +15,8 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 - [x] Planned with the user, and the way to save and to show edits tried on a large compressed file
 - [x] Part 1: edits, undo and saving in the engine, the description of a file, and the command `edit`
 - [x] Part 2: the panel "Edit", with values set inside outlines, undo, saving and unsaved changes
-- [ ] Review of all tests, asked by the user on 2026-12-14 before part 3: is each one useful and does it check what its name
-  says, and can the run and its waiting be shorter ([details](#review-of-the-tests))
+- [x] Review of all tests, asked by the user on 2026-12-14 before part 3: is each one useful and does it check what its name
+  says, and can the run and its waiting be shorter ([details](#review-of-the-tests), [results](#results-of-the-review-of-the-tests))
 - [ ] Part 3: filling, raising, smoothing and the brush
 
 **Then, up to the first release**
@@ -257,6 +257,30 @@ performance improvements to reduce test runtimes and wait times." Done before pa
   assertions could not fail, are merged or removed; each removal is named in the results with its reason.
 - Shorter waits: fixed numbers of frames and sleeps in the window tests become waits for a condition, and large synthetic files
   are made smaller where a smaller one checks the same, or are written once and shared.
+
+### Results of the review of the tests
+
+2026-12-14, branch `tests-review`:
+
+- **Time:** the whole run on Windows took 28.8 s and takes 21.6 s now (20 tests side by side, as nextest chooses), with the same cases.
+  Three tests that try many damaged or cut-short files, and the stops at every point of a computed result, took most of it: they now spread
+  their cases over all processors (`test_files::in_parallel`). Showing a file in another coordinate system converted 45,000 points one by
+  one (3.2 s); one call for all of them takes 0.28 s. The window tests wait for a condition everywhere; between frames they now sleep 15 ms
+  instead of 5, which leaves processors to the tests beside them (30 ms was no faster). Fewer tests at once (`-j 8`, `-j 12`) was slower.
+  In the Linux container all 551 pass in 12.3 s (not measured there before the review: a second checkout would build GDAL again).
+- **A test that did not check its name:** "a damaged block is an error where it is needed and kept elsewhere" used a file of one piece,
+  so nothing elsewhere could be kept. It uses a larger file now, edits a piece above the damage and saves it.
+- **Merged** (554 tests before, 551 now): the two tests of a file without data, overviews made without asking into the test that
+  replaces old ones, and a range and values that cannot be found. Removed: a calculation's check that a shown file is not replaced,
+  which the export's test makes, the complex numbers in "whole numbers too large to compute with are refused", which another test checks
+  with the place in the formula, and a line that moved a file nobody looked at afterwards.
+- **Checks added where a test looked at less than its name says:** where a chart docks (left, right, below, floating), that `convert
+  --bands 4,2` puts the bands in that order, and the width of what `--polygons` keeps.
+- **Window tests split by panel:** the 2,600 lines in `app/tests.rs` are now `tests/map.rs`, `styling.rs`, `exporting.rs`,
+  `analysing.rs` and `editing.rs`, with the helpers they share left in `tests.rs`.
+- **Left as they are, on purpose:** the lists of invalid inputs that each expect an error (each is a different input), the tests of
+  very large files in the window (overviews are made without asking only above 50 million pixels), and the test that stops a save
+  at every moment (its 10 s are spread over all processors already).
 
 ### Results of editing, part 1
 

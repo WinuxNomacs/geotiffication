@@ -83,7 +83,7 @@ fn saving_under_another_name_leaves_the_file_and_its_edits() {
 
 #[test]
 fn a_cloud_optimized_file_stays_one() {
-    for compression in ["DEFLATE", "LZW", "NONE", "ZSTD"] {
+    test_files::in_parallel(&["DEFLATE", "LZW", "NONE", "ZSTD"], |_, &compression| {
         let option = format!("COMPRESS={compression}");
         let (_folder, path) = folder_with(|path| write_colours(path, "COG", &[&option]));
         let before = saved(&path, 2);
@@ -103,7 +103,7 @@ fn a_cloud_optimized_file_stays_one() {
         assert!(editing.undo());
         save(&mut editing);
         assert!(saved(&path, 2) == before);
-    }
+    });
 }
 
 #[test]
@@ -239,80 +239,79 @@ fn stop_everywhere(mut run: impl FnMut(&mut dyn FnMut(f64) -> ControlFlow<()>) -
 
 #[test]
 fn stopping_at_any_moment_changes_nothing() {
-    for options in [&["TILED=YES"][..], &["COMPRESS=DEFLATE"]] {
-        let (folder, path) = folder_with(|path| write_colours(path, "GTiff", options));
-        test_files::build_overviews(&path, "AVERAGE", &[2, 4], true);
-        let files = names(folder.path());
-        let original = fs::read(&path).unwrap();
-        let mut editing = start(&path);
-        edit(&mut editing, &set(placed(&SQUARE), &[1.0]));
-        let before = unsaved(&editing, 1);
+    test_files::in_parallel(
+        &[&["TILED=YES"][..], &["COMPRESS=DEFLATE"]],
+        |_, &options| {
+            let (folder, path) = folder_with(|path| write_colours(path, "GTiff", options));
+            test_files::build_overviews(&path, "AVERAGE", &[2, 4], true);
+            let files = names(folder.path());
+            let original = fs::read(&path).unwrap();
+            let mut editing = start(&path);
+            edit(&mut editing, &set(placed(&SQUARE), &[1.0]));
+            let before = unsaved(&editing, 1);
 
-        // It has to look for a value that no pixel has first.
-        let across = remove(placed(&[(100.0, 100.0), (1000.0, 100.0), (900.0, 590.0)]));
-        let times = stop_everywhere(|on_progress| match editing.edit(&across, on_progress) {
-            Ok(_) => false,
-            Err(error) => {
-                assert!(error.is_cancelled(), "{error}");
-                assert!(unsaved(&editing, 1) == before && !editing.can_redo());
-                assert_eq!(editing.description().nodata, None);
-                true
-            }
-        });
-        assert!(times > 5, "{times}");
+            // It has to look for a value that no pixel has first.
+            let across = remove(placed(&[(100.0, 100.0), (1000.0, 100.0), (900.0, 590.0)]));
+            let times = stop_everywhere(|on_progress| match editing.edit(&across, on_progress) {
+                Ok(_) => false,
+                Err(error) => {
+                    assert!(error.is_cancelled(), "{error}");
+                    assert!(unsaved(&editing, 1) == before && !editing.can_redo());
+                    assert_eq!(editing.description().nodata, None);
+                    true
+                }
+            });
+            assert!(times > 5, "{times}");
 
-        let mut copy = None;
-        let times = stop_everywhere(|on_progress| match editing.prepare_save(on_progress) {
-            Ok(new) => {
-                copy = Some(new);
-                false
-            }
-            Err(error) => {
-                assert!(error.is_cancelled(), "{error}");
-                assert_eq!(names(folder.path()), files);
-                true
-            }
-        });
-        assert!(times > 3, "{times}");
-        // And also when all of it is done.
-        drop(copy);
-        assert_eq!(names(folder.path()), files);
-        assert!(fs::read(&path).unwrap() == original);
-
-        let result = folder.path().join("new.tif");
-        stop_everywhere(
-            |on_progress| match editing.save_as(&result, false, on_progress) {
-                Ok(()) => false,
+            let mut copy = None;
+            let times = stop_everywhere(|on_progress| match editing.prepare_save(on_progress) {
+                Ok(new) => {
+                    copy = Some(new);
+                    false
+                }
                 Err(error) => {
                     assert!(error.is_cancelled(), "{error}");
                     assert_eq!(names(folder.path()), files);
                     true
                 }
-            },
-        );
-        assert!(saved(&result, 1) == unsaved(&editing, 1));
-    }
+            });
+            assert!(times > 3, "{times}");
+            // And also when all of it is done.
+            drop(copy);
+            assert_eq!(names(folder.path()), files);
+            assert!(fs::read(&path).unwrap() == original);
+
+            let result = folder.path().join("new.tif");
+            stop_everywhere(
+                |on_progress| match editing.save_as(&result, false, on_progress) {
+                    Ok(()) => false,
+                    Err(error) => {
+                        assert!(error.is_cancelled(), "{error}");
+                        assert_eq!(names(folder.path()), files);
+                        true
+                    }
+                },
+            );
+            assert!(saved(&result, 1) == unsaved(&editing, 1));
+        },
+    );
 }
 
 #[test]
 fn a_damaged_block_is_an_error_where_it_is_needed_and_kept_elsewhere() {
-    // Strips of 8 lines, the spoiled ones after three quarters of the file.
-    let (folder, path) = folder_with(|path| test_files::write(path, "DEFLATE"));
+    // Edits change pieces of at least 512 pixels square. The spoiled blocks lie three quarters into the file, pieces below
+    // the top.
+    let (folder, path) = folder_with(|path| test_files::write_codes(path, 2000, 1500));
     test_files::damage_pixels(&path);
     let damaged = fs::read(&path).unwrap();
     let mut editing = start(&path);
     let error = failure(&mut editing, &set(Spot::Everywhere, &[1.0]));
     assert!(error.contains("sample.tif"), "{error}");
     assert!(!editing.can_undo());
+    // Pixels that are whole can be changed, and saved: the copy holds the same damage, which is no reason to refuse.
     let top = [(0.0, 0.0), (50.0, 0.0), (50.0, 5.0)];
-    let outcome = editing.edit(&set(placed(&top), &[1.0]), &mut go_on);
-    if outcome.is_ok() {
-        // The copy holds the same damage, which is no reason to refuse to save what is whole.
-        match editing.prepare_save(&mut go_on) {
-            Ok(copy) => drop(copy),
-            Err(error) => assert!(error.to_string().contains("sample.tif"), "{error}"),
-        }
-    }
+    edit(&mut editing, &set(placed(&top), &[1.0]));
+    drop(editing.prepare_save(&mut go_on).unwrap());
     assert!(fs::read(&path).unwrap() == damaged);
     assert_eq!(names(folder.path()), ["sample.tif"]);
 }

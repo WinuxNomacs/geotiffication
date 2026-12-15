@@ -379,13 +379,22 @@ fn convert_changes_the_area_grid_bands_and_numbers() {
     test_files::write_satellite(&bands);
     let about = info(&bands, "--bands 4,2");
     assert_eq!(about["bands"].as_array().unwrap().len(), 2);
+    // Band n holds 1000 n plus the column.
+    let stats = run(&["stats", "--json"], &result);
+    let stats: serde_json::Value = serde_json::from_str(&stdout(&stats)).unwrap();
+    assert_eq!(
+        (&stats["bands"][0]["lowest"], &stats["bands"][1]["lowest"]),
+        (&4000.0.into(), &2000.0.into())
+    );
 
     let square =
         r#"{"type": "Polygon", "coordinates": [[[3, 45], [3.01, 45], [3.01, 44.99], [3, 45]]]}"#;
     let file = folder.path().join("square.json");
     fs::write(&file, square).unwrap();
-    let output = convert(&path, &format!("--polygons {}", file.display()));
-    assert_eq!(output.status.code(), Some(0));
+    let about = info(&path, &format!("--polygons {}", file.display()));
+    // A hundredth of a degree of longitude at 45 degrees north is 787 m, in pixels of 10 m.
+    let width = about["width"].as_u64().unwrap();
+    assert!((75..=85).contains(&width), "{width}");
 
     for (options, code, reason) in [
         ("--quality 50", 2, "--compression jpeg"),

@@ -131,24 +131,30 @@ fn read_all(path: &Path) -> Result<(), String> {
 #[test]
 fn a_file_cut_short_is_an_error_and_never_read_as_if_whole() {
     let (folder, files) = samples(1);
-    let cut = folder.path().join("cut");
-    let result = folder.path().join("result.tif");
-    for file in files {
-        let format = Raster::open(&file).unwrap().info().format;
-        assert_eq!(read_all(&file), Ok(()), "{format}");
-        let whole = fs::read(&file).unwrap();
+    let mut cases = Vec::new();
+    for file in &files {
+        let format = Raster::open(file).unwrap().info().format;
+        assert_eq!(read_all(file), Ok(()), "{format}");
+        let whole = fs::read(file).unwrap();
         // The last bytes of some formats hold no pixels.
-        for part in (0..38).map(|part| whole.len() * part / 40) {
-            fs::write(&cut, &whole[..part]).unwrap();
-            let found = read_all(&cut);
-            assert!(found.is_err(), "{format}, {part} of {} bytes", whole.len());
-            if let Ok(raster) = Raster::open(&cut) {
-                let outcome = convert(&raster, &result, &Default::default(), &mut go_on);
-                assert!(outcome.is_err(), "{format}, {part} bytes");
-            }
-            assert!(!result.exists());
-        }
+        let parts = (0..38).map(|part| whole.len() * part / 40);
+        cases.extend(parts.map(|part| (format, file.extension().unwrap(), whole[..part].to_vec())));
     }
+    test_files::in_parallel(&cases, |thread, (format, ending, bytes)| {
+        let cut = folder
+            .path()
+            .join(format!("cut{thread}"))
+            .with_extension(ending);
+        let result = folder.path().join(format!("result{thread}.tif"));
+        fs::write(&cut, bytes).unwrap();
+        let found = read_all(&cut);
+        assert!(found.is_err(), "{format}, {} bytes", bytes.len());
+        if let Ok(raster) = Raster::open(&cut) {
+            let outcome = convert(&raster, &result, &Default::default(), &mut go_on);
+            assert!(outcome.is_err(), "{format}, {} bytes", bytes.len());
+        }
+        assert!(!result.exists());
+    });
 }
 
 /// Damage in the middle can make any size or offset in the file wrong. The test is that this ends, without a crash, and that
@@ -157,8 +163,6 @@ fn a_file_cut_short_is_an_error_and_never_read_as_if_whole() {
 fn damaged_files_do_not_crash() {
     let rounds: u32 = std::env::var("DAMAGE_ROUNDS").map_or(60, |rounds| rounds.parse().unwrap());
     let (folder, files) = samples(1);
-    let damaged = folder.path().join("damaged");
-    let result = folder.path().join("result.tif");
     let mut state = 1_u32;
     let mut random = move |below: usize| {
         state ^= state << 13;
@@ -166,9 +170,9 @@ fn damaged_files_do_not_crash() {
         state ^= state << 5;
         state as usize % below
     };
-    for file in files {
-        let whole = fs::read(&file).unwrap();
-        let mut noticed = 0;
+    let mut cases = Vec::new();
+    for (index, file) in files.iter().enumerate() {
+        let whole = fs::read(file).unwrap();
         for _ in 0..rounds {
             let mut bytes = whole.clone();
             for _ in 0..1 + random(4) {
@@ -181,17 +185,32 @@ fn damaged_files_do_not_crash() {
                     _ => bytes[place] ^ (1 << random(8)),
                 };
             }
-            fs::write(&damaged, &bytes).unwrap();
-            if let Err(damage) = read_all(&damaged) {
-                noticed += 1;
-                if let Ok(raster) = Raster::open(&damaged) {
-                    let outcome = convert(&raster, &result, &Default::default(), &mut go_on);
-                    assert!(outcome.is_err(), "{}: {damage}", file.display());
-                    assert!(!result.exists());
-                }
+            cases.push((index, bytes));
+        }
+    }
+    let noticed: Vec<_> = files
+        .iter()
+        .map(|_| std::sync::atomic::AtomicUsize::new(0))
+        .collect();
+    test_files::in_parallel(&cases, |thread, (index, bytes)| {
+        let file = &files[*index];
+        let damaged = folder
+            .path()
+            .join(format!("damaged{thread}"))
+            .with_extension(file.extension().unwrap());
+        let result = folder.path().join(format!("result{thread}.tif"));
+        fs::write(&damaged, bytes).unwrap();
+        if let Err(damage) = read_all(&damaged) {
+            noticed[*index].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if let Ok(raster) = Raster::open(&damaged) {
+                let outcome = convert(&raster, &result, &Default::default(), &mut go_on);
+                assert!(outcome.is_err(), "{}: {damage}", file.display());
+                assert!(!result.exists());
             }
         }
-        assert!(noticed > 0, "{}", file.display());
+    });
+    for (file, noticed) in files.iter().zip(noticed) {
+        assert!(noticed.into_inner() > 0, "{}", file.display());
     }
 }
 
