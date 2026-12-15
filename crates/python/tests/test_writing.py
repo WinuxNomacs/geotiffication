@@ -280,6 +280,7 @@ def test_options_that_contradict_each_other_are_refused(hills, tmp_path):
         ({"compression": "gzip"}, "choose none, lzw"),
         ({"layout": "piles"}, "choose tiles"),
         ({"crs": "somewhere"}, "EPSG"),
+        ({"crs": "EPSG:abc"}, "give its EPSG code"),
         ({"crs": 0}, "EPSG"),
     ]:
         with pytest.raises(ValueError, match=message):

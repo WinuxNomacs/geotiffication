@@ -70,6 +70,17 @@ impl<T: Send> Open<T> {
     }
 }
 
+impl<T> Drop for Open<T> {
+    /// What a forked process has is a copy. Closing it would wait for threads that only the first process has, and delete the
+    /// unfinished files that the first one is still writing. So it is left alone, and goes with the forked process.
+    fn drop(&mut self) {
+        if self.process != std::process::id() {
+            let inner = (self.inner.get_mut()).unwrap_or_else(std::sync::PoisonError::into_inner);
+            std::mem::forget(inner.take());
+        }
+    }
+}
+
 #[pymodule]
 mod _engine {
     use pyo3::prelude::*;
