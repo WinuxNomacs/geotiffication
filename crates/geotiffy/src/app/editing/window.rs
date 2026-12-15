@@ -287,7 +287,7 @@ impl App {
         let layers = self.map.layers().iter().map(|layer| layer.id());
         let is_meant = |layer: &LayerId| match leaving {
             Leaving::Remove(only) | Leaving::Reload(only) => *layer == only,
-            Leaving::Close => true,
+            Leaving::Close | Leaving::New | Leaving::OpenProject => true,
         };
         (layers.filter(is_meant))
             .filter(|layer| self.editing.is_at_risk(*layer))
@@ -302,16 +302,19 @@ impl App {
         }
     }
 
-    fn leave_at_once(&mut self, leaving: Leaving, context: &egui::Context) {
+    pub(in crate::app) fn leave_at_once(&mut self, leaving: Leaving, context: &egui::Context) {
         match leaving {
             Leaving::Remove(layer) => self.remove(layer),
             Leaving::Reload(layer) => {
                 self.give_up_edits(layer);
                 self.reload(layer, context);
             }
-            Leaving::Close => {
-                self.may_close = true;
-                context.send_viewport_cmd(ViewportCommand::Close);
+            // A project with changes is asked about first.
+            Leaving::Close | Leaving::New | Leaving::OpenProject => {
+                match self.project_has_changes() {
+                    true => self.project_question = Some(leaving),
+                    false => self.finish_leaving(leaving, context),
+                }
             }
         }
     }
@@ -336,9 +339,11 @@ impl App {
     /// Keeps the window open when closing it would lose edits, and asks what to do with them.
     pub(in crate::app) fn ask_before_leaving(&mut self, context: &egui::Context) {
         let is_closing = context.input(|input| input.viewport().close_requested());
-        if is_closing && !self.may_close && !self.at_risk(Leaving::Close).is_empty() {
+        let is_at_risk = !self.at_risk(Leaving::Close).is_empty() || self.project_has_changes();
+        if is_closing && !self.may_close && is_at_risk {
             context.send_viewport_cmd(ViewportCommand::CancelClose);
-            self.question = Some(Leaving::Close);
+            // Edits first, then the project.
+            self.leave(Leaving::Close, context);
         }
         let Some(leaving) = self.question else {
             return;
@@ -359,6 +364,8 @@ impl App {
                 "Reload without saving",
             ),
             Leaving::Close => ("", "Close without saving"),
+            Leaving::New => ("", "Empty the map without saving"),
+            Leaving::OpenProject => ("", "Open the project without saving"),
         };
         let text = match &names[..] {
             [name] => format!("The layer {name} has edits that are not saved.{doing}"),
@@ -405,7 +412,12 @@ impl App {
                 self.question = None;
                 self.leave_at_once(leaving, context);
             }
-            None if modal.should_close() => self.question = None,
+            None if modal.should_close() => {
+                self.question = None;
+                if leaving == Leaving::OpenProject {
+                    self.next_project = None;
+                }
+            }
             None => {}
         }
     }

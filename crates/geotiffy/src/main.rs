@@ -29,7 +29,7 @@ use geotiffy_core::{Joining, Raster};
 #[derive(Parser)]
 #[command(version = version(), args_conflicts_with_subcommands = true)]
 struct Arguments {
-    /// A file to open in the window
+    /// A file or a project to open in the window
     file: Option<PathBuf>,
     #[command(subcommand)]
     command: Option<Command>,
@@ -90,7 +90,7 @@ enum Command {
     },
     /// Draw a file as a PNG picture
     Picture(picture::Arguments),
-    /// Open a file in the window
+    /// Open a file or a project in the window
     View { file: PathBuf },
 }
 
@@ -146,7 +146,10 @@ fn main() -> ExitCode {
 
 /// Opens the window, unless the file is no good: that is reported in the terminal.
 fn view(file: PathBuf) -> Result<(), Box<dyn Error>> {
-    Raster::open(&file)?;
+    match geotiffy_core::Project::is_project(&file) {
+        true => _ = geotiffy_core::Project::load(&file)?,
+        false => _ = Raster::open(&file)?,
+    }
     app::run(Some(file))
 }
 

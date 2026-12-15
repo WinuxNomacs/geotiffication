@@ -8,7 +8,7 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Up next**
 
-1. Projects and settings ([design](#projects-and-settings)). In progress: part 2, projects in the window
+1. Projects and settings ([design](#projects-and-settings)). In progress: part 3, settings
 
 **Then, up to the first release**
 
@@ -27,6 +27,10 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Done**
 
+- Projects and settings, part 2 (2026-12-14): projects in the window, from a menu "File" that replaces "Open" and "Save picture",
+  layers whose file is missing, files on other computers, the questions before changes are lost, the title. Code in
+  `crates/geotiffy/src/app` (`projects.rs`, `canvas.rs`, `layers.rs`, `editing/window.rs`) and `crates/core/src/map.rs`, tests in
+  `crates/geotiffy/src/app/tests/projects.rs`, results [below](#results-of-projects-part-2).
 - Projects and settings, part 1 (2026-12-14): the project file and `geotiffy picture` of a project. Code in `crates/core/src/project.rs`
   (and `crs.rs` for reading a system without file or network access) and `crates/geotiffy/src/picture.rs`, tests beside the code, in
   `crates/core/tests/projects.rs` and `crates/geotiffy/tests/command_line.rs`, results [below](#results-of-projects-part-1).
@@ -254,6 +258,21 @@ Settings, kept by the window itself, with nothing to save:
   hidden layers, order, size of the picture, other computers, layers that a save could replace, `--style`), all noticed.
 - 572 tests pass on Windows (26 s) and in the Linux container (13 s). clippy and fmt are clean. No new dependency.
 - `geotiffy view` and a bare `geotiffy map.geotiffy` still take rasters only: the window learns projects in part 2.
+
+### Results of projects, part 2
+
+- 6 window tests. 15 deliberate mistakes, all noticed once two tests were added: ranges found again count as no change (and typed
+  ones do), and a loop in the title's test that never ended now fails with a message.
+- A test found a bug: closing the window when only the project had changed cancelled the close and asked nothing. Closing now asks
+  about edits first, then about the project.
+- A project's style that no longer suits its file shows the layer in its first look and says why, instead of quietly using the style
+  kept beside the file. The same holds for a reload.
+- The test of files on other computers uses `\\127.0.0.1\...`, which never leaves the machine. A first version used a `.invalid`
+  name, which sent one name lookup to the network.
+- 578 tests pass on Windows (25 s), 577 in the Linux container (13 s; the test of other computers is for Windows only). clippy and fmt
+  are clean.
+- Real window on Windows: the menu, "Save project", "New" and opening the project again, with the same layers, view and the title
+  "hills - geotiffy". In WSL the window stays open on Wayland and X11, with the menu "File".
 
 ### Parts
 

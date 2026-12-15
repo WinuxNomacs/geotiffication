@@ -35,12 +35,18 @@ geotiffy picture survey.geotiffy survey.png           # a project: its layers in
 
 ## The map
 
-Drop files on the window, or choose "Open" (Ctrl+O). Each becomes a layer, which can be moved, hidden, renamed
-and made see-through. Layers in other coordinate systems are placed where they belong.
+Drop files on the window, or choose "Open" in the menu "File" (Ctrl+O). Each becomes a layer, which can be moved, hidden,
+renamed and made see-through. Layers in other coordinate systems are placed where they belong.
+
+"Save project" in the same menu keeps the layers, their order, names and styles, the map's coordinate system and the view in one
+file (`map.geotiffy`), which opens in place of the map again, by "Open", a drop or a double-click (`geotiffy map.geotiffy`). Files in
+the project's folder are named relative to it, so the folder can be moved or sent. A layer whose file is missing keeps its place and
+style, and "Find the file" brings it back. The window asks before it opens files on other computers, and before changes to a project
+are lost. "New" empties the map.
 
 - Drag to move, turn the wheel to zoom. The arrow keys, `+`, `-` and Home (show everything) work too.
 - Click to see the values of every layer at that place. "Measure length" and "Measure area" measure on the curved earth, not on
-  the flat map. "Save picture" writes what the map shows to a PNG file.
+  the flat map. "Save picture" in the menu "File" writes what the map shows to a PNG file.
 - "Style" in the "..." menu of a layer opens a panel to choose how it looks: three bands in colour, one band in grey or in
   one of 15 colour ramps, or the palette of the file. The values at which the first and the last colour begin come from the
   whole file or from what the map shows, with or without outliers, or are typed in. Below each layer a legend shows what

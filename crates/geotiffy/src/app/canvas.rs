@@ -9,7 +9,7 @@ use geotiffy_core::LayerId;
 use super::measuring::{Kind, Measuring};
 use super::tiles::{Division, Seen};
 use super::view::View;
-use super::{ANALYSE, App, EDIT, EXPORT, background, measuring};
+use super::{ANALYSE, App, EDIT, EXPORT, Leaving, background, measuring};
 
 impl App {
     pub(super) fn show_map(&mut self, ui: &mut Ui, frame: Option<&eframe::Frame>) {
@@ -56,7 +56,11 @@ impl App {
         } else {
             self.reader.want(Vec::new());
         }
-        if self.map.layers().is_empty() && self.opening.is_none() && self.waiting.is_empty() {
+        let is_opening = self.opening.is_some()
+            || !self.waiting.is_empty()
+            || !self.project_layers.is_empty()
+            || self.loading_project.is_some();
+        if self.map.layers().is_empty() && !is_opening {
             show_hint(&context, window);
         }
         self.show_tools(&context, window, frame);
@@ -258,6 +262,61 @@ impl App {
             });
     }
 
+    fn show_file_menu(&mut self, ui: &mut Ui, frame: Option<&eframe::Frame>) {
+        let context = ui.ctx().clone();
+        let has_layers = !self.map.layers().is_empty();
+        let item = |ui: &mut Ui, text: &str, is_possible: bool, hint: &str| {
+            let clicked = (ui.add_enabled(is_possible, egui::Button::new(text)))
+                .on_hover_text(hint)
+                .clicked();
+            if clicked {
+                ui.close();
+            }
+            clicked
+        };
+        if item(
+            ui,
+            "Open",
+            self.asking.is_none(),
+            "Add files as layers, or open a project in place of the map (Ctrl+O)",
+        ) {
+            self.ask_for_files(&context, frame);
+        }
+        let can_save = has_layers && self.saving_project.is_none();
+        let hint = match &self.project {
+            Some(current) => format!("Save the map as {}", current.file.display()),
+            None => {
+                "Save the layers, their order and styles, and the view, as a file to open again"
+                    .into()
+            }
+        };
+        if item(ui, "Save project", can_save, &hint) {
+            self.save_project(false, None, &context, frame);
+        }
+        if item(
+            ui,
+            "Save project as",
+            can_save,
+            "Save the map as a new project",
+        ) {
+            self.save_project(true, None, &context, frame);
+        }
+        let can_empty = has_layers || self.project.is_some();
+        if item(ui, "New", can_empty, "Empty the map, to start again") {
+            self.leave(Leaving::New, &context);
+        }
+        ui.separator();
+        let can_save = self.view.is_some() && self.saving.is_none();
+        if item(
+            ui,
+            "Save picture",
+            can_save,
+            "Save what the map shows as a PNG file",
+        ) {
+            self.save_picture(&context, frame);
+        }
+    }
+
     fn show_buttons(&mut self, ui: &mut Ui, frame: Option<&eframe::Frame>) {
         let context = ui.ctx().clone();
         let button = |ui: &mut Ui, text: &str, is_possible: bool, hint: &str| {
@@ -265,14 +324,7 @@ impl App {
                 .on_hover_text(hint)
                 .clicked()
         };
-        if button(
-            ui,
-            "Open",
-            self.asking.is_none(),
-            "Add files as layers (Ctrl+O)",
-        ) {
-            self.ask_for_files(&context, frame);
-        }
+        ui.menu_button("File", |ui| self.show_file_menu(ui, frame));
         ui.separator();
         let all = self.everything();
         let hint = "Show every layer whole (Home)";
@@ -326,18 +378,14 @@ impl App {
                 self.stop_drawing_but(None);
             }
         }
-        ui.separator();
-        let can_save = self.view.is_some() && self.saving.is_none();
-        let hint = "Save what the map shows as a PNG file";
-        if button(ui, "Save picture", can_save, hint) {
-            self.save_picture(&context, frame);
-        }
         let is_writing = |saving: &super::Saving| saving.is_writing.load(Ordering::Relaxed);
         if self.moving.is_some()
             || self.saving.as_ref().is_some_and(is_writing)
             || self.exporting.making.writing.is_some()
             || self.analysing.computing.making.writing.is_some()
             || self.editing.is_saving()
+            || self.saving_project.is_some()
+            || self.loading_project.is_some()
         {
             ui.spinner();
         }
@@ -377,7 +425,8 @@ fn show_hint(context: &egui::Context, window: Rect) {
         .pivot(egui::Align2::CENTER_CENTER)
         .interactable(false)
         .show(context, |ui| {
-            let text = RichText::new("Drop raster files here, or choose Open").size(16.0);
+            let text = RichText::new("Drop raster files or a project here, or choose File, Open")
+                .size(16.0);
             egui::Frame::popup(ui.style())
                 .inner_margin(16.0)
                 .show(ui, |ui| ui.add(egui::Label::new(text).extend()));

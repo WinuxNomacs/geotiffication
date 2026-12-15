@@ -55,6 +55,13 @@ pub struct ProjectLayer {
     pub style: Style,
 }
 
+impl ProjectLayer {
+    /// The computer other than this one that its file lies on, if it does.
+    pub fn computer(&self) -> Option<String> {
+        computer(&self.file)
+    }
+}
+
 impl Project {
     /// Whether a file is a project, as the ending of its name says.
     pub fn is_project(file: &Path) -> bool {

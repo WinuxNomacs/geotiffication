@@ -98,8 +98,13 @@ pub fn open(file: &LayerFile, map: Option<&Crs>, style: Option<&Style>) -> Resul
     let (_in_use, raster) = file.open()?;
     let info = raster.info().clone();
     let mut style_problem = None;
-    let style = match style.filter(|style| style.check(&info).is_ok()) {
-        Some(style) => raster.find_ranges(style),
+    let style = match style.map(|style| (style, style.check(&info))) {
+        Some((style, Ok(()))) => raster.find_ranges(style),
+        // That of a project, or of a layer whose file has changed.
+        Some((_, Err(error))) => {
+            style_problem = Some(format!("its style does not suit the file: {error}"));
+            raster.first_style()
+        }
         None => match raster.saved_style() {
             Some(Ok(style)) => Ok(style),
             Some(Err(error)) => {

@@ -631,7 +631,7 @@ fn the_panel_says_before_saving_what_a_file_loses_by_it() {
 }
 
 /// Asks the window to close, as the system does. Returns the commands that it gives in that frame.
-fn ask_to_close(window: &mut Window) -> Vec<egui::ViewportCommand> {
+pub(super) fn ask_to_close(window: &mut Window) -> Vec<egui::ViewportCommand> {
     let input = window.input_mut();
     let viewport = input.viewports.entry(ViewportId::ROOT).or_default();
     viewport.events.push(ViewportEvent::Close);
@@ -641,7 +641,7 @@ fn ask_to_close(window: &mut Window) -> Vec<egui::ViewportCommand> {
     commands(window)
 }
 
-fn commands(window: &Window) -> Vec<egui::ViewportCommand> {
+pub(super) fn commands(window: &Window) -> Vec<egui::ViewportCommand> {
     let output = window.output().viewport_output.get(&ViewportId::ROOT);
     output.unwrap().commands.clone()
 }
