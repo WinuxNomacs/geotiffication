@@ -467,4 +467,8 @@ fn a_project_draws_a_basemap_under_its_rasters_only_from_a_service_this_computer
         note.contains("tiles of My tiles are missing: cannot download tile"),
         "{note}"
     );
+    assert!(
+        missing.credits.is_empty(),
+        "no tile shows, so none is credited"
+    );
 }

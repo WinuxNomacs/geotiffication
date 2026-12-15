@@ -229,14 +229,15 @@ impl Project {
                 }
                 Placed::Basemap(_, basemap) => {
                     let service = basemap.service();
-                    if !service.credit.is_empty() && !credits.contains(&service.credit) {
-                        credits.push(service.credit.clone());
-                    }
                     let Some(level) = basemap.level(area, width, height) else {
                         return Ok((None, None));
                     };
                     let needed = basemap.needed(area, width, height, level);
                     let (tiles, errors) = web.tiles(service, &needed);
+                    let is_new = !service.credit.is_empty() && !credits.contains(&service.credit);
+                    if is_new && !tiles.is_empty() {
+                        credits.push(service.credit.clone());
+                    }
                     if let Some(first) = errors.first() {
                         notes.push(format!(
                             "{} of the {} tiles of {} are missing: {first}",

@@ -100,7 +100,7 @@ OpenStreetMap, and Sentinel-2 cloudless by EOX, satellite pictures of 2025 that 
 of any other service that serves tiles by level, column and row (`https://tiles.example.com/{z}/{x}/{y}.png`) can be given too.
 So far `picture --basemap` draws them, and a project keeps them; the window gets them next.
 
-- Tiles come over HTTPS, so a service learns which area is looked at. Nothing is downloaded unless a basemap is asked for.
+- A service sees which area is looked at. Nothing is downloaded unless a basemap is asked for.
 - Each service asks for its credit (for OpenStreetMap, "© OpenStreetMap contributors") to be shown with its tiles. A picture carries
   it in its `Copyright` text, and `picture` reminds of it.
 - Tiles are kept on the disk while their service says they are fresh, up to 500 MB, in `%LOCALAPPDATA%\geotiffy\tiles` on Windows,

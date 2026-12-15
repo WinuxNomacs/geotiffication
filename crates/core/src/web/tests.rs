@@ -218,6 +218,15 @@ fn a_key_in_the_address_of_a_service_never_shows_in_an_error() {
 }
 
 #[test]
+fn a_system_without_certificates_is_named_as_the_reason() {
+    let error = rustls::Error::General("No CA certificates were loaded from the system".into());
+    assert_eq!(
+        reason(&ureq::Error::Rustls(error)),
+        "no CA certificates were found on this system, so the service cannot be trusted"
+    );
+}
+
+#[test]
 fn how_long_a_tile_is_kept_follows_what_its_service_says() {
     // In 1994, so that dates of that year lie ahead.
     let now = 784_000_000;

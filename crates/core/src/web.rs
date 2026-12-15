@@ -322,6 +322,12 @@ fn reason(error: &ureq::Error) -> String {
         ureq::Error::BodyExceedsLimit(_) => "the tile is larger than 2 MB".into(),
         ureq::Error::BadUri(_) => "its address cannot be read".into(),
         ureq::Error::Io(error) => printable(&error.to_string()),
+        // A bare Linux system or container. The verifier has no error of its own for it.
+        ureq::Error::Rustls(rustls::Error::General(text))
+            if text.contains("No CA certificates") =>
+        {
+            "no CA certificates were found on this system, so the service cannot be trusted".into()
+        }
         error => printable(&error.to_string()),
     }
 }

@@ -8,7 +8,7 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Up next**
 
-1. Basemap ([design](#basemap)). Planned with the user on 2026-12-15; next: part 1, core and command line
+1. Basemap ([design](#basemap)). Part 1, core and command line, is done; next: part 2, the window
 
 **Then, up to the first release**
 
@@ -26,6 +26,11 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Done**
 
+- Basemap, part 1 (2026-12-15): map tiles of OpenStreetMap, Sentinel-2 cloudless or a service given by its address, drawn in any
+  coordinate system, kept on the disk, in `picture --basemap` and in projects. Code in `crates/core/src` (`basemap.rs`, `web.rs`,
+  `tile_cache.rs`, `project.rs`, `map_picture.rs`) and `crates/geotiffy/src/picture.rs`, tests beside the code, in
+  `crates/core/tests/basemaps.rs`, `crates/core/tests/projects.rs` and `crates/geotiffy/tests/command_line.rs`, with the test server in
+  `crates/test-files/src/tile_server.rs`, results [below](#results-of-basemap-part-1).
 - Projects and settings, part 3 (2026-12-15): the window remembers its size and place, the panels, the folder of each file dialog
   and the files and projects opened last ("Recent" in the menu "File", and "Opened last:" on the empty map). `GEOTIFFY_SETTINGS`
   names another settings file. Code in `crates/geotiffy/src/app` (`settings.rs`, `open_dialog.rs`, `canvas.rs`), tests in
@@ -269,6 +274,25 @@ program is to be measured. The same library can serve the remote files phase lat
    with "Add this service", the URL filled in; nothing connects before the user adds it.)
 4. **Network in checks:** tests may start an HTTP server on 127.0.0.1 only, for caching, 429 replies, timeouts and bad tiles. The
    real-window checks may download a few dozen real tiles from the listed services, for the synthetic sample's area.
+
+### Results of basemap, part 1
+
+- 29 new tests. Tiles drawn in UTM are pixel for pixel those of `gdalwarp -r near -et 0`, and the bounds of tiles those of mercantile
+  1.2.1. 24 deliberate mistakes, all noticed once four tests were made stricter: three requests at once, a service matched by its name
+  alone, tile rows beyond 85 degrees, and a credit note for a service without a credit.
+- 611 tests pass on Windows (26 s), 610 in the Linux container (22 s). clippy, fmt and `cargo deny` are clean.
+- Real services, over the synthetic sample at 800 pixels: OpenStreetMap in 1.5 s and Sentinel-2 cloudless in 2.7 s, 24 tiles and 475 KB
+  together. Both show in the sample's round hole. The Linux program draws the same file, byte for byte.
+- The Linux program without any certificates showed two faults, now fixed: the reason was jargon, and tiles that did not show were
+  credited. It now says "no CA certificates were found on this system".
+- The network library and the rest of this part make the program 3.1 MB larger on Windows (71.9 to 75.0 MB). It is
+  79.0 MB on Linux, where it still needs only libc, libm and libgcc_s.
+- `cargo deny` now looks only at the systems geotiffy is built for, since a crate used only in browsers has a licence that is not on the
+  list.
+- Tiles are in `%LOCALAPPDATA%\geotiffy\tiles` and `~/.cache/geotiffy/tiles`, not in `cache` as planned. PNG tiles are decoded by the
+  `png` crate, JPEG tiles by GDAL.
+- A project with a basemap has version 2, which earlier builds refuse. One without stays version 1.
+- For part 2: `picture` leaves out a project's basemap from a service the user added, since it does not read the window's settings.
 
 ## Done: projects and settings
 
