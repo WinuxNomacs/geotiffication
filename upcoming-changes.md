@@ -20,9 +20,11 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
   - [x] What the file says about itself
   - [x] Saving, and the questions about unsaved edits
   - [x] README, the skill `check-window`, the real window on Windows
-  - [ ] The tests and the real window on Linux
-  - [ ] Deliberate mistakes, each noticed by a test
+  - [x] The tests and the real window on Linux: 549 tests pass, the window opens
+  - [ ] Deliberate mistakes, each noticed by a test: 43 of 79 went unnoticed at first; tests added, being tried again
   - [ ] Time and memory on a large file, results
+- [ ] Review of all tests, asked by the user on 2026-12-14 before part 3: is each one useful and does it check what its name
+  says, and can the run and its waiting be shorter ([details](#review-of-the-tests))
 - [ ] Part 3: filling, raising, smoothing and the brush
 
 **Then, up to the first release**
@@ -249,6 +251,17 @@ On 2026-12-14, with rasterio 1.5.2 (GDAL 3.12.2) and a file of 20,000 x 20,000 p
   without edits). Showing all of it took 3 s, and 0.13 s once the changed blocks had smaller copies.
 - To settle in part 1: averages of the whole view with edits were off in that trial. The narrow blocks at the right and lower edge are
   suspected. Check: zoomed out, unsaved edits must look as they do after saving.
+
+### Review of the tests
+
+Asked by the user on 2026-12-14: "review the tests for usefulness and ensure they are meaningful with purpose; along with
+performance improvements to reduce test runtimes and wait times." Done before part 3, on its own branch.
+
+- Measure first: the time of each test, and of the whole run, on Windows and in the Linux container.
+- Each test checks a behaviour or a failure mode that a user or a script would notice. Tests that repeat another, or whose
+  assertions could not fail, are merged or removed; each removal is named in the results with its reason.
+- Shorter waits: fixed numbers of frames and sleeps in the window tests become waits for a condition, and large synthetic files
+  are made smaller where a smaller one checks the same, or are written once and shared.
 
 ### Results of editing, part 1
 
