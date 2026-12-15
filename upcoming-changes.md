@@ -8,36 +8,32 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Up next**
 
-1. Editing with undo ([plan](#editing-with-undo)): parts 1 and 2 of three are done
-
-**In progress** (2026-12-14, kept current at every step)
-
-- [x] Planned with the user, and the way to save and to show edits tried on a large compressed file
-- [x] Part 1: edits, undo and saving in the engine, the description of a file, and the command `edit`
-- [x] Part 2: the panel "Edit", with values set inside outlines, undo, saving and unsaved changes
-- [x] Review of all tests, asked by the user on 2026-12-14 before part 3: is each one useful and does it check what its name
-  says, and can the run and its waiting be shorter ([details](#review-of-the-tests), [results](#results-of-the-review-of-the-tests))
-- [ ] Part 3: filling, raising, smoothing and the brush. Planned with the user (2026-12-14). Done: the engine (`retouch.rs`, `Spot::Stroke`) and the command `edit`, tested.
-  Next: time and memory on a large file, then the panel and the brush
+1. Projects and settings (to be planned with the user)
 
 **Then, up to the first release**
 
-2. Projects and settings
-3. Basemap
-4. Python SDK
-5. Packaging and first release (Windows, Linux)
+2. Basemap
+3. Python SDK
+4. Packaging and first release (Windows, Linux)
 
 **Later**
 
-6. macOS
-7. Vector layers: viewing
-8. Vector layers: editing and analysis
-9. Remote files (cloud-optimized GeoTIFF over HTTP)
-10. The raster features marked "Later"
-11. Background themes
+5. macOS
+6. Vector layers: viewing
+7. Vector layers: editing and analysis
+8. Remote files (cloud-optimized GeoTIFF over HTTP)
+9. The raster features marked "Later"
+10. Background themes
 
 **Done**
 
+- Editing with undo, part 3 (2026-12-14): filling from around, raising, multiplying and smoothing, in the panel "Edit" and the command
+  `edit`, and a brush on the map. Code in `crates/core/src` (`retouch.rs`, `repaint.rs`, `edit.rs`), `crates/geotiffy/src/edit.rs` and
+  `crates/geotiffy/src/app` (`editing.rs`, `editing/`, `canvas.rs`), tests beside them, in `crates/core/tests/editing/retouching.rs`,
+  `crates/geotiffy/tests/command_line.rs` and `crates/geotiffy/src/app/tests/editing.rs`, results
+  [below](#results-of-editing-part-3). With it, the phase is complete.
+- Review of all tests (2026-12-14), asked by the user before part 3: the run takes 22 s instead of 29, tests that repeated each other
+  are merged, and tests check what their names say. Results [below](#results-of-the-review-of-the-tests).
 - Editing with undo, part 2 (2026-12-14): the panel "Edit", one way for the map and every tool to open the file of a layer with
   its unsaved edits, and the questions before edits are lost. Code in `crates/geotiffy/src/app` (`files.rs`, `editing.rs`,
   `editing/`), tests in `crates/geotiffy/src/app/tests/editing.rs` and beside the code, results [below](#results-of-editing-part-2).
@@ -178,7 +174,7 @@ UI.
 - Upstream's CI config does not cover 64-bit ARM Linux, so treat it as untested.
 - GEOS is LGPL, and linking it statically affects the program's licence. Leave it out unless a feature needs it.
 
-## Editing with undo
+## Done: editing with undo
 
 **Goal:** change the pixels of a file and what it says about itself, see it at once, take it back, and save without risk to the
 original.
@@ -348,7 +344,7 @@ performance improvements to reduce test runtimes and wait times." Done before pa
 
 ### Results of editing, part 3
 
-2026-12-14 (filled in as the part goes on):
+2026-12-14:
 
 - Fill, raise, multiply and smooth read each piece with a margin, so results do not depend on where pieces begin: fills are those of
   `GDALFillNodata` on the same pixels made gaps, also across pieces, and smoothing is that worked out pixel by pixel. A bug that this
@@ -366,6 +362,14 @@ performance improvements to reduce test runtimes and wait times." Done before pa
   | `--everywhere --add 1` | 41 s | 628 MB |
   | `--everywhere --smooth 3` | 44 s | 629 MB |
   | `--everywhere --fill` (only gaps) | 28 s | 637 MB |
+- The window: "They are:" in the panel "Edit" offers "Set to a value", "Set to no data", "Filled from around them", "Raised or lowered",
+  "Multiplied" and "Smoothed", and "Change:" offers "A brush". While it is chosen the left button paints and the right or middle one
+  moves the map; another tool, or closing the panel, puts it down. Strokes made while an edit runs wait for it. A brush of 1 paints the
+  pixels its line passes through. Put wrong on purpose in 9 places of the window's code, the tests noticed all of them after one check
+  that could never matter was removed.
+- The real window on Windows: `check-window` paints a stroke with the brush (the map stays where it is) and fills a drawn square. A fill of
+  a large area shows a cross of straight seams, as `GDALFillNodata` does without its smoothing passes: "Smoothed" afterwards softens it.
+  On Linux the window opens and shows the file as on Windows; all 564 tests pass on Windows and in the Linux container.
 
 ### Results of editing, part 2
 
