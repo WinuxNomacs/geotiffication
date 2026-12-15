@@ -299,23 +299,19 @@ fn stopping_at_any_moment_changes_nothing() {
 
 #[test]
 fn a_damaged_block_is_an_error_where_it_is_needed_and_kept_elsewhere() {
-    // Strips of 8 lines, the spoiled ones after three quarters of the file.
-    let (folder, path) = folder_with(|path| test_files::write(path, "DEFLATE"));
+    // Edits change pieces of at least 512 pixels square. The spoiled blocks lie three quarters into the file, pieces below
+    // the top.
+    let (folder, path) = folder_with(|path| test_files::write_codes(path, 2000, 1500));
     test_files::damage_pixels(&path);
     let damaged = fs::read(&path).unwrap();
     let mut editing = start(&path);
     let error = failure(&mut editing, &set(Spot::Everywhere, &[1.0]));
     assert!(error.contains("sample.tif"), "{error}");
     assert!(!editing.can_undo());
+    // Pixels that are whole can be changed, and saved: the copy holds the same damage, which is no reason to refuse.
     let top = [(0.0, 0.0), (50.0, 0.0), (50.0, 5.0)];
-    let outcome = editing.edit(&set(placed(&top), &[1.0]), &mut go_on);
-    if outcome.is_ok() {
-        // The copy holds the same damage, which is no reason to refuse to save what is whole.
-        match editing.prepare_save(&mut go_on) {
-            Ok(copy) => drop(copy),
-            Err(error) => assert!(error.to_string().contains("sample.tif"), "{error}"),
-        }
-    }
+    edit(&mut editing, &set(placed(&top), &[1.0]));
+    drop(editing.prepare_save(&mut go_on).unwrap());
     assert!(fs::read(&path).unwrap() == damaged);
     assert_eq!(names(folder.path()), ["sample.tif"]);
 }
