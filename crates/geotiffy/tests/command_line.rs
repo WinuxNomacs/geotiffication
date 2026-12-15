@@ -1508,3 +1508,164 @@ fn a_disk_that_fills_up_while_editing_leaves_the_file_as_it_was() {
         assert!(fs::read(&path).unwrap() == original);
     }
 }
+
+/// Red, green, blue and opacity of a PNG.
+fn pixels(file: &Path) -> (usize, usize, Vec<u8>) {
+    let decoder = png::Decoder::new(std::io::BufReader::new(fs::File::open(file).unwrap()));
+    let mut reader = decoder.read_info().unwrap();
+    let mut rgba = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut rgba).unwrap();
+    assert_eq!(info.color_type, png::ColorType::Rgba);
+    (info.width as usize, info.height as usize, rgba)
+}
+
+#[test]
+fn picture_draws_a_basemap_under_a_file_from_tiles_it_downloads_once() {
+    use test_files::tile_server::TileServer;
+
+    let (folder, path) = sample("sample.tif");
+    let holes: Vec<(usize, usize)> = (10..20)
+        .flat_map(|y| (30..40).map(move |x| (x, y)))
+        .collect();
+    test_files::make_holes(&path, &holes);
+    let at = |name: &str| folder.path().join(name);
+    let server = TileServer::of_tiles();
+    let draw = |result: &str, more: &[&str]| {
+        let output = geotiffy()
+            .env("GEOTIFFY_SETTINGS", at("settings.ron"))
+            .arg("picture")
+            .arg(&path)
+            .arg(at(result))
+            .args(more)
+            .output()
+            .unwrap();
+        let errors = String::from_utf8_lossy(&output.stderr).into_owned();
+        (output.status.code(), errors)
+    };
+    assert_eq!(draw("plain.png", &[]), (Some(0), String::new()));
+    let url = server.url();
+    assert_eq!(
+        draw("tiles.png", &["--basemap", &url]),
+        (Some(0), String::new())
+    );
+    let (width, height, plain) = pixels(&at("plain.png"));
+    let (_, _, tiles) = pixels(&at("tiles.png"));
+    assert_eq!((width, height), (300, 200));
+    for (at, (plain, tiles)) in plain.chunks(4).zip(tiles.chunks(4)).enumerate() {
+        let (x, y) = (at % width, at / width);
+        match holes.contains(&(x, y)) {
+            true => assert_eq!((plain[3], tiles[3]), (0, 255), "{x}, {y}"),
+            false => assert_eq!(plain, tiles, "{x}, {y}"),
+        }
+    }
+    // The tiles are kept beside the settings, and a second picture takes them from there.
+    let asked = server.requests().len();
+    assert!(asked > 0);
+    assert!(at("cache").join("tiles").is_dir());
+    assert_eq!(
+        draw("again.png", &["--basemap", &url]),
+        (Some(0), String::new())
+    );
+    assert_eq!(server.requests().len(), asked);
+    assert_eq!(
+        fs::read(at("again.png")).unwrap(),
+        fs::read(at("tiles.png")).unwrap()
+    );
+
+    let (code, errors) = draw("no.png", &["--basemap", "esri"]);
+    assert_eq!(code, Some(1));
+    assert!(
+        errors.contains("there is no basemap esri: choose openstreetmap or sentinel-2-cloudless"),
+        "{errors}"
+    );
+    let (code, errors) = draw(
+        "no.png",
+        &["--basemap", "ftp://example.org/{z}/{x}/{y}.png"],
+    );
+    assert_eq!(code, Some(1));
+    assert!(
+        errors.contains("starts with https:// or http://"),
+        "{errors}"
+    );
+    let unplaced = at("unplaced.tif");
+    test_files::write_half_hidden(&unplaced, Hiding::Mask);
+    let output = geotiffy()
+        .env("GEOTIFFY_SETTINGS", at("settings.ron"))
+        .args([
+            "picture",
+            unplaced.to_str().unwrap(),
+            at("no.png").to_str().unwrap(),
+            "--basemap",
+            &url,
+        ])
+        .output()
+        .unwrap();
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        errors.contains("unplaced.tif: it has no coordinate system"),
+        "{errors}"
+    );
+    assert!(!at("no.png").exists());
+}
+
+#[test]
+fn picture_of_a_project_leaves_out_a_service_it_names_but_draws_one_it_is_given() {
+    use test_files::tile_server::TileServer;
+
+    let (folder, path) = sample("sample.tif");
+    let at = |name: &str| folder.path().join(name);
+    let server = TileServer::of_tiles();
+    // The view is wider than the file, so that the basemap shows beside it.
+    let project = json!({
+        "geotiffy_project": 2,
+        "crs": {"name": "WGS 84 / UTM zone 31N", "epsg": 32631},
+        "view": {"west": 499_000.0, "south": 4_980_000.0, "east": 504_000.0, "north": 4_984_000.0},
+        "layers": [
+            {"file": path.file_name().unwrap().to_str().unwrap(), "name": "Sample", "shown": true, "opacity": 1.0,
+             "style": {"geotiffy_style": 1, "show": {"relief": {"band": 1, "light": {"direction": 315, "height": 45, "exaggeration": 1}}}}},
+            {"name": "Mine", "shown": true, "opacity": 1.0,
+             "basemap": {"name": "Mine", "address": server.url(), "finest_level": 18, "credit": "© mine"}},
+        ],
+    });
+    let file = at("map.geotiffy");
+    fs::write(&file, project.to_string()).unwrap();
+    let output = geotiffy()
+        .env("GEOTIFFY_SETTINGS", at("settings.ron"))
+        .args([
+            "picture",
+            file.to_str().unwrap(),
+            at("map.png").to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{errors}");
+    assert!(
+        errors.contains("note: the basemap Mine is left out: it is a service that a user added"),
+        "{errors}"
+    );
+    assert!(
+        server.requests().is_empty(),
+        "a project alone never connects"
+    );
+    let (_, _, alone) = pixels(&at("map.png"));
+    assert_eq!(alone[3], 0, "the top left corner lies beside the file");
+
+    let output = geotiffy()
+        .env("GEOTIFFY_SETTINGS", at("settings.ron"))
+        .args([
+            "picture",
+            file.to_str().unwrap(),
+            at("under.png").to_str().unwrap(),
+            "--basemap",
+            &server.url(),
+        ])
+        .output()
+        .unwrap();
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{errors}");
+    assert!(!server.requests().is_empty());
+    let (_, _, under) = pixels(&at("under.png"));
+    assert_eq!(under[3], 255, "the basemap given shows beside the file");
+}

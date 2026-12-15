@@ -178,6 +178,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_picture_of_map_tiles_carries_the_credits_of_their_services() {
+        let picture = Picture {
+            width: 2,
+            height: 1,
+            rgba: vec![255; 8],
+        };
+        let credits = [
+            "© OpenStreetMap contributors".to_owned(),
+            "© mine".to_owned(),
+        ];
+        let mut written = Vec::new();
+        picture.write_png(&mut written, &credits).unwrap();
+        let decoder = png::Decoder::new(io::Cursor::new(&written));
+        let reader = decoder.read_info().unwrap();
+        let texts: Vec<(String, String)> = (reader.info().utf8_text.iter())
+            .map(|chunk| (chunk.keyword.clone(), chunk.get_text().unwrap()))
+            .collect();
+        let expected = (
+            "Copyright".to_owned(),
+            "© OpenStreetMap contributors; © mine".to_owned(),
+        );
+        assert_eq!(texts, [expected]);
+        let mut plain = Vec::new();
+        picture.write_png(&mut plain, &[]).unwrap();
+        let decoder = png::Decoder::new(io::Cursor::new(&plain));
+        assert!(decoder.read_info().unwrap().info().utf8_text.is_empty());
+    }
+
+    #[test]
     fn layers_are_mixed_by_their_opacity() {
         let mix = |below: [u8; 4], above: [u8; 4], opacity: f32| {
             let mut below = below;

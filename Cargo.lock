@@ -1553,6 +1553,7 @@ dependencies = [
  "geotiffy-core",
  "libc",
  "log",
+ "png",
  "rfd",
  "serde",
  "serde_json",
