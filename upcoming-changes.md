@@ -8,7 +8,7 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Up next**
 
-1. Projects and settings (to be planned with the user)
+1. Projects and settings (being planned with the user: [design](#projects-and-settings))
 
 **Then, up to the first release**
 
@@ -173,6 +173,68 @@ UI.
   distribution version to choose.
 - Upstream's CI config does not cover 64-bit ARM Linux, so treat it as untested.
 - GEOS is LGPL, and linking it statically affects the program's licence. Leave it out unless a feature needs it.
+
+## Projects and settings
+
+In the first plan (2026-12-12): "Layers, order, styles and view in one file; recent files and remembered settings." Planned with
+the user from 2026-12-14.
+
+### What there is now
+
+- Nothing is remembered between runs: the window opens at 1200 x 800, the panels in their first places, and the file dialogs
+  start wherever the system wants.
+- A style can be kept beside its raster (`hills.tif.style.json`, `style_file.rs`) or saved anywhere. The map opens a raster with
+  the style kept beside it, and finds its ranges again.
+- For each layer, the map holds its file, its name ("Rename" in its "..." menu in "Layers"), whether it is shown, its opacity and
+  its style. The map's coordinate system is set by the first layer, or chosen in the window "Coordinate system". The window holds
+  the view (centre and scale) and the place of each of its 7 panels.
+- The map's tools have "Open" (Ctrl+O) for rasters, and the window takes dropped files. Ctrl+S saves the edits of the layer in
+  "Edit".
+
+### Proposed design
+
+The project file, in the core library (`project.rs`), so that the command line and the SDK read it too:
+
+- JSON with a version number, as style files have. For each layer from the top: the file, the name, whether it is shown, the
+  opacity and the style. Also the map's coordinate system and the area the view shows (not its scale: the window can have
+  another size when it opens).
+- Files are named relative to the project when they can be (not on another drive), so a folder can be moved or sent with its
+  project.
+- A layer opened from a project takes the project's style, not the one kept beside its file. Ranges are found again, as for
+  style files.
+- A file that is missing or cannot be read stays in "Layers", marked, with "Find the file" in its "..." menu, and the rest
+  opens. Saving the project keeps it.
+- Unsaved edits are not part of a project: it names files, and saving it says so when a layer has unsaved edits.
+- A project is untrusted input: its size, the number of layers (1,000), the length of names and every number are bounded and
+  checked, and a wrong one is an error message that names the project. It names only files on this computer (remote files
+  come in a later phase, with their limits).
+
+In the window:
+
+- Opening a project replaces the map's layers, and asks first when edits or project changes would be lost, as closing the
+  window does now. A project dropped on the window opens too. The window's title shows the project's name.
+- Closing the window, or opening another project, asks to save a project that has changed. A map that was never saved as a
+  project never asks.
+
+On the command line:
+
+- `geotiffy hills.geotiffy` and `geotiffy view hills.geotiffy` open it in the window.
+- `geotiffy picture hills.geotiffy map.png` draws its shown layers with their styles, over the area of its view.
+
+Settings, kept by the window itself, with nothing to save:
+
+- The window's size and place, the panels' places and whether they are open, the last folder of each file dialog, and the
+  10 files and projects opened last.
+- Through eframe's own `persistence` feature, in the folder it chooses: `%APPDATA%\geotiffy\data` on Windows,
+  `~/.local/share/geotiffy` on Linux. It adds one crate, `ron` (checked 2026-12-14 on crates.io and GitHub: 0.12.3 of 2026-10-28,
+  three releases in 2026, commits this week, several regular contributors, MIT or Apache-2.0, needs only `serde`, `bitflags`
+  and `typeid`). Writing our own JSON file instead would also mean keeping the window's place ourselves, which eframe already
+  does, also when a screen has gone.
+- A damaged settings file means the first settings, never a failed start. The tests use settings in memory.
+
+### Open questions for the user
+
+Asked on 2026-12-14; answers recorded below when given.
 
 ## Done: editing with undo
 
