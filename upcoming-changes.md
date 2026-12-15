@@ -22,6 +22,11 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Done**
 
+- Files written at the same time no longer wait forever (2026-12-15, found by a test that hung): a fault in GDAL, repaired in our build
+  (`repair_threads` in `crates/gdal-src/build.rs`), test in `crates/core/tests/converting.rs`. All files that are being written share GDAL's
+  threads, and a finished job woke only one of those waiting. It showed when several conversions were stopped, or failed on damaged files, at the
+  same moment: the test of files cut short hung in 14 of 40 runs. It matters most for the Python SDK, where scripts run several conversions side by
+  side. GDAL's development branch has the fault too (seen on 2026-12-15).
 - Basemap, part 2 (2026-12-15): basemaps in the window, from "Add a basemap" in the "..." menu of the panel "Layers", with the user's own
   services, the credit on the map, and a question before a project connects to a service. Code in `crates/geotiffy/src/app` (`basemaps.rs`,
   `downloads.rs`) and `crates/core/src/basemap.rs`, tests beside the code and in `crates/geotiffy/src/app/tests/basemaps.rs`, results
@@ -979,7 +984,7 @@ Open points:
 
 - The pixels of a merge are not compared with the sources, also where nothing is resampled: only the blocks are read back. The
   checksum in each Deflate block finds what went wrong while writing.
-- Reporting the two faults to GDAL: not now (the user, 2026-12-14).
+- Reporting the two faults to GDAL: not now (the user, 2026-12-14). A third one, in its threads, was found on 2026-12-15 (see "Done").
 - A file with gaps that names no nodata value cannot be filled, and no command gives it one. That comes with editing.
 - ASCII grids: whole numbers of 2^31 or more are read as 32 bits, and text that is no number is read as 0.
 - Large PNG and JPEG files show slowly until their overviews are built.

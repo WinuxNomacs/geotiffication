@@ -44,6 +44,7 @@ fn main() {
 
     renew_png(&out, &gdal);
     repair_readers(&gdal);
+    repair_threads(&gdal);
 
     let system = required_env("CARGO_CFG_TARGET_OS");
     let msvc = required_env("CARGO_CFG_TARGET_ENV") == "msvc";
@@ -193,6 +194,20 @@ CPLErr HFABand::ReadBlockInfo()
 ",
             ),
         ],
+    );
+}
+
+/// All files that are being written share GDAL's threads, and a finished job woke only one of those waiting for a job. When that
+/// was another file than the one whose job it was, and no job followed, the right one waited forever. Now all of them look.
+fn repair_threads(gdal: &Path) {
+    change(
+        &gdal.join("port/cpl_worker_thread_pool.cpp"),
+        &[(
+            "    nPendingJobs--;
+    m_cv.notify_one();",
+            "    nPendingJobs--;
+    m_cv.notify_all();",
+        )],
     );
 }
 
