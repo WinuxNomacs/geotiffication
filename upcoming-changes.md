@@ -17,7 +17,7 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 - [x] Part 2: the panel "Edit", with values set inside outlines, undo, saving and unsaved changes
 - [x] Review of all tests, asked by the user on 2026-12-14 before part 3: is each one useful and does it check what its name
   says, and can the run and its waiting be shorter ([details](#review-of-the-tests), [results](#results-of-the-review-of-the-tests))
-- [ ] Part 3: filling, raising, smoothing and the brush. Planning: design written below, three questions asked (2026-12-14)
+- [ ] Part 3: filling, raising, smoothing and the brush. Planned with the user (2026-12-14); building the engine next
 
 **Then, up to the first release**
 
@@ -220,16 +220,23 @@ original.
 2. The window: the panel, outlines and polygons, undo and redo, saving, and the questions about unsaved changes.
 3. More edits, also in the command: filling (with `gaps.rs`), raising and lowering, smoothing. The brush, in the window only.
 
-**Part 3, proposed on 2026-12-14** (open questions in [Open decisions](#open-decisions)):
+**Part 3, decided by the user on 2026-12-14:**
+
+- Fill changes all the chosen pixels, from the data outside them, so that an object drawn around is gone. "Only pixels without data"
+  (`--only-gaps`) limits it to holes. With "Everything" only holes can be filled.
+- Raising, lowering and multiplying cut off results at the lowest or highest value the file can hold, and say how many.
+- The brush's size is in pixels of the file.
+
+**Part 3, proposed with the plan:**
 
 - **The panel "Edit", section "Pixels":** "They get" becomes "Change them", with: a value, no data, filled from around them,
   raised or lowered (a number added), multiplied, smoothed. "Change" (which pixels) gets "A brush".
 - **Fill** uses `gaps.rs`, as the command `fill` does: the mean of the nearest data in each of four quarters, the nearer counting more;
-  classes and palettes take the nearest value. The data comes from outside the chosen pixels, read with a margin, so the result does
-  not depend on where pieces begin. The distance is found by itself (far enough to reach the middle of the chosen pixels, at most
+  classes and palettes take the nearest value. The data comes from outside the chosen pixels (or from all pixels with data, with
+  "Only pixels without data"), read with a margin, so the result does not depend on where pieces begin. The distance is found by itself (far enough to reach the middle of the chosen pixels, at most
   1,000), or typed. Pixels with no data near enough stay as they were, and the panel says how many.
 - **Raise, lower, multiply** work on the values a click shows (scale and offset counted in). Pixels without data stay so. Whole numbers
-  are rounded. A result that lands on the nodata value gets the nearest value beside it, as overviews do, and the panel says so.
+  are rounded, and results the file cannot hold are cut off at its limits. A result that lands on the nodata value gets the nearest value beside it, as overviews do, and the panel says so.
 - **Smooth:** a weighted mean over a circle of a given radius in pixels (1 to 50), the weights a bell curve, as a blur in an image
   editor. Pixels without data neither change nor count. Pixels outside the chosen ones count but stay. Classes and palettes are refused:
   their values cannot be mixed (sieve is for them).
@@ -1217,8 +1224,6 @@ QGIS is GPL-2.0 and this program is MIT or Apache-2.0: follow its behaviour, but
 
 ## Open decisions
 
-- Editing, part 3 (asked 2026-12-14): what "fill from around" changes in the chosen pixels (all of them, or only those without data);
-  what raising or multiplying does with results the kind of number cannot hold; the unit of the brush's size.
 - What a "project" contains, beyond layers, order, styles and view (projects phase).
 - WebP, LZMA and JPEG XL compression, each of which needs one more library (after the first release: JPEG XL and WebP files
   are marked "Later" in the feature list).
