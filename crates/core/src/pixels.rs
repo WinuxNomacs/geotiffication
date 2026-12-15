@@ -44,6 +44,17 @@ impl Raster {
         width: usize,
         height: usize,
     ) -> Result<Stored> {
+        self.stored(bands, window, width, height)
+            .map_err(|error| self.cannot_read(error))
+    }
+
+    fn stored(
+        &self,
+        bands: &[usize],
+        window: Window,
+        width: usize,
+        height: usize,
+    ) -> Result<Stored> {
         let kinds: Vec<Numbers> = (bands.iter())
             .map(|&band| self.numbers_of(band))
             .collect::<Result<_>>()?;
@@ -74,6 +85,17 @@ impl Raster {
     /// Reads part of some bands, counted from 1, as what the pixels mean: the scale and offset of the band are applied, and
     /// those without data, or hidden by the file's mask or opacity band, are not a number. One band after the other.
     pub fn read_data(
+        &self,
+        bands: &[usize],
+        window: Window,
+        width: usize,
+        height: usize,
+    ) -> Result<Vec<f64>> {
+        self.data(bands, window, width, height)
+            .map_err(|error| self.cannot_read(error))
+    }
+
+    fn data(
         &self,
         bands: &[usize],
         window: Window,
@@ -115,6 +137,11 @@ impl Raster {
         Ok(data)
     }
 
+    fn cannot_read(&self, error: Error) -> Error {
+        let path = self.info().path.display();
+        about_making(error, format_args!("cannot read {path}"))
+    }
+
     /// The kind of number of a band, counted from 1.
     fn numbers_of(&self, band: usize) -> Result<Numbers> {
         let info = (band.checked_sub(1))
@@ -130,7 +157,7 @@ impl Raster {
             .and_then(|pixels| pixels.checked_mul(bands));
         if !values.is_some_and(|values| values > 0 && values <= MAX_PIXELS_PER_READ) {
             return Err(Error::new(format!(
-                "cannot read {width} x {height} pixels of {bands} bands at once"
+                "{width} x {height} pixels of {bands} bands cannot be read at once"
             )));
         }
         let info = self.info();

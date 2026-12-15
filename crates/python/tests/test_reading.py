@@ -206,6 +206,17 @@ def test_an_error_names_the_file_and_the_reason(tmp_path):
         geotiffy.open(text)
 
 
+def test_a_file_that_was_cut_off_is_an_error_and_not_wrong_pixels(hills, heights):
+    content = hills.read_bytes()
+    hills.write_bytes(content[: len(content) * 3 // 4])
+    raster = geotiffy.open(hills)
+    for raw in [False, True]:
+        with pytest.raises(geotiffy.Error, match="cannot read .*hills.tif: .*band 1"):
+            raster.read(raw=raw)
+    # What is whole can still be read.
+    assert np.array_equal(raster.read(window=(0, 0, 40, 40)), heights[:40, :40])
+
+
 def test_progress_is_told_and_an_error_in_it_stops_the_work(hills, tmp_path):
     told = []
     raster = geotiffy.open(hills)

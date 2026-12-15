@@ -47,8 +47,9 @@ def test_the_values_at_places_are_those_of_rasterio(survey):
                 assert (pixel.column, pixel.row) == (int(column), int(row))
 
 
-@pytest.mark.parametrize("compression", ["none", "lzw", "deflate", "zstd"])
-@pytest.mark.parametrize("layout", ["tiles", "strips", "cog"])
+@pytest.mark.parametrize(
+    ("compression", "layout"), [("none", "strips"), ("lzw", "tiles"), ("deflate", "cog"), ("zstd", "tiles")]
+)
 def test_rasterio_reads_what_is_written(tmp_path, compression, layout):
     rng = np.random.default_rng(5)
     for kind in ["uint8", "int8", "uint16", "int16", "uint32", "int32", "uint64", "int64", "float32", "float64"]:

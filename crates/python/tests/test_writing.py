@@ -1,4 +1,6 @@
 import os
+import subprocess
+import sys
 
 import numpy as np
 import pytest
@@ -225,6 +227,33 @@ def test_nothing_stays_of_a_file_that_is_given_up(tmp_path):
     assert len(names(tmp_path)) == 1
     del new
     assert names(tmp_path) == []
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="only Linux limits the size of files")
+def test_a_full_disk_is_an_error_and_leaves_the_old_file(tmp_path):
+    """The limit is met while the pixels are written, and then while the finished file is stored."""
+    script = """
+import resource, sys
+import numpy as np
+import geotiffy
+
+path, limit, compression = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+kinds = np.random.default_rng(1).integers(0, 4, (1500, 1500), "uint8")
+geotiffy.write(path, np.zeros((5, 5), "uint8"))
+resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
+try:
+    geotiffy.write(path, kinds, compression=compression, overwrite=True)
+except geotiffy.Error as error:
+    print(error)
+assert geotiffy.open(path).width == 5
+"""
+    for limit in [100_000, 1_500_000]:
+        command = [sys.executable, "-c", script, str(tmp_path / "new.tif"), str(limit), "none"]
+        done = subprocess.run(command, capture_output=True, text=True, timeout=60)
+        assert done.returncode == 0, done.stderr
+        assert done.stdout.startswith("cannot write") and done.stdout.count("\n") == 1, done.stdout
+        assert names(tmp_path) == ["new.tif"]
+        (tmp_path / "new.tif").unlink()
 
 
 def test_no_file_is_replaced_without_permission(hills, heights, tmp_path):

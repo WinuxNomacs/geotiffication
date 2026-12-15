@@ -1,6 +1,8 @@
 # What the compiled part offers to the Python code beside it. Scripts use `geotiffy` itself.
 from collections.abc import Callable
-from typing import Any
+from typing import Any, final
+
+__all__ = ["Error", "NewRaster", "Raster", "crs_from_epsg", "crs_from_json", "engine_version"]
 
 _Window = tuple[int, int, int, int]
 _Area = tuple[float, float, float, float]
@@ -11,6 +13,7 @@ _Progress = Callable[[float], object]
 class Error(Exception):
     """What went wrong, in words meant for people."""
 
+@final
 class Raster:
     def __new__(cls, path: str) -> Raster: ...
     def close(self) -> bool: ...
@@ -35,6 +38,7 @@ class Raster:
     ) -> bool: ...
     def convert(self, result: str, crs: str | None, overwrite: bool, progress: _Progress | None) -> None: ...
 
+@final
 class NewRaster:
     def __new__(cls, path: str, wanted: dict[str, Any]) -> NewRaster: ...
     def write(self, band: int, window: _Window, pixels: bytes) -> None: ...

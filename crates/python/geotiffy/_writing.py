@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 from collections.abc import Iterable, Mapping
 from types import TracebackType
-from typing import Any, Final, Literal, TypeAlias
+from typing import Any, Final, Literal, TypeAlias, TypedDict, Unpack
 
 import numpy as np
 import numpy.typing as npt
@@ -193,7 +193,30 @@ def create(
     return NewRaster(path, wanted, kind, progress)
 
 
-def write(path: Path, pixels: npt.ArrayLike, **options: Any) -> None:
+class Options(TypedDict, total=False):
+    """What `write` takes, apart from what the array says itself. See `create`."""
+
+    like: Raster | None
+    window: tuple[int, int, int, int] | None
+    crs: AnyCrs | None
+    bounds: tuple[float, float, float, float] | None
+    geotransform: tuple[float, float, float, float, float, float] | None
+    nodata: float | Unset | None
+    names: Iterable[str] | None
+    units: str | Iterable[str] | None
+    scale: float
+    offset: float
+    metadata: Mapping[str, str] | None
+    opacity: bool
+    compression: Compression
+    quality: int
+    tolerance: float | None
+    layout: Layout
+    overwrite: bool
+    progress: Progress | None
+
+
+def write(path: Path, pixels: npt.ArrayLike, **options: Unpack[Options]) -> None:
     """Saves an array as a GeoTIFF file.
 
         geotiffy.write("slope.tif", slope, like=dsm)
@@ -212,8 +235,8 @@ def write(path: Path, pixels: npt.ArrayLike, **options: Any) -> None:
         raise ValueError(
             f"an array of the shape {array.shape} looks as if its bands came last: use np.moveaxis(pixels, -1, 0)"
         )
-    shape = {"bands": bands[0] if bands else 1, "width": width, "height": height}
-    with create(path, dtype=array.dtype, **shape, **options) as new:
+    count = bands[0] if bands else 1
+    with create(path, dtype=array.dtype, bands=count, width=width, height=height, **options) as new:
         new.write(array)
 
 

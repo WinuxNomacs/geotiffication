@@ -2,6 +2,7 @@ use std::ffi::{CString, c_char};
 use std::{iter, ptr};
 
 use gdal::spatial_ref::{AxisMappingStrategy, CoordTransform, SpatialRef};
+use serde::Deserialize;
 
 use crate::engine;
 use crate::error::{Error, Result, printable};
@@ -33,6 +34,9 @@ impl Crs {
         let wrong = || Error::new("its coordinate system is not one that can be read");
         if !text.starts_with('{') {
             return Err(wrong());
+        }
+        if let Some(srs) = registered(text) {
+            return Ok(Crs::of(&srs));
         }
         let text = CString::new(text).map_err(|_| wrong())?;
         let limits = [c"ALLOW_NETWORK_ACCESS=NO", c"ALLOW_FILE_ACCESS=NO"];
@@ -77,10 +81,31 @@ impl Crs {
     }
 
     pub(crate) fn reference(&self) -> Result<SpatialRef> {
-        let mut reference = SpatialRef::from_definition(self.definition()?)?;
+        let definition = self.definition()?;
+        let mut reference = match registered(definition) {
+            Some(reference) => reference,
+            None => SpatialRef::from_definition(definition)?,
+        };
         reference.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
         Ok(reference)
     }
+}
+
+/// The system of the EPSG register, when it is defined in exactly these words. PROJ needs 50 ms to read a definition, and none
+/// for a code that it has met before.
+fn registered(definition: &str) -> Option<SpatialRef> {
+    #[derive(Deserialize)]
+    struct Named {
+        id: Id,
+    }
+    #[derive(Deserialize)]
+    struct Id {
+        authority: String,
+        code: u32,
+    }
+    let Named { id } = serde_json::from_str(definition).ok()?;
+    let srs = (id.authority == "EPSG").then(|| SpatialRef::from_epsg(id.code).ok())??;
+    (srs.to_projjson().ok()? == definition).then_some(srs)
 }
 
 impl Crs {
