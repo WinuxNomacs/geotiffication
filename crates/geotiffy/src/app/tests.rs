@@ -18,6 +18,7 @@ mod editing;
 mod exporting;
 mod map;
 mod projects;
+mod settings;
 mod styling;
 
 /// The app is made in the first frame, since its threads need the context of the window.

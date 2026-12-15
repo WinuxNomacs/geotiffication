@@ -1,5 +1,6 @@
 //! The map itself, with what lies on top of it.
 
+use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -61,7 +62,8 @@ impl App {
             || !self.project_layers.is_empty()
             || self.loading_project.is_some();
         if self.map.layers().is_empty() && !is_opening {
-            show_hint(&context, window);
+            let chosen = show_hint(&context, window, &self.recent);
+            self.waiting.extend(chosen);
         }
         self.show_tools(&context, window, frame);
         self.show_messages(&context, window);
@@ -282,6 +284,15 @@ impl App {
         ) {
             self.ask_for_files(&context, frame);
         }
+        let recent = self.recent.clone();
+        ui.add_enabled_ui(!recent.is_empty(), |ui| {
+            ui.menu_button("Recent", |ui| {
+                if let Some(file) = show_recent(ui, &recent) {
+                    self.waiting.push_back(file);
+                    ui.close();
+                }
+            });
+        });
         let can_save = has_layers && self.saving_project.is_none();
         let hint = match &self.project {
             Some(current) => format!("Save the map as {}", current.file.display()),
@@ -419,16 +430,44 @@ impl App {
     }
 }
 
-fn show_hint(context: &egui::Context, window: Rect) {
+/// What to do on an empty map, and the files opened last, to open one of them again. Returns the one chosen.
+fn show_hint(context: &egui::Context, window: Rect, recent: &[PathBuf]) -> Option<PathBuf> {
     egui::Area::new(Id::unique("hint"))
         .fixed_pos(window.center())
         .pivot(egui::Align2::CENTER_CENTER)
-        .interactable(false)
+        .interactable(!recent.is_empty())
         .show(context, |ui| {
             let text = RichText::new("Drop raster files or a project here, or choose File, Open")
                 .size(16.0);
             egui::Frame::popup(ui.style())
                 .inner_margin(16.0)
-                .show(ui, |ui| ui.add(egui::Label::new(text).extend()));
-        });
+                .show(ui, |ui| {
+                    ui.add(egui::Label::new(text).extend());
+                    if recent.is_empty() {
+                        return None;
+                    }
+                    ui.add_space(12.0);
+                    ui.weak("Opened last:");
+                    show_recent(ui, recent)
+                })
+                .inner
+        })
+        .inner
+}
+
+/// The files and projects opened last. Returns the one chosen.
+fn show_recent(ui: &mut Ui, recent: &[PathBuf]) -> Option<PathBuf> {
+    let mut chosen = None;
+    for file in recent {
+        let name = file.file_name().unwrap_or_default().to_string_lossy();
+        let button = egui::Button::new(name.as_ref()).frame(false);
+        if ui
+            .add(button)
+            .on_hover_text(file.display().to_string())
+            .clicked()
+        {
+            chosen = Some(file.clone());
+        }
+    }
+    chosen
 }

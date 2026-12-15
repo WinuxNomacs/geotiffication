@@ -1,18 +1,79 @@
-use std::path::PathBuf;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+
+/// The most dialogs whose folders are kept: far more than there are.
+const MOST_FOLDERS: usize = 50;
+
+/// The folder that each file dialog was last left in, by its title.
+#[derive(Clone, Default)]
+pub struct Folders(Arc<Mutex<BTreeMap<String, PathBuf>>>);
+
+impl Folders {
+    pub fn new(mut known: BTreeMap<String, PathBuf>) -> Self {
+        known.retain(|_, folder| folder.is_absolute());
+        Folders(Arc::new(Mutex::new(
+            known.into_iter().take(MOST_FOLDERS).collect(),
+        )))
+    }
+
+    pub fn known(&self) -> BTreeMap<String, PathBuf> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The dialog with its title, in the folder that the last one with this title was left in.
+    fn start(&self, dialog: rfd::FileDialog, title: &str) -> rfd::FileDialog {
+        let dialog = dialog.set_title(title);
+        match self.known().get(title) {
+            Some(folder) => dialog.set_directory(folder),
+            None => dialog,
+        }
+    }
+
+    fn remember(&self, title: &str, chosen: &Path) {
+        let Some(folder) = chosen.parent().filter(|folder| folder.is_absolute()) else {
+            return;
+        };
+        let mut known = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if known.len() < MOST_FOLDERS || known.contains_key(title) {
+            known.insert(title.to_owned(), folder.to_owned());
+        }
+    }
+}
 
 /// Asks for files with the dialog of the system. An empty list means that the user chose none. Blocks until the dialog
 /// is closed, so it has its own thread.
-pub fn ask(dialog: rfd::FileDialog) -> Result<Vec<PathBuf>, String> {
+pub fn ask(
+    dialog: rfd::FileDialog,
+    title: &str,
+    folders: &Folders,
+) -> Result<Vec<PathBuf>, String> {
+    let dialog = folders.start(dialog, title);
     let files = answer(|| dialog.pick_files(), "Drop files on the window instead.")?;
+    if let Some(file) = files.iter().flatten().next() {
+        folders.remember(title, file);
+    }
     Ok(files.unwrap_or_default())
 }
 
 /// Asks for the name of a new file. The dialog itself asks before it lets the user choose one that exists. Blocks too.
-pub fn ask_where_to_save(dialog: rfd::FileDialog) -> Result<Option<PathBuf>, String> {
-    answer(
+pub fn ask_where_to_save(
+    dialog: rfd::FileDialog,
+    title: &str,
+    folders: &Folders,
+) -> Result<Option<PathBuf>, String> {
+    let dialog = folders.start(dialog, title);
+    let file = answer(
         || dialog.save_file(),
         "It needs a desktop portal or the program zenity.",
-    )
+    )?;
+    if let Some(file) = &file {
+        folders.remember(title, file);
+    }
+    Ok(file)
 }
 
 fn answer<T>(ask: impl FnOnce() -> Option<T>, instead: &str) -> Result<Option<T>, String> {
@@ -82,9 +143,36 @@ mod tests {
             std::env::set_var("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nowhere");
             std::env::set_var("PATH", "/nowhere");
         }
-        let message = ask(rfd::FileDialog::new()).unwrap_err();
+        let message = ask(rfd::FileDialog::new(), "Open files", &Folders::default()).unwrap_err();
         assert!(message.contains("no file dialog"), "{message}");
         let message = ask_where_to_save(rfd::FileDialog::new()).unwrap_err();
         assert!(message.contains("no file dialog"), "{message}");
+    }
+}
+
+#[cfg(test)]
+mod folders {
+    use super::*;
+
+    #[test]
+    fn each_dialog_remembers_the_folder_of_the_file_chosen_last() {
+        let root = std::path::absolute("/maps").unwrap();
+        let folders = Folders::default();
+        folders.remember("Open files", &root.join("a").join("hills.tif"));
+        folders.remember("Save the project", &root.join("b.geotiffy"));
+        folders.remember("Open files", &root.join("c").join("lower.tif"));
+        folders.remember("Choose polygons", Path::new("fields.geojson"));
+        let known = folders.known();
+        assert_eq!(known.len(), 2);
+        assert_eq!(known["Open files"], root.join("c"));
+        assert_eq!(known["Save the project"], root);
+
+        let many = (0..MOST_FOLDERS + 5).map(|number| format!("dialog {number}"));
+        for title in many {
+            folders.remember(&title, &root.join("x.tif"));
+        }
+        assert_eq!(folders.known().len(), MOST_FOLDERS);
+        folders.remember("Open files", &root.join("d").join("x.tif"));
+        assert_eq!(folders.known()["Open files"], root.join("d"));
     }
 }

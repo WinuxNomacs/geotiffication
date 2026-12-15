@@ -38,6 +38,10 @@ pub struct Panel {
 }
 
 impl Panel {
+    pub fn name(&self) -> &'static str {
+        self.name
+    }
+
     pub fn new(name: &'static str) -> Self {
         Panel {
             name,
