@@ -1169,6 +1169,125 @@ fn edit_changes_pixels_and_what_a_file_says_about_itself() {
 }
 
 #[test]
+fn edit_fills_raises_multiplies_and_smooths_and_says_what_did_not_fit() {
+    let (folder, path) = sample("sample.tif");
+    let edit = |arguments: &[&str]| -> (Option<i32>, String, String) {
+        let output = (geotiffy().arg("edit").args(arguments).current_dir(&folder))
+            .output()
+            .unwrap();
+        let errors = String::from_utf8_lossy(&output.stderr).into_owned();
+        (output.status.code(), stdout(&output), errors)
+    };
+    let works = |arguments: &[&str]| -> String {
+        let (code, printed, errors) = edit(arguments);
+        assert_eq!((code, errors.as_str()), (Some(0), ""), "{arguments:?}");
+        printed
+    };
+    let pixel = |file: &str, x: usize, y: usize| {
+        test_files::overview(&folder.path().join(file), 1, 0)[y * 300 + x]
+    };
+    let before = |x, y| f64::from(test_files::value(x, y));
+
+    // The west half without data, then filled where data is near enough.
+    let west_half = [
+        (500_000.0, 4_983_000.0),
+        (501_500.0, 4_983_000.0),
+        (501_500.0, 4_981_000.0),
+        (500_000.0, 4_981_000.0),
+    ];
+    test_files::write_shapefile(&folder.path().join("zone.shp"), &[&west_half], Some(32631));
+    works(&[
+        "sample.tif",
+        "holes.tif",
+        "--polygons",
+        "zone.shp",
+        "--no-data",
+    ]);
+    let printed = works(&[
+        "holes.tif",
+        "--in-place",
+        "--everywhere",
+        "--fill",
+        "--distance",
+        "3",
+    ]);
+    let left = 200 * 147;
+    assert_eq!(
+        printed,
+        format!(
+            "60000 pixels filled\n{left} of them had no data near enough, and stay as they were\n"
+        )
+    );
+    assert_eq!(pixel("holes.tif", 146, 5), -9999.0);
+    assert!((pixel("holes.tif", 147, 5) - before(150, 5)).abs() < 1.0);
+
+    // An area of 3 by 2 pixels raised, multiplied and smoothed.
+    let area = "--area=500100,4982900,500130,4982920";
+    let printed = works(&["sample.tif", "raised.tif", area, "--add=-2.5"]);
+    assert_eq!(printed, "6 pixels with -2.5 added\n");
+    assert_eq!(pixel("raised.tif", 10, 8), before(10, 8) - 2.5);
+    let printed = works(&["sample.tif", "doubled.tif", area, "--multiply", "2"]);
+    assert_eq!(printed, "6 pixels multiplied by 2\n");
+    assert_eq!(pixel("doubled.tif", 11, 9), before(11, 9) * 2.0);
+    assert_eq!(pixel("doubled.tif", 13, 9), before(13, 9));
+    let printed = works(&["sample.tif", "filled.tif", area, "--fill"]);
+    assert_eq!(printed, "6 pixels filled\n");
+    let (code, _, errors) = edit(&["sample.tif", "gaps.tif", area, "--fill", "--only-gaps"]);
+    assert!(
+        code == Some(1) && errors.contains("no gaps to fill"),
+        "{errors}"
+    );
+    let printed = works(&[
+        "sample.tif",
+        "smooth.tif",
+        "--pixel",
+        "50,50",
+        "--smooth",
+        "2",
+    ]);
+    assert_eq!(printed, "1 pixel smoothed\n");
+    // The values rise evenly, so their mean is that of the middle.
+    assert!((pixel("smooth.tif", 50, 50) - before(50, 50)).abs() < 1e-3);
+
+    // What 8 bits cannot hold.
+    test_files::write_bytes(&path, (64, 64, 1), (0.0, 0.0), 1.0, |x, y, _| (x + y) as u8);
+    let printed = works(&["sample.tif", "--in-place", "--everywhere", "--add", "200"]);
+    // Those whose column and row add up to more than 55.
+    assert_eq!(
+        printed,
+        "4096 pixels with 200 added\n2500 values did not fit in the file and were cut off at its limits\n"
+    );
+
+    for (arguments, part) in [
+        (
+            &["sample.tif", "new.tif", "--everywhere", "--distance", "3"][..],
+            "--fill",
+        ),
+        (
+            &[
+                "sample.tif",
+                "new.tif",
+                "--everywhere",
+                "--fill",
+                "--add",
+                "1",
+            ],
+            "cannot be used with",
+        ),
+        (
+            &["sample.tif", "new.tif", "--everywhere", "--smooth", "51"],
+            "from 1 to 50",
+        ),
+    ] {
+        let (code, _, errors) = edit(arguments);
+        assert!(
+            code.is_some_and(|code| code > 0) && errors.contains(part),
+            "{arguments:?}: {errors}"
+        );
+    }
+}
+
+#[test]
 fn edit_says_what_is_wrong_and_what_is_lost() {
     let (folder, path) = sample("sample.tif");
     let original = fs::read(&path).unwrap();

@@ -41,12 +41,43 @@ struct Pixels {
         value_name = "VALUE",
         value_delimiter = ',',
         allow_hyphen_values = true,
-        conflicts_with = "no_data"
+        group = "change"
     )]
     value: Vec<f64>,
     /// The pixels lose their data
-    #[arg(long)]
+    #[arg(long, group = "change")]
     no_data: bool,
+    /// The pixels get values from the data around them, the nearer counting more. Classes get the nearest value
+    #[arg(long, group = "change")]
+    fill: bool,
+    /// How far from the pixels that data may lie, from 1 to 1000 pixels. By default far enough to reach their middle, or 100 with
+    /// --only-gaps
+    #[arg(long, value_name = "PIXELS", requires = "fill")]
+    distance: Option<usize>,
+    /// Fill only the pixels without data. With --everywhere it is always so
+    #[arg(long, requires = "fill")]
+    only_gaps: bool,
+    /// Added to what the pixels mean: one value for all bands, or one for each. Values that the file cannot hold are cut off
+    #[arg(
+        long,
+        value_name = "VALUE",
+        value_delimiter = ',',
+        allow_hyphen_values = true,
+        group = "change"
+    )]
+    add: Vec<f64>,
+    /// What the pixels mean is multiplied by this, as with --add
+    #[arg(
+        long,
+        value_name = "FACTOR",
+        value_delimiter = ',',
+        allow_hyphen_values = true,
+        group = "change"
+    )]
+    multiply: Vec<f64>,
+    /// Each pixel gets the mean of those with data at most this many pixels away, from 1 to 50, the nearer counting more
+    #[arg(long, value_name = "PIXELS", group = "change")]
+    smooth: Option<usize>,
     /// Change the pixels whose middle lies inside the polygons of this GeoJSON file or Shapefile
     #[arg(long, value_name = "FILE", group = "place")]
     polygons: Option<PathBuf>,
@@ -156,10 +187,21 @@ fn entry(text: &str) -> Result<(String, String), String> {
 
 impl Pixels {
     fn edit(&self) -> Result<Option<Edit>, Box<dyn Error>> {
-        let change = match (&self.value[..], self.no_data) {
-            ([], false) => None,
-            ([], true) => Some(Change::NoData),
-            (values, _) => Some(Change::Values(values.to_vec())),
+        let change = if !self.value.is_empty() {
+            Some(Change::Values(self.value.clone()))
+        } else if self.no_data {
+            Some(Change::NoData)
+        } else if self.fill {
+            Some(Change::Fill {
+                distance: self.distance,
+                only_gaps: self.only_gaps,
+            })
+        } else if !self.add.is_empty() {
+            Some(Change::Add(self.add.clone()))
+        } else if !self.multiply.is_empty() {
+            Some(Change::Multiply(self.multiply.clone()))
+        } else {
+            (self.smooth).map(|radius| Change::Smooth { radius })
         };
         let spot = if let Some(file) = &self.polygons {
             Some(Spot::Inside(Cut::load(file)?))
@@ -186,7 +228,9 @@ impl Pixels {
             })),
             (None, None) if self.bands.is_empty() => Ok(None),
             (None, _) => wrong("say which pixels: --polygons, --area, --pixel or --everywhere"),
-            (_, None) => wrong("say what the pixels get: --value or --no-data"),
+            (_, None) => wrong(
+                "say what the pixels get: --value, --no-data, --fill, --add, --multiply or --smooth",
+            ),
         }
     }
 }
@@ -306,26 +350,43 @@ pub fn run(arguments: &Arguments) -> Result<(), Box<dyn Error>> {
     } else {
         print("the file says and holds all that already, so it stays as it is\n")?;
     }
-    match edited {
-        Some(edited) => print(&about(&edited)),
-        None => Ok(()),
+    match (edit, edited) {
+        (Some(edit), Some(edited)) => print(&about(&edit.change, &edited)),
+        _ => Ok(()),
     }
 }
 
-fn about(edited: &Edited) -> String {
+fn about(change: &Change, edited: &Edited) -> String {
     let count = match edited.pixels {
         1 => "1 pixel".to_owned(),
         count => format!("{count} pixels"),
     };
-    let mut text = match &edited.values[..] {
-        [] => format!("{count} without data\n"),
-        values => {
-            let mut values = values.to_vec();
-            values.dedup();
-            let values: Vec<String> = values.iter().map(f64::to_string).collect();
-            format!("{count} set to {}\n", values.join(", "))
-        }
+    let list = |values: &[f64]| {
+        let mut values = values.to_vec();
+        values.dedup();
+        let values: Vec<String> = values.iter().map(f64::to_string).collect();
+        values.join(", ")
     };
+    let mut text = match change {
+        Change::Values(_) => format!("{count} set to {}\n", list(&edited.values)),
+        Change::NoData => format!("{count} without data\n"),
+        Change::Fill { .. } => format!("{count} filled\n"),
+        Change::Add(values) => format!("{count} with {} added\n", list(values)),
+        Change::Multiply(values) => format!("{count} multiplied by {}\n", list(values)),
+        Change::Smooth { .. } => format!("{count} smoothed\n"),
+    };
+    if edited.out_of_reach > 0 {
+        text += &format!(
+            "{} of them had no data near enough, and stay as they were\n",
+            edited.out_of_reach
+        );
+    }
+    if edited.cut_off > 0 {
+        text += &format!(
+            "{} values did not fit in the file and were cut off at its limits\n",
+            edited.cut_off
+        );
+    }
     match edited.marking {
         Some(NewMarking::Nodata(value)) => {
             text += &format!("the nodata value is {value} from now on, which no pixel had\n");

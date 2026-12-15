@@ -15,7 +15,7 @@ geotiffy profile elevation.tif --line 500000,4980000,501000,4981000   # heights 
 geotiffy validate elevation.tif        # finds damaged parts
 geotiffy convert elevation.tif cloud.tif --layout cog
 geotiffy convert elevation.tif part.tif --polygons area.geojson --crs 3857
-geotiffy edit elevation.tif new.tif --polygons lake.geojson --value 312.5   # or --in-place, --no-data, --nodata, --assign-crs
+geotiffy edit elevation.tif new.tif --polygons lake.geojson --value 312.5   # or --no-data, --fill, --add, --smooth, --in-place, --nodata
 geotiffy merge west.tif east.tif both.tif   # later files lie over earlier ones
 geotiffy stack red.tif green.tif blue.tif colour.tif
 geotiffy fill elevation.tif whole.tif --distance 20

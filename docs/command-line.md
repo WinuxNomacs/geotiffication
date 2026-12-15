@@ -8,7 +8,7 @@ geotiffy stats map.tif [--histogram STEPS] [--values] [--json]
 geotiffy profile map.tif --line X,Y,X,Y... [--line-crs EPSG] [--band N] [--json | --csv]
 geotiffy validate map.tif [--json]
 geotiffy convert map.tif new.tif [--area ...] [--crs ...] [--numbers ...] [--compression ...] [--overwrite]
-geotiffy edit map.tif new.tif | --in-place [--keep-old] [--value ... | --no-data] [--polygons ...] [--nodata ...] ...
+geotiffy edit map.tif new.tif | --in-place [--keep-old] [--value ... | --no-data | --fill | --add ... | --multiply ... | --smooth ...] [--polygons ...] [--nodata ...] ...
 geotiffy merge below.tif above.tif ... new.tif [the options of convert]
 geotiffy stack red.tif green.tif ... new.tif [the options of convert]
 geotiffy fill map.tif new.tif [--distance ...] [the options of convert]
@@ -201,6 +201,8 @@ layout of the old one, its overviews and everything that is not changed.
 geotiffy edit ground.tif new.tif --polygons lake.geojson --value 312.5
 geotiffy edit photo.tif new.tif --polygons border.shp --no-data
 geotiffy edit ground.tif --in-place --nodata -9999 --unit m --assign-crs 25832
+geotiffy edit ground.tif new.tif --polygons cars.geojson --fill
+geotiffy edit ground.tif --in-place --everywhere --add=-0.35
 ```
 
 **Which file.** The new one, or with `--in-place` the file itself: the new version is written beside it, checked, and then takes its
@@ -208,7 +210,18 @@ place in one step. Until then the old one is as it was. `--keep-old` keeps that 
 Imagine and ASCII grid files can only be edited into a new file.
 
 **Pixels.** `--value` gives them a value, or one for each band (`--value 255,0,0`), with the scale and offset of the band counted
-in. Whole numbers are rounded, and what the file cannot hold is refused. `--no-data` takes their data away. Which pixels:
+in. Whole numbers are rounded, and what the file cannot hold is refused. `--no-data` takes their data away. Or the new values are
+worked out from the old ones:
+
+| Option | The pixels get |
+|---|---|
+| `--fill` | Values from the data around them, as `fill` gives them: the mean of the nearest in each of four quarters, the nearer counting more, or the nearest value for classes and palettes. All the chosen pixels change, so that an object drawn around is gone; `--only-gaps` fills only those without data, and with `--everywhere` that is always so. `--distance` is how far the data may lie, from 1 to 1000 pixels: by default far enough to reach the middle of the chosen pixels, or 100 for gaps. Pixels with no data near enough stay as they were, and the command says how many |
+| `--add VALUE` | What they mean plus this, one value for all bands or one for each (`--add=-0.35`, `--add 10,0,0`) |
+| `--multiply FACTOR` | What they mean times this, in the same way |
+| `--smooth PIXELS` | The mean of the pixels with data at most this many pixels away, from 1 to 50, the nearer counting more (a bell curve whose standard deviation is half that). Pixels around those chosen count but stay. Classes and palettes are refused: sieve is for them |
+
+Pixels without data stay so, except with `--fill`. Values that the file cannot hold are cut off at its lowest or highest, and a value
+that would be the nodata value gets the one beside it; the command says how many were cut off. Which pixels:
 
 | Option | Changes |
 |---|---|
