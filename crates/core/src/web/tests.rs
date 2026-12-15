@@ -151,7 +151,7 @@ fn each_computer_is_asked_for_at_most_two_tiles_at_once() {
     let (found, errors) = web(&tempfile::tempdir().unwrap()).tiles(&service(&server), &tiles);
     assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(found.len(), 8);
-    assert_eq!(server.most_at_once(), AT_ONCE);
+    assert_eq!(server.most_at_once(), 2);
 }
 
 #[test]

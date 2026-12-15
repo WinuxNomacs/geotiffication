@@ -1666,6 +1666,10 @@ fn picture_of_a_project_leaves_out_a_service_it_names_but_draws_one_it_is_given(
     let errors = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(0), "{errors}");
     assert!(!server.requests().is_empty());
+    assert!(
+        !errors.contains("credit"),
+        "a service without a credit asks for none: {errors}"
+    );
     let (_, _, under) = pixels(&at("under.png"));
     assert_eq!(under[3], 255, "the basemap given shows beside the file");
 }

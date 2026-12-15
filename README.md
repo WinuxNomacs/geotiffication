@@ -29,6 +29,7 @@ geotiffy contours ground.tif contours.dxf --interval 1   # or .geojson, .shp
 geotiffy colours ground.tif picture.tif               # as it looks on the map
 geotiffy picture elevation.tif elevation.png
 geotiffy picture survey.geotiffy survey.png           # a project: its layers in their styles
+geotiffy picture elevation.tif town.png --basemap openstreetmap   # over map tiles downloaded for its area
 ```
 
 [docs/command-line.md](docs/command-line.md) describes the commands, their JSON output and the exit codes.
@@ -91,6 +92,23 @@ program on a USB stick, name a file in the variable `GEOTIFFY_SETTINGS`.
 - A file of 50 million pixels or more gets smaller copies of itself (overviews) the first time it is opened, so that it
   shows quickly at every size. They are kept beside it, as `map.tif.ovr`, where QGIS and other programs that use GDAL find them
   too. Making them does not change the file itself. If the folder cannot be written, they last until the window closes.
+
+## Basemaps
+
+A basemap is a layer of map tiles downloaded from a service, under the rasters, in any coordinate system. geotiffy lists two:
+OpenStreetMap, and Sentinel-2 cloudless by EOX, satellite pictures of 2025 that are free for non-commercial use only. The address
+of any other service that serves tiles by level, column and row (`https://tiles.example.com/{z}/{x}/{y}.png`) can be given too.
+So far `picture --basemap` draws them, and a project keeps them; the window gets them next.
+
+- Tiles come over HTTPS, so a service learns which area is looked at. Nothing is downloaded unless a basemap is asked for.
+- Each service asks for its credit (for OpenStreetMap, "© OpenStreetMap contributors") to be shown with its tiles. A picture carries
+  it in its `Copyright` text, and `picture` reminds of it.
+- Tiles are kept on the disk while their service says they are fresh, up to 500 MB, in `%LOCALAPPDATA%\geotiffy\tiles` on Windows,
+  `~/.cache/geotiffy/tiles` on Linux and `~/Library/Caches/geotiffy/tiles` on macOS, or in `cache/tiles` beside the file that
+  `GEOTIFFY_SETTINGS` names. Without a network, kept tiles are still used. Deleting the folder is safe.
+- A service is asked for at most two tiles at once, and left alone as long as it asks to be, as
+  OpenStreetMap's tile usage policy asks.
+- A key in the address of a service is never written into a project or an error message.
 
 ## Build it
 

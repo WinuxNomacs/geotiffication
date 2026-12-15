@@ -391,6 +391,15 @@ fn a_project_draws_a_basemap_under_its_rasters_only_from_a_service_this_computer
     );
     assert!(unknown.credits.is_empty());
 
+    // A service of the same name at another address is another service.
+    let elsewhere = Service {
+        url: "https://elsewhere.example/{z}/{x}/{y}.png?key=secret".into(),
+        ..service.clone()
+    };
+    let other = kept.draw(1000, &web, &[elsewhere]).unwrap();
+    assert!(server.requests().is_empty());
+    assert_eq!(other.notes, unknown.notes);
+
     let known = kept
         .draw(1000, &web, std::slice::from_ref(&service))
         .unwrap();

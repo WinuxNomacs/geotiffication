@@ -268,6 +268,11 @@ fn near_the_poles_where_there_are_no_tiles_nothing_is_drawn() {
         "{}",
         needed.len()
     );
+    let count = 1_u32 << level;
+    assert!(
+        needed.iter().all(|tile| tile.x < count && tile.y < count),
+        "tiles beyond 85 degrees are asked for: {needed:?}"
+    );
     let drawn = basemap
         .draw(area, 300, 300, level, &tiles_of(&needed))
         .unwrap();

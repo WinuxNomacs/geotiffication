@@ -20,8 +20,8 @@ geotiffy terrain slope|aspect|hillshade|ruggedness|roughness|position ground.tif
 geotiffy colours map.tif new.tif [--style ...] [the options of convert]
 geotiffy contours ground.tif lines.dxf --interval HEIGHT | --at HEIGHT,... [--base ...] [--band N] [--overwrite]
 geotiffy overviews map.tif [--overwrite]
-geotiffy picture map.tif map.png [--style ...] [--size ...] [--overwrite]
-geotiffy picture map.geotiffy map.png [--size ...] [--overwrite]
+geotiffy picture map.tif map.png [--style ...] [--size ...] [--basemap ...] [--overwrite]
+geotiffy picture map.geotiffy map.png [--size ...] [--basemap ...] [--overwrite]
 geotiffy help convert                    describes a command and its options
 ```
 
@@ -428,7 +428,19 @@ is missing or cannot be read is an error too, which names the file.
   without that one the look in which the window first opens the file.
 - `--size`: the longer side of the picture in pixels, 2000 by default and at most 10000. The picture never has more pixels
   than the file, or than the finest layer of a project.
+- `--basemap`: map tiles downloaded from a service and drawn under everything, in the coordinate system of the file or the map:
+  `openstreetmap`, `sentinel-2-cloudless` (satellite pictures of 2025, for non-commercial use only), or the address of another
+  service, with `{z}`, `{x}` and `{y}` where the level, column and row of a tile go
+  (`https://tiles.example.com/{z}/{x}/{y}.png`). A file without a coordinate system is then an error.
 - `--overwrite`: replaces an existing result. Without it, that is an error.
+
+Tiles of a basemap are kept on the disk and used again while their service says they are fresh, so a tile is downloaded once:
+in `%LOCALAPPDATA%\geotiffy\tiles` on Windows, `~/Library/Caches/geotiffy/tiles` on macOS and `$XDG_CACHE_HOME/geotiffy/tiles`
+(or `~/.cache/geotiffy/tiles`) on Linux, or in `cache/tiles` beside the settings file that `GEOTIFFY_SETTINGS` names. The oldest
+are deleted past 500 MB. Without a network, kept tiles are used however old they are. A tile that cannot be had leaves its place
+see-through, with a coarser tile enlarged when there is one, and a note on stderr says how many are missing; the exit code is still 0.
+The picture carries the credit its services ask for in its `Copyright` text, and a note on stderr asks to show it wherever the
+picture is shown. A service is asked for at most two tiles at once, and left alone as long as it asks to be.
 
 A style that is damaged, made by a later version, or names a band that the file does not have is an error, also when it is
 the one beside the file. The window opens such a file in its first look instead, and says why.
@@ -443,11 +455,13 @@ The window saves a map as a project: a JSON file ending in `.geotiffy`. It opens
 
 ```json
 {
-  "geotiffy_project": 1,
+  "geotiffy_project": 2,
   "crs": { "name": "WGS 84 / UTM zone 17N", "epsg": 32617, "definition": { "type": "ProjectedCRS", "...": "PROJJSON" } },
   "view": { "west": 500050, "south": 4499500, "east": 500450, "north": 4499900 },
   "layers": [
-    { "file": "data/hills.tif", "name": "Hills", "shown": true, "opacity": 0.5, "style": { "geotiffy_style": 1, "...": "as in a style file" } }
+    { "file": "data/hills.tif", "name": "Hills", "shown": true, "opacity": 0.5, "style": { "geotiffy_style": 1, "...": "as in a style file" } },
+    { "name": "Town map", "shown": true, "opacity": 1, "basemap": { "name": "Town map", "address": "https://tiles.example.com/{z}/{x}/{y}.png", "finest_level": 19, "credit": "Example town" } },
+    { "name": "OpenStreetMap", "shown": true, "opacity": 1, "basemap": { "service": "openstreetmap" } }
   ]
 }
 ```
@@ -457,5 +471,12 @@ The window saves a map as a project: a JSON file ending in `.geotiffy`. It opens
 - `crs` is the map's coordinate system, as PROJJSON in `definition`, or else by its `epsg` code alone. `null` lets the first layer set it.
 - `view` is the part of the map in view, in its coordinate system, or `null`.
 - `style` is what a style file holds.
+- A layer has either `file` and `style`, or `basemap`. A basemap names a service geotiffy lists by its word in `service`
+  (`openstreetmap` or `sentinel-2-cloudless`), or another by `name`, `address`, `finest_level` (at most 22, 19 when left out)
+  and `credit`. The address is kept without what follows its `?`, so a key in it never goes into the project.
+- A project with a basemap is version 2; one without is still written as version 1, which earlier versions of geotiffy open.
+
+`picture` draws the basemaps of listed services. A basemap of a service that a user added is left out, and a note on stderr
+says so: the command line does not know the services added in the window, and the project holds no key.
 
 A project that is damaged, made by a later version, or has a number out of its range is an error that names the project.
