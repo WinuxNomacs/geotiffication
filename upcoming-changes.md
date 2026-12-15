@@ -8,7 +8,7 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Up next, up to the first release**
 
-1. Python SDK ([planned](#up-next-python-sdk), not begun)
+1. Python SDK ([in work](#up-next-python-sdk): part 1, the trial, is done; part 2 is next)
 2. Packaging and first release (Windows, Linux)
 
 **Later**
@@ -204,7 +204,7 @@ UI.
 
 ## Up next: Python SDK
 
-Planned with the user on 2026-12-15. Nothing is built yet: part 1 is next.
+Planned with the user on 2026-12-15.
 
 ### What there is now
 
@@ -265,7 +265,8 @@ with dsm.edit() as edit:
 | maturin | 1.16.0 (2026-10-29) | MIT or Apache-2.0 | Only builds the package |
 | numpy (the crate) | 0.30.0 (2026-10-15) | BSD-2-Clause | Not chosen yet: the buffers of the stable interface may do, without one more library |
 
-- Not looked at yet, and due before they are added: how many people maintain them and whether issues get answers.
+- Maintenance, from GitHub on 2026-12-15: PyO3 and maturin had commits this week, from several people each, and new issues get answers
+  within days. rust-numpy is quieter (last change 2026-11-18, few people), and is left out for now.
 - The name `geotiffy` is free on PyPI. A file there may have 100 MB, a project 10 GB.
 - Python 3.10 reached its end of life on 2026-10-01. WebODM uses Python 3.14 on Ubuntu 24.04, with numpy 2.5.4 and rasterio 1.5.2.
 
@@ -277,6 +278,27 @@ with dsm.edit() as edit:
 3. **Tools:** convert, merge, stack, fill, calculate, reclassify, sieve, terrain, colours, contours, overviews, stats, profile, zones, volume, validate.
 4. **Editing, projects and documentation.**
 
+### Results of the Python SDK, part 1
+
+- **No clash.** geotiffy (GDAL 3.13.4, PROJ 9.9.0) and rasterio 1.5.2 (GDAL 3.12.2) read, write and convert in one process, in three orders of
+  `import`, in turn and in 8 threads, on Windows and Linux, with Python 3.12 and 3.14. Settings given to rasterio do not reach geotiffy. On
+  Linux the library exports one name, `PyInit__engine`, and needs only libc, libm and libgcc_s.
+- **The package** has 26 MB on Windows and 27 MB on Linux (PyPI allows 100), and is one for all versions of Python from 3.11. rasterio needs 3.12, so on
+  3.11 the tests beside it are skipped: there, opening, reading and converting were tried by hand, on both systems. The tests of part 2
+  must run there too.
+- **Tests:** `crates/python/tests`, run with `uv run` (see `CLAUDE.md`), which builds the package first. Without the two repairs for forks,
+  both tests for them fail.
+- **Other programs' settings:** `PROJ_DATA`, `PROJ_LIB`, `GDAL_DATA`, `GDAL_DRIVER_PATH` and `PROJ_NETWORK` change nothing. `GDAL_SKIP=GTiff` in the
+  environment does stop geotiffy from opening GeoTIFFs, in the program too.
+- **Forked processes hung, repaired.** Python's `multiprocessing` forks on Linux up to 3.13. GDAL's shared threads do not exist in the copy, and it
+  waited for them forever: 24 of 24 copies, and rasterio with several threads hangs as well. In our build a copy makes its own threads
+  (`repair_threads` in `crates/gdal-src/build.rs`): 0 of 32 hang. It only holds when no other thread is at work in the moment of the fork,
+  which Python itself warns about. Not reported to GDAL.
+- **A file opened before a fork is refused in the copy,** since both would move the same place in the file. Open it again there.
+  Part 4 has to do the same for edits, whose temporary files belong to the first process.
+- **For the release phase:** what is built on a developer's machine, the program as well as the package, holds names of its folders and with them
+  the name of the user. Release builds have to leave them out.
+
 ### What can go wrong (each gets a test that makes it happen)
 
 | What | What happens |
@@ -285,6 +307,7 @@ with dsm.edit() as edit:
 | An array of a wrong shape or kind, not contiguous, or empty | A `ValueError` that says what is expected. Nothing is written |
 | A file larger than memory is read whole | An error that names the limit |
 | Two threads use one open file | They take turns |
+| The process is forked, as `multiprocessing` does on Linux | The copy works, with files it opens itself |
 | The progress function raises an error, or Ctrl+C is pressed | The job stops, the error reaches the script, no half file stays |
 | A file or an edit is used after it was closed | An error that says so |
 | A script ends with unsaved edits | They are given up, the file is as it was, and the temporary files are gone |

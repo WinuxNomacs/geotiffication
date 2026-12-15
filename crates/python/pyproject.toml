@@ -1,0 +1,41 @@
+[build-system]
+requires = ["maturin==1.16.0"]
+build-backend = "maturin"
+
+[project]
+name = "geotiffy"
+description = "View, edit and analyse GeoTIFF files"
+requires-python = ">=3.11"
+dependencies = ["numpy>=1.26"]
+license = "MIT OR Apache-2.0"
+dynamic = ["version"]
+
+[dependency-groups]
+dev = [
+    "pyproj==3.8.0; python_version >= '3.12'",
+    "pytest==9.2.0",
+    # What the results are compared with. It needs Python 3.12.
+    "rasterio==1.5.2; python_version >= '3.12'",
+]
+
+[tool.uv]
+# When one of these changes, the package is built again.
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "geotiffy/**/*" },
+    { file = "src/**/*.rs" },
+    { file = "../core/src/**/*.rs" },
+    { file = "../gdal-src/*.rs" },
+    { file = "../../Cargo.lock" },
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-p no:cacheprovider"
+
+[tool.maturin]
+module-name = "geotiffy._engine"
+python-source = "."
+python-packages = ["geotiffy"]
+# The Cargo.lock of the workspace decides the versions.
+locked = true

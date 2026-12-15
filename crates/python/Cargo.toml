@@ -1,0 +1,21 @@
+[package]
+name = "geotiffy-python"
+description = "The Python package of geotiffy"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+# Python imports it as `geotiffy._engine`.
+name = "_engine"
+crate-type = ["cdylib"]
+# It only runs inside Python: the tests are in `tests`, and written in Python.
+test = false
+doctest = false
+
+[dependencies]
+geotiffy-core.workspace = true
+pyo3.workspace = true

@@ -221,6 +221,50 @@ fn repair_threads(gdal: &Path) {
     m_cv.notify_all();",
         )],
     );
+    // All files share the threads of one pool. A forked process gets the pool without its threads, and would wait for them
+    // forever. It leaves that one alone, also when it ends, and makes its own. Python forks for `multiprocessing` on Linux.
+    change(
+        &gdal.join("gcore/gdal_thread_pool.cpp"),
+        &[
+            (
+                "#include <algorithm>\n",
+                "#include <algorithm>\n#ifndef _WIN32\n#include <unistd.h>\n#endif\n",
+            ),
+            (
+                "CPLWorkerThreadPool *GDALGetGlobalThreadPool(int nThreads)
+{
+    std::lock_guard oGuard(GetMutexThreadPool());
+",
+                "static void ForgetThreadPoolOfParent()
+{
+#ifndef _WIN32
+    static pid_t nOwner = 0;
+    const pid_t nProcess = getpid();
+    if (nOwner != nProcess)
+        gpoCompressThreadPool = nullptr;
+    nOwner = nProcess;
+#endif
+}
+
+CPLWorkerThreadPool *GDALGetGlobalThreadPool(int nThreads)
+{
+    std::lock_guard oGuard(GetMutexThreadPool());
+    ForgetThreadPoolOfParent();
+",
+            ),
+            (
+                "void GDALDestroyGlobalThreadPool()
+{
+    std::lock_guard oGuard(GetMutexThreadPool());
+",
+                "void GDALDestroyGlobalThreadPool()
+{
+    std::lock_guard oGuard(GetMutexThreadPool());
+    ForgetThreadPoolOfParent();
+",
+            ),
+        ],
+    );
 }
 
 /// Replaces text in a file of GDAL or PROJ, which must hold each of the old ones once.
