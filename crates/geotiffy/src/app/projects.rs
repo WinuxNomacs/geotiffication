@@ -86,6 +86,7 @@ impl App {
                 None => self.saving_project = Some(saving),
                 Some(Some(Ok(Some((file, project))))) => {
                     self.messages.push(self.saved_text(&file));
+                    self.opened(&file);
                     self.set_project(
                         Some(Current {
                             file,

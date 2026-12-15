@@ -54,7 +54,11 @@ Build in the container, copying the program out of the cache volume to `$out`:
 docker run --rm -v "${PWD}:/src:ro" -v geotiffy-cargo-el9:/cache -v "${out}:/out" geotiffy-build:el9 sh -c "cargo build --release --locked && cp /cache/target/release/geotiffy /out/"
 ```
 
-Then in WSL: `run-in-wsl.sh <program> <file.tif> <picture.png>`. Expect "still open when its time was up" twice, and the
+Then in WSL: `run-in-wsl.sh <program> <file.tif> <picture.png>`. After a change to what the window remembers, also
+`restart-in-wsl.sh <program> <file.tif> <picture.png>`: expect "closed when asked: good", the file in `recent`, and the picture of
+an empty map that lists it under "Opened last:". It keeps the settings in a scratch folder. On Windows the program always writes the
+user's own settings (`%APPDATA%\geotiffy\data\app.ron`), since eframe asks the system for that folder: ask the user before a check
+there. Expect "still open when its time was up" twice, and the
 same picture as on Windows. Mesa's `libEGL` warnings are normal in WSL. Don't capture WSL's windows from Windows: that
 once kept showing the first frame while the program had long gone on.
 

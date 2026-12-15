@@ -109,8 +109,9 @@ fn recent_files_come_first_and_one_that_cannot_be_opened_is_forgotten() {
     assert!(layers(&mut window).is_empty());
     window.get_by_label("Opened last:");
 
-    // The project is opened from the list on the empty map.
-    app(&mut window).recent.insert(0, project.clone());
+    // A saved project comes first, and one that is opened does too.
+    assert_eq!(app(&mut window).recent[0], project);
+    app(&mut window).recent = vec![at("one.tif"), project.clone(), at("two.tif")];
     window.run_steps(2);
     window.get_by_label("both.geotiffy").click();
     wait(&mut window, "the project", |app| {
