@@ -27,7 +27,8 @@ impl Chosen {
     }
 }
 
-/// Which pixels of the window have their middle near enough to the line. A line of one point is a circle.
+/// Which pixels of the window have their middle near enough to the line, or that the line crosses, so that a thin brush leaves
+/// no holes. A line of one point is a circle.
 fn stroked(line: &[(f64, f64)], radius: f64, window: Window) -> Vec<bool> {
     let mut inside = vec![false; window.width * window.height];
     let sides = line.iter().zip(
@@ -54,13 +55,39 @@ fn stroked(line: &[(f64, f64)], radius: f64, window: Window) -> Vec<bool> {
         for y in y0..y1 {
             for x in x0..x1 {
                 let middle = (x as f64 + 0.5, y as f64 + 0.5);
-                if distance(middle, one, other) <= radius {
+                if distance(middle, one, other) <= radius || crosses(one, other, x, y) {
                     inside[(y - window.y) * window.width + x - window.x] = true;
                 }
             }
         }
     }
     inside
+}
+
+/// Whether the line between two points passes through the pixel in column `x` and row `y`.
+fn crosses(one: (f64, f64), other: (f64, f64), x: usize, y: usize) -> bool {
+    let (x, y) = (x as f64, y as f64);
+    let (dx, dy) = (other.0 - one.0, other.1 - one.1);
+    // The part of the line, from 0 to 1, that lies within each side.
+    let (mut from, mut to) = (0.0_f64, 1.0_f64);
+    for (towards, room, is_far) in [
+        (-dx, one.0 - x, false),
+        (dx, x + 1.0 - one.0, true),
+        (-dy, one.1 - y, false),
+        (dy, y + 1.0 - one.1, true),
+    ] {
+        if towards == 0.0 {
+            // Along the side: a line on the far side belongs to the next pixel.
+            if room < 0.0 || is_far && room == 0.0 {
+                return false;
+            }
+        } else if towards < 0.0 {
+            from = from.max(room / towards);
+        } else {
+            to = to.min(room / towards);
+        }
+    }
+    from <= to
 }
 
 /// From a point to the line between two others.
@@ -294,6 +321,21 @@ mod tests {
         assert_eq!(
             stroked(&[(3.0, 3.0)], 1.0, window),
             [true, false, false, false]
+        );
+        // A thin one takes the pixels that it passes through.
+        let row = |line: &[(f64, f64)]| stroked(line, 0.05, all(5, 2));
+        let (no, yes) = (false, true);
+        assert_eq!(
+            row(&[(0.2, 0.5), (3.7, 0.5)]),
+            [yes, yes, yes, yes, no, no, no, no, no, no]
+        );
+        assert_eq!(
+            row(&[(2.9, 1.1)]),
+            [no, no, no, no, no, no, no, yes, no, no]
+        );
+        assert_eq!(
+            row(&[(0.5, 0.2), (4.5, 1.8)]),
+            [yes, yes, yes, no, no, no, no, yes, yes, yes]
         );
     }
 
