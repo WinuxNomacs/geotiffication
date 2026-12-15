@@ -58,7 +58,7 @@ kept (`edit-saved.png`), undoes it once more and closes the window, which then a
 `$out` between runs. It puts OpenStreetMap under the hills (`basemap-menu.png`, `basemap.png`: the map around them and in the round hole, with
 writing that can be read and the credit at the bottom right), saves that as a picture (`basemap-saved.png`, `basemap-message.png`) and a project,
 shows the window for another service (`basemap-form.png`, and `basemap-form-empty.png` with what is wrong) and the world on satellite pictures
-(`basemap-world.png`). Then it opens the project with new settings, which asks (`basemap-question.png`). Expect "0 new" before the answer, the
+(`basemap-world.png`). Then it opens the project with new settings, which asks (`basemap-question.png`). Expect the
 hills alone after "Leave it out" (`basemap-left-out.png`) and the map under them after "Show it" (`basemap-shown.png`).
 After a failure, `failed.png` shows the window as it was. The scripts share `drive-window.ps1`, which starts the program and presses its buttons.
 

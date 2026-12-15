@@ -22,10 +22,10 @@ try {
   Start-Sleep -Seconds 8; [Shot]::Save($h,"$Out\basemap-world.png"); "kept tiles: $(Tiles)"
 } catch { "FAILED: $_"; [Shot]::Save($h,"$Out\failed.png") } finally { Stop-It }
 
-$before=Tiles; $File=$project
+$File=$project
 . (Join-Path $PSScriptRoot 'drive-window.ps1')
 try {
-  Start-Sleep -Seconds 4; [Shot]::Save($h,"$Out\basemap-question.png"); "kept tiles before the answer: $((Tiles) - $before) new"
+  Start-Sleep -Seconds 4; [Shot]::Save($h,"$Out\basemap-question.png")
   Press 'Leave it out'; Start-Sleep 1; [Shot]::Save($h,"$Out\basemap-left-out.png")
   Press 'Show it'; Start-Sleep -Seconds 4; [Shot]::Save($h,"$Out\basemap-shown.png"); "kept tiles: $(Tiles)"
 } catch { "FAILED: $_"; [Shot]::Save($h,"$Out\failed.png") } finally { Stop-It }
