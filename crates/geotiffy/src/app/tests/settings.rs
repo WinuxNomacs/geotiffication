@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use super::super::open_dialog::Folders;
-use super::super::settings::{KEY, MOST_RECENT, Settings, Side};
+use super::super::settings::{KEY, MOST_RECENT, Settings, Side, chosen_file};
 use super::*;
 
 /// Keeps settings as eframe does, without a file.
@@ -127,4 +127,17 @@ fn recent_files_come_first_and_one_that_cannot_be_opened_is_forgotten() {
     wait(&mut window, "the file", is_quiet);
     let recent = [project, at("one.tif"), at("two.tif")];
     assert_eq!(app(&mut window).recent, recent);
+}
+
+#[test]
+fn geotiffy_settings_names_the_settings_file_and_an_empty_one_is_ignored() {
+    assert_eq!(chosen_file(None), None);
+    assert_eq!(chosen_file(Some("".into())), None);
+    let file = chosen_file(Some("portable/settings.ron".into())).unwrap();
+    assert!(file.is_absolute(), "{}", file.display());
+    assert!(
+        file.ends_with("portable/settings.ron"),
+        "{}",
+        file.display()
+    );
 }

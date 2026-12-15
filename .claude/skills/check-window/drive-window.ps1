@@ -48,6 +48,8 @@ public static class Shot {
 '@
 [Shot]::SetProcessDPIAware() | Out-Null
 $A=[Windows.Automation.AutomationElement]; $T=[Windows.Automation.TreeScope]
+# Settings go to $Out, never to those of the user, and start new: the steps expect the panels where they first are.
+$env:GEOTIFFY_SETTINGS=Join-Path (Resolve-Path $Out) 'settings.ron'; Remove-Item $env:GEOTIFFY_SETTINGS -ErrorAction SilentlyContinue
 $p=Start-Process (Join-Path $PWD 'target\release\geotiffy.exe') -ArgumentList "`"$File`"" -PassThru; $null=$p.Handle
 $clock=[Diagnostics.Stopwatch]::StartNew()
 while($p.MainWindowTitle -ne 'geotiffy' -and $clock.ElapsedMilliseconds -lt 15000){Start-Sleep -Milliseconds 25;$p.Refresh()}

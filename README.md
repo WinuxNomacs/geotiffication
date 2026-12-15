@@ -46,7 +46,8 @@ are lost. "New" empties the map.
 
 The window remembers its size and place, where its panels are, the folder each file dialog was last in, and the 10 files and
 projects opened last ("Recent" in the menu "File", and a list on the empty map). They are kept in `%APPDATA%\geotiffy\data` on
-Windows and `~/.local/share/geotiffy` on Linux; deleting that folder starts afresh.
+Windows and `~/.local/share/geotiffy` on Linux; deleting that folder starts afresh. To keep them elsewhere, for example beside the
+program on a USB stick, name a file in the variable `GEOTIFFY_SETTINGS`.
 
 - Drag to move, turn the wheel to zoom. The arrow keys, `+`, `-` and Home (show everything) work too.
 - Click to see the values of every layer at that place. "Measure length" and "Measure area" measure on the curved earth, not on

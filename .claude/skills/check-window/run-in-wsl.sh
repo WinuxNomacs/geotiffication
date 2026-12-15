@@ -6,6 +6,7 @@ folder=$(mktemp -d)
 trap 'rm -r "${folder:?}"' EXIT
 cp "$1" "$folder/geotiffy" && cp "$2" "$folder/sample.tif" && chmod +x "$folder/geotiffy" || exit 1
 cd "$folder" || exit 1
+export GEOTIFFY_SETTINGS="$folder/settings.ron"
 # First on Wayland, as most desktops run it, then on X11, where a window can be captured from here.
 timeout 8 ./geotiffy view sample.tif
 code=$?

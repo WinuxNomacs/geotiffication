@@ -17,6 +17,15 @@ pub const KEY: &str = "geotiffy";
 /// The most files and projects in "Recent".
 pub const MOST_RECENT: usize = 10;
 
+/// Names the file the settings are kept in, instead of the usual place: to carry them with the program, or to try the
+/// program without touching them.
+pub const FILE_VARIABLE: &str = "GEOTIFFY_SETTINGS";
+
+/// The file that `GEOTIFFY_SETTINGS` names, if it names one. An empty name cannot be made absolute, so it names none.
+pub fn chosen_file(value: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    std::path::absolute(value?).ok()
+}
+
 #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {

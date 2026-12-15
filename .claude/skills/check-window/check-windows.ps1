@@ -19,6 +19,8 @@ public static class Shot {
 '@
 [Shot]::SetProcessDPIAware() | Out-Null
 $exe = Join-Path $PWD 'target\release\geotiffy.exe'
+# Settings go beside the picture, never to those of the user.
+$env:GEOTIFFY_SETTINGS = Join-Path (Resolve-Path (Split-Path -Parent $Out)) 'settings.ron'
 $clock = [Diagnostics.Stopwatch]::StartNew()
 $p = if ($File) { Start-Process $exe -ArgumentList "`"$File`"" -PassThru } else { Start-Process $exe -PassThru }
 $null = $p.Handle   # keeps the exit code readable

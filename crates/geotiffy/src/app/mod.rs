@@ -64,6 +64,7 @@ pub fn run(file: Option<PathBuf>) -> Result<(), Box<dyn Error>> {
             .with_title("geotiffy")
             .with_inner_size([1200.0, 800.0])
             .with_min_inner_size([480.0, 320.0]),
+        persistence_path: settings::chosen_file(std::env::var_os(settings::FILE_VARIABLE)),
         ..Default::default()
     };
     choose_graphics(&mut options);
