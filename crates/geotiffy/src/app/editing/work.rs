@@ -398,6 +398,8 @@ mod tests {
                 is_different: true,
                 values: values.to_vec(),
                 marking,
+                cut_off: 0,
+                out_of_reach: 0,
             };
             changed_text(&edit, &edited)
         };

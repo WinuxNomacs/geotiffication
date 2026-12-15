@@ -8,6 +8,9 @@ use crate::raster::Window;
 /// How far from a gap data can be used, in pixels. All of it has to be in memory at once.
 pub const FARTHEST: usize = 1000;
 
+/// How far from a gap data can be used, in pixels, unless told otherwise.
+pub const USUAL_REACH: usize = 100;
+
 /// No row holds data here.
 const NONE: usize = usize::MAX;
 

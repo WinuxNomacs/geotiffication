@@ -2,13 +2,13 @@
 
 use std::collections::HashMap;
 
-use crate::cut::Fill;
 use crate::edit::{About, Editing, whole};
 use crate::error::Result;
 use crate::job::{OnProgress, report};
 use crate::numbers::Numbers;
 use crate::pieces::{Changed, Layer, Place, Reader, Writers};
 use crate::raster::Window;
+use crate::retouch::{Chosen, Counts, How, Retouch};
 use crate::shrink::Shrinking;
 
 /// The most pixels that are read at once to work out those of an overview.
@@ -29,7 +29,7 @@ pub(crate) struct Repaint<'a> {
 pub(crate) enum Rule<'a> {
     Set {
         /// `None` when all pixels change.
-        fill: Option<&'a Fill>,
+        chosen: Option<&'a Chosen>,
         /// What the layers store from now on.
         values: &'a [(Layer, f64)],
         /// Counts those inside.
@@ -37,6 +37,17 @@ pub(crate) enum Rule<'a> {
     },
     /// One stored value becomes another in all bands, also in the overviews.
     Replace { from: f64, to: f64 },
+    /// New values worked out from the old ones and those around them.
+    Retouch {
+        /// `None` when all pixels can change.
+        chosen: Option<&'a Chosen>,
+        retouch: &'a Retouch,
+        /// The layers that hide pixels, with the value that shows them. Pixels that get data are shown.
+        hiding: &'a [(Layer, f64)],
+        /// Counts those inside.
+        pixels: &'a mut u64,
+        counts: &'a mut Counts,
+    },
 }
 
 /// Whether a stored value says that there is no data. The same as [`crate::BandInfo::is_missing`].
@@ -73,6 +84,15 @@ impl Repaint<'_> {
         let layers: Vec<Layer> = match &self.rule {
             Rule::Set { values, .. } => values.iter().map(|value| value.0).collect(),
             Rule::Replace { .. } => (1..=pieces.numbers.len()).map(Layer::Band).collect(),
+            Rule::Retouch {
+                retouch, hiding, ..
+            } => {
+                let bands = retouch.bands.iter().map(|band| Layer::Band(band.band));
+                let shows = matches!(retouch.how, How::Fill { .. });
+                bands
+                    .chain(hiding.iter().filter(|_| shows).map(|hiding| hiding.0))
+                    .collect()
+            }
         };
         let shrunk = self.shrunk(&layers, &reader);
         let counts: Vec<usize> = (0..levels)
@@ -109,7 +129,10 @@ impl Repaint<'_> {
                 done,
                 counts[0].max(1),
             )?;
-            let found = self.change(&reader, 0, window, piece, &layers, &mut writers)?;
+            let found = match self.rule {
+                Rule::Retouch { .. } => self.retouch(&reader, window, piece, &mut writers)?,
+                _ => self.change(&reader, 0, window, piece, &layers, &mut writers)?,
+            };
             for (layer, part) in found {
                 changed.insert(layer.0, layer.1);
                 reach(&mut reached[0], piece, part);
@@ -208,9 +231,9 @@ impl Repaint<'_> {
         let whole = pieces.window(level, (column, row));
         let part = whole.overlap(window).expect("the window touches the piece");
         let mut inside = Vec::new();
-        if let Rule::Set { fill, pixels, .. } = &mut self.rule {
-            inside = match fill {
-                Some(fill) => fill.inside(part),
+        if let Rule::Set { chosen, pixels, .. } = &mut self.rule {
+            inside = match chosen {
+                Some(chosen) => chosen.inside(part),
                 None => vec![true; part.width * part.height],
             };
             let count = inside.iter().filter(|&&inside| inside).count();
@@ -261,9 +284,168 @@ impl Repaint<'_> {
                         }
                     }
                 }
+                Rule::Retouch { .. } => unreachable!("worked out by retouch"),
             }
             if let Some(window) = bounds.window() {
                 found.push(((place, writers.write(place, &stored)?), window));
+            }
+        }
+        Ok(found)
+    }
+
+    /// Works out new values for the pixels of one piece of the raster that lie in `window`, as [`change`](Self::change) does.
+    fn retouch(
+        &mut self,
+        reader: &Reader,
+        window: Window,
+        (column, row): (usize, usize),
+        writers: &mut Writers,
+    ) -> Result<Vec<((Place, crate::pieces::Piece), Window)>> {
+        let Rule::Retouch {
+            chosen,
+            retouch,
+            hiding,
+            pixels,
+            counts,
+        } = &mut self.rule
+        else {
+            unreachable!("only for retouching")
+        };
+        let pieces = &self.editing.pieces;
+        let size = pieces.levels[0];
+        let whole = pieces.window(0, (column, row));
+        let part = whole.overlap(window).expect("the window touches the piece");
+        let shows = matches!(retouch.how, How::Fill { .. });
+        let margin = retouch.margin();
+        let layers = (retouch.bands.iter().map(|band| Layer::Band(band.band)))
+            .chain(hiding.iter().filter(|_| shows).map(|hiding| hiding.0));
+        // What the piece stores, changed step by step.
+        let mut stored: Vec<(Layer, Vec<u8>, Bounds)> = Vec::new();
+        for layer in layers {
+            let mut pixels = Vec::new();
+            reader.read(layer, 0, whole, &mut pixels)?;
+            stored.push((layer, pixels, Bounds::default()));
+        }
+        let (mut raw, mut values, mut other) = (Vec::new(), Vec::new(), Vec::new());
+        for step in Retouch::steps(part) {
+            let inside = match chosen {
+                Some(chosen) => chosen.inside(step),
+                None => vec![true; step.width * step.height],
+            };
+            let count = inside.iter().filter(|&&inside| inside).count();
+            **pixels += count as u64;
+            if count == 0 {
+                continue;
+            }
+            let (x, y) = (step.x.saturating_sub(margin), step.y.saturating_sub(margin));
+            let around = Window {
+                x,
+                y,
+                width: (step.x + step.width + margin).min(size.0) - x,
+                height: (step.y + step.height + margin).min(size.1) - y,
+            };
+            // Which pixels can be seen.
+            let mut shown = vec![true; around.width * around.height];
+            for &(layer, _) in hiding.iter() {
+                reader.values(layer, 0, around, &mut raw, &mut other)?;
+                for (shown, value) in shown.iter_mut().zip(&other) {
+                    *shown &= *value > 0.0;
+                }
+            }
+            let at = |index: usize| {
+                (step.y - around.y + index / step.width) * around.width + step.x - around.x
+                    + index % step.width
+            };
+            // All pixels to be filled count as gaps, also those of other pieces in the margin.
+            let mut wiped = Vec::new();
+            if let How::Fill {
+                only_gaps: false, ..
+            } = retouch.how
+                && let Some(shared) = around.overlap(window)
+            {
+                let inside = match chosen {
+                    Some(chosen) => chosen.inside(shared),
+                    None => vec![true; shared.width * shared.height],
+                };
+                for (index, _) in inside.iter().enumerate().filter(|(_, inside)| **inside) {
+                    let (x, y) = (
+                        shared.x + index % shared.width,
+                        shared.y + index / shared.width,
+                    );
+                    wiped.push((y - around.y) * around.width + x - around.x);
+                }
+            }
+            // Those that get a value, and those that were to get one.
+            let mut got = vec![false; step.width * step.height];
+            let mut targets = vec![false; step.width * step.height];
+            for (band, (layer, piece, bounds)) in retouch.bands.iter().zip(&mut stored) {
+                reader.values(*layer, 0, around, &mut raw, &mut values)?;
+                for (value, &shown) in values.iter_mut().zip(&shown) {
+                    if !shown || is_missing(band.numbers, retouch.nodata, *value) {
+                        *value = f64::NAN;
+                    }
+                }
+                for &index in &wiped {
+                    values[index] = f64::NAN;
+                }
+                if let How::Fill { only_gaps, .. } = retouch.how {
+                    for (index, target) in targets.iter_mut().enumerate() {
+                        *target |= inside[index] && (!only_gaps || values[at(index)].is_nan());
+                    }
+                }
+                let new = retouch.work_out(band, &mut values, around, step, &inside);
+                let bytes = band.numbers.bytes();
+                let mut fitted = [0; 8];
+                for (index, value) in new.into_iter().enumerate() {
+                    let Some(value) = value else { continue };
+                    got[index] = true;
+                    let fitted = &mut fitted[..bytes];
+                    band.numbers.store(retouch.fit(band, value, counts), fitted);
+                    let (x, y) = (step.x + index % step.width, step.y + index / step.width);
+                    let at = ((y - whole.y) * whole.width + x - whole.x) * bytes;
+                    let old = &mut piece[at..][..bytes];
+                    if *old != *fitted {
+                        old.copy_from_slice(fitted);
+                        bounds.add(x, y);
+                    }
+                }
+            }
+            counts.reached += got.iter().filter(|&&got| got).count() as u64;
+            if shows {
+                counts.targets += targets.iter().filter(|&&target| target).count() as u64;
+                let missed = targets
+                    .iter()
+                    .zip(&got)
+                    .filter(|(target, got)| **target && !**got);
+                counts.out_of_reach += missed.count() as u64;
+                let hidden = stored.iter_mut().skip(retouch.bands.len());
+                for ((_, piece, bounds), &(layer, show)) in hidden.zip(hiding.iter()) {
+                    let numbers = pieces.numbers(layer)?;
+                    let bytes = numbers.bytes();
+                    let mut new = [0; 8];
+                    numbers.store(show, &mut new[..bytes]);
+                    for (index, _) in got.iter().enumerate().filter(|(_, got)| **got) {
+                        let (x, y) = (step.x + index % step.width, step.y + index / step.width);
+                        let at = ((y - whole.y) * whole.width + x - whole.x) * bytes;
+                        let old = &mut piece[at..][..bytes];
+                        if *old != new[..bytes] {
+                            old.copy_from_slice(&new[..bytes]);
+                            bounds.add(x, y);
+                        }
+                    }
+                }
+            }
+        }
+        let mut found = Vec::new();
+        for (layer, piece, bounds) in stored {
+            if let Some(changed) = bounds.window() {
+                let place = Place {
+                    level: 0,
+                    row,
+                    column,
+                    layer,
+                };
+                found.push(((place, writers.write(place, &piece)?), changed));
             }
         }
         Ok(found)

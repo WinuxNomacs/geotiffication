@@ -44,7 +44,7 @@ pub struct Filled {
     /// The file to write, ending in .tif or .tiff
     result: PathBuf,
     /// How far data may lie from a gap, in pixels of the result
-    #[arg(long, value_name = "PIXELS", default_value_t = 100)]
+    #[arg(long, value_name = "PIXELS", default_value_t = geotiffy_core::USUAL_REACH)]
     distance: usize,
     #[command(flatten)]
     bands: Bands,

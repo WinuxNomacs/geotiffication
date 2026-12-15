@@ -12,6 +12,7 @@ use crate::crs::{Conversion, Crs};
 use crate::cut::{Cut, Fill, Shape};
 use crate::description::{Description, control_points, same_nodata};
 use crate::error::{Error, Result};
+use crate::gaps::{FARTHEST, Gaps, USUAL_REACH};
 use crate::identify::shortest;
 use crate::job::{OnProgress, report};
 use crate::new_file::{COMPANIONS, with_suffix};
@@ -22,10 +23,14 @@ use crate::pieces::{Changed, Layer, Pieces, Reader, with_layer};
 use crate::placed::Affine;
 use crate::raster::{Raster, Window};
 use crate::repaint::{Repaint, Rule, is_missing};
+use crate::retouch::{Band, Chosen, Counts, How, Retouch};
 use crate::saving::is_jpeg;
 
 /// The part of an edit that is looking for a value that no pixel has, when it has to.
 const LOOKING: f64 = 0.4;
+
+/// The widest that smoothing reaches, in pixels.
+pub const SMOOTHEST: usize = 50;
 
 /// Which pixels an edit changes.
 #[derive(Debug, Clone, PartialEq)]
@@ -37,6 +42,12 @@ pub enum Spot {
     },
     /// Those whose middle lies in a polygon, or that touch an area.
     Inside(Cut),
+    /// Those whose middle lies at most `radius` from a line, as a brush paints them. The line is in columns and rows of the
+    /// file, counted from its top left corner: the middle of the first pixel is at 0.5, 0.5. A line of one point is a circle.
+    Stroke {
+        line: Vec<(f64, f64)>,
+        radius: f64,
+    },
     Everywhere,
 }
 
@@ -46,6 +57,24 @@ pub enum Change {
     /// for all the bands, or one for each.
     Values(Vec<f64>),
     NoData,
+    /// Values from the data around: the mean of the nearest in each quarter around a pixel, the nearer counting more. Classes
+    /// take the nearest value. `distance` is how far away that data may lie, in pixels: when it is not given, far enough to
+    /// reach the middle of the pixels, or 100 for gaps. `only_gaps` leaves the pixels with data as they are. With
+    /// [`Spot::Everywhere`] only gaps can be filled.
+    Fill {
+        distance: Option<usize>,
+        only_gaps: bool,
+    },
+    /// Added to what the pixels mean, as a click shows it. One value for all the bands, or one for each. Pixels without data
+    /// stay so, and values that the file cannot hold are cut off.
+    Add(Vec<f64>),
+    /// Multiplies what the pixels mean, as [`Change::Add`] adds to it.
+    Multiply(Vec<f64>),
+    /// The mean of the pixels with data at most `radius` columns and rows away, the nearer counting more, as a bell curve whose
+    /// standard deviation is half the radius. Pixels without data stay so. From 1 to [`SMOOTHEST`].
+    Smooth {
+        radius: usize,
+    },
 }
 
 /// A change to pixels.
@@ -68,6 +97,10 @@ pub struct Edited {
     pub values: Vec<f64>,
     /// How the file says from now on which pixels hold no data, when it could not before.
     pub marking: Option<NewMarking>,
+    /// Values worked out that the file could not hold, which became the lowest or highest that it can.
+    pub cut_off: u64,
+    /// Pixels to be filled that had no data near enough, which stay as they were.
+    pub out_of_reach: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -240,8 +273,16 @@ impl Editing {
     pub fn edit(&mut self, edit: &Edit, on_progress: OnProgress) -> Result<Edited> {
         self.check_is_same()?;
         let reader = Reader::new(self.open()?, &self.pieces, self.over_file());
-        let (window, fill) = self.spot(&edit.spot, &reader.file)?;
+        let (window, chosen) = self.spot(&edit.spot, &reader.file)?;
         let bands = self.bands(&reader.file, &edit.bands)?;
+        if let Some(retouch) = self.retouch(edit, window, &reader.file, &bands)? {
+            let (edited, changed, about) =
+                self.retouch_pixels(&retouch, reader, window, chosen.as_ref(), on_progress)?;
+            if edited.is_different {
+                self.add(changed, about);
+            }
+            return Ok(edited);
+        }
         let mut about = self.about().clone();
         let (mut values, mut marking, mut start) = (Vec::new(), None, 0.0);
 
@@ -271,6 +312,9 @@ impl Editing {
                 if about.has_mask {
                     layers.push((Layer::Mask, 255.0));
                 }
+            }
+            Change::Fill { .. } | Change::Add(_) | Change::Multiply(_) | Change::Smooth { .. } => {
+                unreachable!("retouched above")
             }
             Change::NoData => {
                 let in_all_bands = |what: &str| match bands == reader.file.colours() {
@@ -315,7 +359,7 @@ impl Editing {
             about: &about,
             masks_overviews: self.masks_overviews(&reader.file)?,
             rule: Rule::Set {
-                fill: fill.as_ref(),
+                chosen: chosen.as_ref(),
                 values: &layers,
                 pixels: &mut pixels,
             },
@@ -335,7 +379,162 @@ impl Editing {
             is_different,
             values,
             marking,
+            cut_off: 0,
+            out_of_reach: 0,
         })
+    }
+
+    /// How the pixels get new values from their old ones, or `None` when they are simply set.
+    fn retouch(
+        &self,
+        edit: &Edit,
+        window: Window,
+        file: &Raster,
+        bands: &[usize],
+    ) -> Result<Option<Retouch>> {
+        let mut amounts = &[0.0][..];
+        let how = match &edit.change {
+            Change::Values(_) | Change::NoData => return Ok(None),
+            &Change::Fill {
+                distance,
+                only_gaps,
+            } => {
+                let only_gaps = only_gaps || edit.spot == Spot::Everywhere;
+                let reach = match distance {
+                    Some(distance) if (1..=FARTHEST).contains(&distance) => distance,
+                    Some(_) => {
+                        return Err(Error::new(format!(
+                            "the distance goes from 1 to {FARTHEST} pixels"
+                        )));
+                    }
+                    None if only_gaps => USUAL_REACH,
+                    // Far enough from the edge of the window to its middle.
+                    None => (window.width.min(window.height) / 2 + 2).min(FARTHEST),
+                };
+                let gaps = Gaps {
+                    reach,
+                    mixes: !self.has_classes,
+                };
+                How::Fill { gaps, only_gaps }
+            }
+            Change::Add(values) | Change::Multiply(values) => {
+                if ![1, bands.len()].contains(&values.len()) {
+                    return Err(Error::new(format!(
+                        "{} values are given for {} bands",
+                        values.len(),
+                        bands.len()
+                    )));
+                }
+                if let Some(value) = values.iter().find(|value| !value.is_finite()) {
+                    return Err(Error::new(format!(
+                        "{value} is not a number to compute with"
+                    )));
+                }
+                amounts = values;
+                match edit.change {
+                    Change::Add(_) => How::Add,
+                    _ => How::Multiply,
+                }
+            }
+            &Change::Smooth { radius } => {
+                if self.has_classes {
+                    return Err(Error::new(
+                        "the file holds classes, whose values cannot be mixed: sieve removes small patches of them",
+                    ));
+                }
+                if !(1..=SMOOTHEST).contains(&radius) {
+                    return Err(Error::new(format!(
+                        "the radius of smoothing goes from 1 to {SMOOTHEST} pixels"
+                    )));
+                }
+                How::Smooth { radius }
+            }
+        };
+        let description = &self.about().description;
+        let mut changed = Vec::new();
+        for (index, &band) in bands.iter().enumerate() {
+            if Some(band) == file.hiding_band() {
+                return Err(Error::new(format!(
+                    "band {band} says how opaque pixels are, so it can only be given a value"
+                )));
+            }
+            let numbers = self.pieces.numbers(Layer::Band(band))?;
+            let mut highest = numbers.limits().1;
+            if let Some(bits) = file.bits(band)? {
+                if !numbers.is_whole() {
+                    return Err(Error::new(format!(
+                        "band {band} holds fractions of {bits} bits, which cannot be changed"
+                    )));
+                }
+                highest = highest.min(f64::from(bits).exp2() - 1.0);
+            }
+            let said = &description.bands[band - 1];
+            changed.push(Band {
+                band,
+                numbers,
+                highest,
+                scale: said.scale,
+                offset: said.offset,
+                amount: amounts[index.min(amounts.len() - 1)],
+            });
+        }
+        Ok(Some(Retouch {
+            how,
+            bands: changed,
+            nodata: description.nodata,
+        }))
+    }
+
+    /// Returns what changed and what the file then says about itself, too.
+    fn retouch_pixels(
+        &self,
+        retouch: &Retouch,
+        reader: Reader,
+        window: Window,
+        chosen: Option<&Chosen>,
+        on_progress: OnProgress,
+    ) -> Result<(Edited, Changed, About)> {
+        let about = self.about().clone();
+        let mut hiding = Vec::new();
+        if let Some(band) = reader.file.hiding_band() {
+            hiding.push((Layer::Band(band), reader.file.opaque()));
+        }
+        if about.has_mask {
+            hiding.push((Layer::Mask, 255.0));
+        }
+        let (mut pixels, mut counts) = (0, Counts::default());
+        let changed = Repaint {
+            editing: self,
+            about: &about,
+            masks_overviews: self.masks_overviews(&reader.file)?,
+            rule: Rule::Retouch {
+                chosen,
+                retouch,
+                hiding: &hiding,
+                pixels: &mut pixels,
+                counts: &mut counts,
+            },
+        }
+        .run(reader, window, on_progress)?;
+        if pixels == 0 {
+            return Err(Error::new("no pixel has its middle inside the outline"));
+        }
+        if counts.reached == 0 {
+            return Err(Error::new(match retouch.how {
+                How::Fill { .. } if counts.targets == 0 => "the pixels have no gaps to fill",
+                How::Fill { .. } => "no data lies near enough to the pixels to fill them",
+                _ => "the pixels hold no data",
+            }));
+        }
+        let edited = Edited {
+            pixels,
+            is_different: !changed.is_empty(),
+            values: Vec::new(),
+            marking: None,
+            cut_off: counts.cut_off,
+            out_of_reach: counts.out_of_reach,
+        };
+        Ok((edited, changed, about))
     }
 
     /// Changes what the file says about itself. With `change_pixels`, those that have the old nodata value get the new one.
@@ -578,7 +777,7 @@ impl Editing {
     }
 
     /// The pixels that can change, and an outline if not all of them do.
-    fn spot(&self, spot: &Spot, file: &Raster) -> Result<(Window, Option<Fill>)> {
+    fn spot(&self, spot: &Spot, file: &Raster) -> Result<(Window, Option<Chosen>)> {
         let size = self.pieces.levels[0];
         let cut = match spot {
             Spot::Everywhere => return Ok((whole(size), None)),
@@ -595,6 +794,43 @@ impl Editing {
                 return Ok((pixel, None));
             }
             Spot::Inside(cut) => cut,
+            Spot::Stroke { line, radius } => {
+                let is_real = |value: &f64| value.is_finite();
+                let points = line.iter().flat_map(|point| [point.0, point.1]);
+                if line.is_empty()
+                    || !(radius.is_finite() && *radius > 0.0)
+                    || !points.clone().all(|value| is_real(&value))
+                {
+                    return Err(Error::new(
+                        "a stroke takes a point or more and a radius above 0",
+                    ));
+                }
+                let side = |values: &mut dyn Iterator<Item = f64>, end: usize| {
+                    let (low, high) = values
+                        .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), value| {
+                            (low.min(value), high.max(value))
+                        });
+                    let first = (low - radius).floor().clamp(0.0, end as f64) as usize;
+                    let last = (high + radius).ceil().clamp(0.0, end as f64) as usize;
+                    (first, last)
+                };
+                let (west, east) = side(&mut line.iter().map(|point| point.0), size.0);
+                let (north, south) = side(&mut line.iter().map(|point| point.1), size.1);
+                if west >= east || north >= south {
+                    return Err(Error::new("the stroke lies outside the file"));
+                }
+                let window = Window {
+                    x: west,
+                    y: north,
+                    width: east - west,
+                    height: south - north,
+                };
+                let chosen = Chosen::Stroke {
+                    line: line.clone(),
+                    radius: *radius,
+                };
+                return Ok((window, Some(chosen)));
+            }
         };
         let crs = self.about().description.crs.as_ref();
         let transform = file.transform().unwrap_or(Affine::UNPLACED.0);
@@ -608,7 +844,7 @@ impl Editing {
         let fill = (!is_window).then(|| {
             let to_pixels = Affine(transform).inverse();
             let to_pixels = to_pixels.expect("the pixels have a size");
-            Fill::new(&outlines, |corner| to_pixels.apply(corner))
+            Chosen::Outline(Fill::new(&outlines, |corner| to_pixels.apply(corner)))
         });
         Ok((window, fill))
     }
