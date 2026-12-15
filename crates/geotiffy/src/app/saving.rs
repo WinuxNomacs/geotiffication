@@ -2,7 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
-use geotiffy_core::{Area, Crs, Drawn, LineFile, PlacedRaster, STYLE_SUFFIX, Style, draw_map};
+use geotiffy_core::{
+    Area, Crs, Drawn, LineFile, PROJECT_ENDING, PlacedRaster, STYLE_SUFFIX, Style, draw_map,
+};
 
 use super::files::{InUse, LayerFile};
 use super::view::View;
@@ -70,6 +72,11 @@ pub fn possible_name(name: &str) -> String {
     name.chars()
         .map(|it| if is_possible(it) { it } else { '-' })
         .collect()
+}
+
+/// The same for a project.
+pub fn project_name(chosen: PathBuf) -> (PathBuf, bool) {
+    with_ending(chosen, &[PROJECT_ENDING], &format!(".{PROJECT_ENDING}"))
 }
 
 /// The same for a style.

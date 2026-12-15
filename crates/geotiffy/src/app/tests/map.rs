@@ -5,7 +5,7 @@ use super::*;
 #[test]
 fn an_empty_window_says_what_to_do() {
     let window = window();
-    window.get_by_label("Drop raster files here, or choose Open");
+    window.get_by_label("Drop raster files or a project here, or choose File, Open");
     window.get_by_label("No layers yet.");
 }
 
@@ -233,7 +233,7 @@ fn layers_can_be_moved_renamed_hidden_and_removed() {
     wait(&mut window, "the files to be closed", |app| {
         app.reader.is_idle()
     });
-    window.get_by_label("Drop raster files here, or choose Open");
+    window.get_by_label("Drop raster files or a project here, or choose File, Open");
     fs::remove_file(at("one.tif")).unwrap();
 }
 

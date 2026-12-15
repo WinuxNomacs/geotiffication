@@ -14,6 +14,7 @@ mod making;
 mod measuring;
 mod open_dialog;
 mod panels;
+mod projects;
 mod reader;
 mod saving;
 mod sources;
@@ -34,8 +35,8 @@ use std::time::Duration;
 
 use eframe::egui::{self, Key, Rect, Ui};
 use geotiffy_core::{
-    Area, Channel, Crs, LayerData, LayerId, Map, RasterLayer, Reclassification, Row, Ruler,
-    STYLE_SUFFIX, Style, Table, Within,
+    Area, Channel, Crs, LayerData, LayerId, Map, PROJECT_ENDING, Project, RasterLayer,
+    Reclassification, Row, Ruler, STYLE_SUFFIX, Style, Table, Within,
 };
 
 use analysing::Analysing;
@@ -110,6 +111,20 @@ struct App {
 
     waiting: VecDeque<PathBuf>,
     opening: Option<(PathBuf, Job<Result<Opened, String>>)>,
+    /// The layers of a project that are opened next, before what waits.
+    project_layers: VecDeque<projects::Queued>,
+    /// The layer of a project that is being opened.
+    opening_layer: Option<projects::Queued>,
+    loading_project: Option<(PathBuf, Job<Result<Project, String>>)>,
+    /// A project that replaces the map once the user agrees.
+    next_project: Option<projects::Next>,
+    /// The project that the map was opened from or saved as.
+    project: Option<projects::Current>,
+    /// What the user is asked about, since it would lose changes to the project.
+    project_question: Option<Leaving>,
+    saving_project: Option<projects::Saving>,
+    /// A layer whose file is missing, and the file the user chose for it.
+    finding_file: Option<(LayerId, Job<Chosen>)>,
     reloading: Vec<(LayerId, Job<Result<Opened, String>>)>,
     asking: Option<Job<Result<Vec<PathBuf>, String>>>,
     /// Layers, and whether overviews that they have already are to be replaced.
@@ -178,10 +193,17 @@ enum Leaving {
     Remove(LayerId),
     Reload(LayerId),
     Close,
+    /// Empties the map.
+    New,
+    /// Opens the project that is next in place of the map.
+    OpenProject,
 }
 
 /// `None` when no file was chosen.
 type ChosenPolygons = Result<Option<Polygons>, String>;
+
+/// `None` when no file was chosen.
+type Chosen = Result<Option<PathBuf>, String>;
 
 /// `None` when no file was chosen.
 type LoadedTable = Result<Option<Vec<Row>>, String>;
@@ -231,6 +253,14 @@ impl App {
             canvas: Rect::ZERO,
             last_number: 0,
             waiting: VecDeque::new(),
+            project_layers: VecDeque::new(),
+            opening_layer: None,
+            loading_project: None,
+            next_project: None,
+            project: None,
+            project_question: None,
+            saving_project: None,
+            finding_file: None,
             opening: None,
             reloading: Vec::new(),
             asking: None,
@@ -325,6 +355,7 @@ impl App {
             self.crs_choice = Some(choice);
         }
         self.ask_before_leaving(&context);
+        self.ask_about_project(&context);
         actions.extend(self.editing_key(&context));
         for action in actions {
             self.act(action, &context, frame);
@@ -382,8 +413,13 @@ impl App {
             name.to_string_lossy().into_owned()
         };
         let opening = self.opening.iter().map(|(file, _)| file);
+        let of_project = self.project_layers.iter().map(|queued| &queued.layer.file);
         layers::Panel {
-            opening: opening.chain(&self.waiting).map(name).collect(),
+            opening: opening
+                .chain(of_project)
+                .chain(&self.waiting)
+                .map(name)
+                .collect(),
             map: &mut self.map,
             shown: &self.shown,
             building: self.building.as_ref(),
@@ -474,6 +510,8 @@ impl App {
         self.receive_styles();
         self.receive_ranges(context);
         self.receive_made(context);
+        self.receive_projects(context);
+        self.receive_found_file();
         self.analysing.summing.receive(context);
         if self.is_analysing() {
             let rasters = candidates(&self.map, &self.shown);
@@ -504,20 +542,43 @@ impl App {
             }
         }
         if let Some((file, job)) = self.opening.take() {
-            match job.result() {
-                None => self.opening = Some((file, job)),
-                Some(Some(Ok(opened))) => self.add(opened, context),
-                Some(Some(Err(message))) => self.messages.push(message),
-                Some(None) => self
-                    .messages
-                    .push(format!("Opening {} stopped unexpectedly", file.display())),
+            let failed = match job.result() {
+                None => {
+                    self.opening = Some((file, job));
+                    None
+                }
+                Some(Some(Ok(opened))) => {
+                    let added = self.add(opened, context);
+                    if let Some(queued) = self.opening_layer.take() {
+                        self.opened_queued(queued, Some(added));
+                    }
+                    None
+                }
+                Some(Some(Err(message))) => Some(message),
+                Some(None) => Some(format!("Opening {} stopped unexpectedly", file.display())),
+            };
+            match (failed, self.opening_layer.take()) {
+                // A layer of a project keeps its place.
+                (Some(message), Some(queued)) => self.add_missing(queued, message),
+                (Some(message), None) => self.messages.push(message),
+                (None, queued) => self.opening_layer = queued,
             }
         }
-        // While the map moves to another coordinate system, a new layer would be placed in the old one.
-        if self.opening.is_none()
+        // While the map moves to another coordinate system, a new layer would be placed in the old one. A project replaces
+        // the map, so what comes after it waits.
+        let is_free = self.opening.is_none()
             && self.moving.is_none()
-            && let Some(file) = self.waiting.pop_front()
-        {
+            && self.loading_project.is_none()
+            && self.next_project.is_none();
+        if !is_free {
+            return;
+        }
+        if let Some(queued) = self.project_layers.pop_front() {
+            self.open_queued(queued, context);
+        } else if let Some(file) = self.waiting.pop_front() {
+            if Project::is_project(&file) {
+                return self.load_project(file, context);
+            }
             let (path, map) = (file.clone(), self.map.crs.clone());
             let job = Job::start(context, move || {
                 jobs::open(&LayerFile::new(path), map.as_ref(), None)
@@ -632,7 +693,7 @@ impl App {
     }
 
     /// Adds a file that has been opened as a layer.
-    fn add(&mut self, opened: Opened, context: &egui::Context) {
+    fn add(&mut self, opened: Opened, context: &egui::Context) -> LayerId {
         let (info, style) = (opened.info.clone(), opened.style.clone());
         let mut file = opened.file.clone();
         if let Some(other) = (self.shown.values()).find(|it| it.file.is_same_file(&file)) {
@@ -659,6 +720,7 @@ impl App {
             self.to_build.push_back((layer, false));
         }
         self.refresh(layer, opened, context);
+        layer
     }
 
     /// Shows a layer as its file has just been found to be.
@@ -767,7 +829,13 @@ impl App {
                     build.progress.stop();
                 }
             }
-            Action::GiveUpOpening => self.opening = None,
+            Action::GiveUpOpening => {
+                self.opening = None;
+                if let Some(queued) = self.opening_layer.take() {
+                    self.add_missing(queued, "Its opening was stopped.".into());
+                }
+            }
+            Action::FindFile(layer) => self.find_file(layer, context, frame),
             Action::ChooseCrs => self.crs_choice = Some(CrsChoice::new(&self.map)),
             Action::UseCrs(crs) => self.change_crs(crs, context),
             Action::ShowStyle(layer) => {
@@ -1389,13 +1457,11 @@ impl App {
         if self.asking.is_some() {
             return;
         }
-        // Linux tells capitals from small letters.
-        let endings: Vec<String> = (geotiffy_core::Raster::endings())
-            .flat_map(|ending| [ending.to_owned(), ending.to_uppercase()])
-            .collect();
+        let mut endings = projects::raster_endings();
+        endings.extend([PROJECT_ENDING.to_owned(), PROJECT_ENDING.to_uppercase()]);
         let mut dialog = rfd::FileDialog::new()
             .set_title("Open files")
-            .add_filter("Rasters", &endings)
+            .add_filter("Rasters and projects", &endings)
             .add_filter("All files", &["*"]);
         if let Some(frame) = frame {
             dialog = dialog.set_parent(frame);

@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use crate::crs::Crs;
 use crate::raster::RasterInfo;
 use crate::style::Style;
@@ -31,12 +33,22 @@ pub struct Layer {
 #[non_exhaustive]
 pub enum LayerData {
     Raster(Box<RasterLayer>),
+    /// A layer of a project whose file cannot be opened. It keeps its place and style until the file is found.
+    Missing(Box<MissingLayer>),
 }
 
 #[derive(Debug, Clone)]
 pub struct RasterLayer {
     pub info: RasterInfo,
     pub style: Style,
+}
+
+#[derive(Debug, Clone)]
+pub struct MissingLayer {
+    pub file: PathBuf,
+    pub style: Style,
+    /// Why it cannot be opened.
+    pub reason: String,
 }
 
 impl Layer {
@@ -49,6 +61,7 @@ impl LayerData {
     pub fn crs(&self) -> Option<&Crs> {
         match self {
             LayerData::Raster(raster) => raster.info.crs.as_ref(),
+            LayerData::Missing(_) => None,
         }
     }
 }

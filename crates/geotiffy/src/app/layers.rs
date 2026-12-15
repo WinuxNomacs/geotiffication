@@ -72,6 +72,8 @@ pub enum Action {
     LoadTable,
     /// Finds the ranges of a layer again, in what the map shows now.
     LookAgain(LayerId),
+    /// Asks for the file of a layer whose file is missing.
+    FindFile(LayerId),
 }
 
 /// The layer whose name is being changed, and the new name.
@@ -125,6 +127,7 @@ impl Panel<'_> {
         let Some(layer) = self.map.layer_mut(id) else {
             return;
         };
+        let is_missing = matches!(layer.data, LayerData::Missing(_));
         ui.horizontal(|ui| {
             let handle = Id::unique(("handle", id));
             ui.dnd_drag_source(handle, id, show_handle)
@@ -139,18 +142,23 @@ impl Panel<'_> {
                 let menu = ui.menu_button("...", |ui| {
                     let up = place.checked_sub(1).map(|place| Action::Move(id, place));
                     let down = (!is_last).then_some(Action::Move(id, place + 1));
+                    let file = (!is_missing).then_some(id);
                     for (text, action) in [
-                        ("Zoom to layer", Some(Action::ZoomTo(id))),
-                        ("Actual size", Some(Action::ActualSize(id))),
-                        ("Style", Some(Action::ShowStyle(id))),
-                        ("Analyse", Some(Action::ShowAnalysis(id))),
-                        ("Edit", Some(Action::ShowEditor(id))),
-                        ("Export", Some(Action::ShowExport(id))),
+                        ("Find the file", is_missing.then_some(Action::FindFile(id))),
+                        ("Zoom to layer", file.map(Action::ZoomTo)),
+                        ("Actual size", file.map(Action::ActualSize)),
+                        ("Style", file.map(Action::ShowStyle)),
+                        ("Analyse", file.map(Action::ShowAnalysis)),
+                        ("Edit", file.map(Action::ShowEditor)),
+                        ("Export", file.map(Action::ShowExport)),
                         ("Move up", up),
                         ("Move down", down),
-                        ("Reload", Some(Action::Reload(id))),
+                        ("Reload", file.map(Action::Reload)),
                         ("Remove from the map", Some(Action::Remove(id))),
                     ] {
+                        if text == "Find the file" && !is_missing {
+                            continue;
+                        }
                         let button = egui::Button::new(text);
                         if ui.add_enabled(action.is_some(), button).clicked() {
                             self.actions.extend(action);
@@ -175,11 +183,24 @@ impl Panel<'_> {
         if ui.add(slider).on_hover_text("Opacity").changed() {
             layer.opacity = percent / 100.0;
         }
-        if let LayerData::Raster(raster) = &layer.data {
-            let text = RichText::new(summary(&raster.info)).weak().small();
-            ui.add(egui::Label::new(text).wrap())
-                .on_hover_text(raster.info.path.display().to_string());
-            legend::show(ui, raster);
+        match &layer.data {
+            LayerData::Raster(raster) => {
+                let text = RichText::new(summary(&raster.info)).weak().small();
+                ui.add(egui::Label::new(text).wrap())
+                    .on_hover_text(raster.info.path.display().to_string());
+                legend::show(ui, raster);
+            }
+            LayerData::Missing(missing) => {
+                warning(ui, &format!("Not shown: {}", missing.reason));
+                let text = RichText::new(missing.file.display().to_string())
+                    .weak()
+                    .small();
+                ui.add(egui::Label::new(text).wrap());
+                if ui.small_button("Find the file").clicked() {
+                    self.actions.push(Action::FindFile(id));
+                }
+            }
+            _ => {}
         }
         if let Some(shown) = self.shown.get(&id) {
             self.notes(ui, id, shown, has_map_crs);

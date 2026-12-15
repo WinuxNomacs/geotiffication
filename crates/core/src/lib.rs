@@ -79,7 +79,7 @@ pub use gaps::{FARTHEST, USUAL_REACH};
 pub use identify::{BandValue, Number, Pixel};
 pub use job::OnProgress;
 pub use lines::LineFile;
-pub use map::{Layer, LayerData, LayerId, Map, RasterLayer};
+pub use map::{Layer, LayerData, LayerId, Map, MissingLayer, RasterLayer};
 pub use map_picture::{Drawn, draw_map};
 pub use numbers::Numbers;
 pub use overlay::EditedView;

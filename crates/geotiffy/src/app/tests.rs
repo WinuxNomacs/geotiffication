@@ -17,6 +17,7 @@ mod analysing;
 mod editing;
 mod exporting;
 mod map;
+mod projects;
 mod styling;
 
 /// The app is made in the first frame, since its threads need the context of the window.
@@ -74,6 +75,13 @@ fn is_quiet(app: &App) -> bool {
         && app.exporting.making.is_idle()
         && app.analysing.is_idle()
         && !app.identified.as_ref().is_some_and(Identified::is_waiting)
+        && app.loading_project.is_none()
+        && app.project_layers.is_empty()
+        && app.saving_project.is_none()
+        && app.finding_file.is_none()
+        // A project waits for an answer, or for nothing.
+        && (app.next_project.is_none() || app.question.is_some() || app.project_question.is_some()
+            || app.next_project.as_ref().is_some_and(|next| next.is_asking))
 }
 
 fn open(files: &[&Path]) -> Window {
