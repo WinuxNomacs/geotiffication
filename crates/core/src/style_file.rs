@@ -119,7 +119,7 @@ struct Header {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Document {
+pub(crate) struct Document {
     /// The other name is from before the program was renamed.
     #[serde(alias = "geotiffication_style")]
     geotiffy_style: u32,
@@ -257,7 +257,7 @@ impl Default for Finishing {
 }
 
 impl Document {
-    fn of(style: &Style) -> Self {
+    pub(crate) fn of(style: &Style) -> Self {
         let name = |ramp: Ramp| ramp.name().to_owned();
         let show = match &style.colours {
             Colours::Bands([red, green, blue]) => Show::Bands {
@@ -325,7 +325,12 @@ impl Document {
     }
 
     /// `None` when something in it makes no sense.
-    fn style(self) -> Option<Style> {
+    /// Whether this version of the program knows what it says.
+    pub(crate) fn is_known(&self) -> bool {
+        self.geotiffy_style <= VERSION
+    }
+
+    pub(crate) fn style(self) -> Option<Style> {
         let colours = match self.show {
             Show::Bands { red, green, blue } => {
                 Colours::Bands([red.channel()?, green.channel()?, blue.channel()?])

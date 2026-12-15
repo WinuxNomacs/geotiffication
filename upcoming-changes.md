@@ -8,7 +8,7 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Up next**
 
-1. Projects and settings (to be planned with the user)
+1. Projects and settings ([design](#projects-and-settings)). In progress: part 2, projects in the window
 
 **Then, up to the first release**
 
@@ -27,6 +27,9 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Done**
 
+- Projects and settings, part 1 (2026-12-14): the project file and `geotiffy picture` of a project. Code in `crates/core/src/project.rs`
+  (and `crs.rs` for reading a system without file or network access) and `crates/geotiffy/src/picture.rs`, tests beside the code, in
+  `crates/core/tests/projects.rs` and `crates/geotiffy/tests/command_line.rs`, results [below](#results-of-projects-part-1).
 - Editing with undo, part 3 (2026-12-14): filling from around, raising, multiplying and smoothing, in the panel "Edit" and the command
   `edit`, and a brush on the map. Code in `crates/core/src` (`retouch.rs`, `repaint.rs`, `edit.rs`), `crates/geotiffy/src/edit.rs` and
   `crates/geotiffy/src/app` (`editing.rs`, `editing/`, `canvas.rs`), tests beside them, in `crates/core/tests/editing/retouching.rs`,
@@ -173,6 +176,93 @@ UI.
   distribution version to choose.
 - Upstream's CI config does not cover 64-bit ARM Linux, so treat it as untested.
 - GEOS is LGPL, and linking it statically affects the program's licence. Leave it out unless a feature needs it.
+
+## Projects and settings
+
+In the first plan (2026-12-12): "Layers, order, styles and view in one file; recent files and remembered settings." Planned with
+the user from 2026-12-14.
+
+### What there is now
+
+- Nothing is remembered between runs: the window opens at 1200 x 800, the panels in their first places, and the file dialogs
+  start wherever the system wants.
+- A style can be kept beside its raster (`hills.tif.style.json`, `style_file.rs`) or saved anywhere. The map opens a raster with
+  the style kept beside it, and finds its ranges again.
+- For each layer, the map holds its file, its name ("Rename" in its "..." menu in "Layers"), whether it is shown, its opacity and
+  its style. The map's coordinate system is set by the first layer, or chosen in the window "Coordinate system". The window holds
+  the view (centre and scale) and the place of each of its 7 panels.
+- The map's tools have "Open" (Ctrl+O) for rasters, and the window takes dropped files. Ctrl+S saves the edits of the layer in
+  "Edit".
+
+### Proposed design
+
+The project file, in the core library (`project.rs`), so that the command line and the SDK read it too:
+
+- JSON with a version number, as style files have. For each layer from the top: the file, the name, whether it is shown, the
+  opacity and the style. Also the map's coordinate system and the area the view shows (not its scale: the window can have
+  another size when it opens).
+- Files inside the project's folder are named relative to it, so the folder can be moved or sent with its project. Any other
+  file is named in full, so it is still found when the project's folder moves without it (changed while building: `../` names
+  broke when only the project's folder moved).
+- A layer opened from a project takes the project's style, not the one kept beside its file. Ranges are found again, as for
+  style files.
+- A file that is missing or cannot be read stays in "Layers", marked, with "Find the file" in its "..." menu, and the rest
+  opens. Saving the project keeps it.
+- Unsaved edits are not part of a project: it names files, and saving it says so when a layer has unsaved edits.
+- A project is untrusted input: its size, the number of layers (1,000), the length of names and every number are bounded and
+  checked, and a wrong one is an error message that names the project. A coordinate system is read with GDAL's limits for
+  untrusted text (no file and no network), and Windows names of devices (`\\.\`, `\\?\GLOBALROOT\`) are refused.
+- A project can name files on other computers (`\\server\share\a.tif`), and Windows offers such a computer the user's login when
+  a file there is opened. The window asks before it opens files on a computer other than the project's own (found while building).
+  Remote files over HTTP come in a later phase, with their limits.
+
+In the window:
+
+- Opening a project replaces the map's layers, and asks first when edits or project changes would be lost, as closing the
+  window does now. A project dropped on the window opens too. The window's title shows the project's name.
+- Closing the window, or opening another project, asks to save a project that has changed. A map that was never saved as a
+  project never asks.
+
+On the command line:
+
+- `geotiffy hills.geotiffy` and `geotiffy view hills.geotiffy` open it in the window.
+- `geotiffy picture hills.geotiffy map.png` draws its shown layers with their styles, over the area of its view.
+
+Settings, kept by the window itself, with nothing to save:
+
+- The window's size and place, the panels' places and whether they are open, the last folder of each file dialog, and the
+  10 files and projects opened last.
+- Through eframe's own `persistence` feature, in the folder it chooses: `%APPDATA%\geotiffy\data` on Windows,
+  `~/.local/share/geotiffy` on Linux. It adds one crate, `ron` (checked 2026-12-14 on crates.io and GitHub: 0.12.3 of 2026-10-28,
+  three releases in 2026, commits this week, several regular contributors, MIT or Apache-2.0, needs only `serde`, `bitflags`
+  and `typeid`). Writing our own JSON file instead would also mean keeping the window's place ourselves, which eframe already
+  does, also when a screen has gone.
+- A damaged settings file means the first settings, never a failed start. The tests use settings in memory.
+
+### Decided by the user, 2026-12-14
+
+- Projects end in `.geotiffy` (JSON inside), so that the release can give them an icon and open them on a double-click.
+- A menu "File" replaces "Open" at the start of the map's tools: Open (rasters or a project, Ctrl+O), Recent, Save project, Save
+  project as, New (an empty map), Save picture (moved from the tools).
+- Without a file, the window starts empty and lists the files and projects opened last on the empty map. Nothing opens by itself.
+- A project keeps nothing more than the layers (file, name, shown, opacity, style), their order, the map's coordinate system and
+  the view. Panels are settings of the window; drawn lines and the choices in "Export" and "Analyse" are work of the moment.
+
+### Results of projects, part 1
+
+- 7 tests in the core library and one for the command line. 14 deliberate mistakes (names, `..`, Windows device names, each bound,
+  hidden layers, order, size of the picture, other computers, layers that a save could replace, `--style`), all noticed.
+- 572 tests pass on Windows (26 s) and in the Linux container (13 s). clippy and fmt are clean. No new dependency.
+- `geotiffy view` and a bare `geotiffy map.geotiffy` still take rasters only: the window learns projects in part 2.
+
+### Parts
+
+1. **The project file and the command line:** `project.rs` in the core library (reading, checking, writing through `new_file.rs`,
+   relative names), `geotiffy view` and `geotiffy picture` for projects, `docs/command-line.md`.
+2. **Projects in the window:** the menu "File", opening and saving, layers whose file is missing, the title, the questions before
+   changes are lost.
+3. **Settings:** eframe's persistence, the window's size and place, the panels, the last folders, the recent files on the empty
+   map and in "File".
 
 ## Done: editing with undo
 
@@ -1250,7 +1340,6 @@ QGIS is GPL-2.0 and this program is MIT or Apache-2.0: follow its behaviour, but
 
 ## Open decisions
 
-- What a "project" contains, beyond layers, order, styles and view (projects phase).
 - WebP, LZMA and JPEG XL compression, each of which needs one more library (after the first release: JPEG XL and WebP files
   are marked "Later" in the feature list).
 
@@ -1275,3 +1364,5 @@ QGIS is GPL-2.0 and this program is MIT or Apache-2.0: follow its behaviour, but
   a second raster, and contours as GeoJSON, Shapefile and DXF ([details](#done-analysis)).
 - 2026-12-14: editing: undo until closing, "Save" replaces the checked file without keeping the old one, JPEG stays JPEG, and filling,
   raising, smoothing and a brush beside setting values ([details](#editing-with-undo)).
+- 2026-12-14: projects: `.geotiffy` files holding layers, order, styles, the map's system and the view; a menu "File"; an empty start with
+  recent files; settings kept by eframe ([details](#projects-and-settings)).

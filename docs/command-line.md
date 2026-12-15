@@ -20,6 +20,7 @@ geotiffy colours map.tif new.tif [--style ...] [the options of convert]
 geotiffy contours ground.tif lines.dxf --interval HEIGHT | --at HEIGHT,... [--base ...] [--band N] [--overwrite]
 geotiffy overviews map.tif [--overwrite]
 geotiffy picture map.tif map.png [--style ...] [--size ...] [--overwrite]
+geotiffy picture map.geotiffy map.png [--size ...] [--overwrite]
 geotiffy help convert                    describes a command and its options
 ```
 
@@ -418,10 +419,14 @@ for a file of 50 million pixels or more.
 
 Draws the whole file as a PNG picture, in the file's own coordinate system. Places without data are see-through.
 
+Given a [project](#projects) (a name ending in `.geotiffy`), it draws the project's shown layers over each other, each with its style
+and opacity, over the part of the map the project shows, in the map's coordinate system. `--style` is then an error. A layer whose file
+is missing or cannot be read is an error too, which names the file.
+
 - `--style`: a style saved in the window. Without it, the style kept beside the file (`map.tif.style.json`) is used, and
   without that one the look in which the window first opens the file.
 - `--size`: the longer side of the picture in pixels, 2000 by default and at most 10000. The picture never has more pixels
-  than the file.
+  than the file, or than the finest layer of a project.
 - `--overwrite`: replaces an existing result. Without it, that is an error.
 
 A style that is damaged, made by a later version, or names a band that the file does not have is an error, also when it is
@@ -429,3 +434,26 @@ the one beside the file. The window opens such a file in its first look instead,
 
 Of a large file without overviews only samples are read, so the picture is rough. A note on stderr says so, and the exit code
 is still 0. Opening the file in the window once builds its overviews.
+
+## Projects
+
+The window saves a map as a project: a JSON file ending in `.geotiffy`. Other programs may write one too:
+
+```json
+{
+  "geotiffy_project": 1,
+  "crs": { "name": "WGS 84 / UTM zone 17N", "epsg": 32617, "definition": { "type": "ProjectedCRS", "...": "PROJJSON" } },
+  "view": { "west": 500050, "south": 4499500, "east": 500450, "north": 4499900 },
+  "layers": [
+    { "file": "data/hills.tif", "name": "Hills", "shown": true, "opacity": 0.5, "style": { "geotiffy_style": 1, "...": "as in a style file" } }
+  ]
+}
+```
+
+- `layers` go from the top down, at most 1000.
+- `file` is relative to the project's folder, with forward slashes, for a file inside that folder, and the full name for any other.
+- `crs` is the map's coordinate system, as PROJJSON in `definition`, or else by its `epsg` code alone. `null` lets the first layer set it.
+- `view` is the part of the map in view, in its coordinate system, or `null`.
+- `style` is what a style file holds.
+
+A project that is damaged, made by a later version, or has a number out of its range is an error that names the project.

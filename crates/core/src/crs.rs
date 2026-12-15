@@ -1,4 +1,5 @@
-use std::iter;
+use std::ffi::{CString, c_char};
+use std::{iter, ptr};
 
 use gdal::spatial_ref::{AxisMappingStrategy, CoordTransform, SpatialRef};
 
@@ -23,6 +24,33 @@ impl Crs {
         SpatialRef::from_epsg(code)
             .map(|srs| Crs::of(&srs))
             .map_err(|_| Error::new(format!("there is no coordinate system EPSG:{code}")))
+    }
+
+    /// A system written as PROJJSON by someone else. GDAL may neither open a file nor connect anywhere to read it.
+    pub(crate) fn from_projjson(text: &str) -> Result<Self> {
+        engine::start();
+        let wrong = || Error::new("its coordinate system is not one that can be read");
+        if !text.starts_with('{') {
+            return Err(wrong());
+        }
+        let text = CString::new(text).map_err(|_| wrong())?;
+        let limits = [c"ALLOW_NETWORK_ACCESS=NO", c"ALLOW_FILE_ACCESS=NO"];
+        // Only read, although the binding asks for a list that could be changed.
+        let mut options: Vec<*mut c_char> =
+            limits.iter().map(|it| it.as_ptr().cast_mut()).collect();
+        options.push(ptr::null_mut());
+        // SAFETY: the handle is released below, and the strings outlive the call, which only reads them.
+        unsafe {
+            let handle = gdal_sys::OSRNewSpatialReference(ptr::null());
+            if handle.is_null() {
+                return Err(wrong());
+            }
+            let read = gdal_sys::OSRSetFromUserInputEx(handle, text.as_ptr(), options.as_mut_ptr());
+            let srs =
+                (read == gdal_sys::OGRErr::OGRERR_NONE).then(|| SpatialRef::from_c_obj(handle));
+            gdal_sys::OSRRelease(handle);
+            Ok(Crs::of(&srs.ok_or_else(wrong)?.map_err(|_| wrong())?))
+        }
     }
 
     pub(crate) fn of(srs: &SpatialRef) -> Self {
