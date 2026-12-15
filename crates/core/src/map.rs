@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use crate::basemap::Service;
 use crate::crs::Crs;
 use crate::raster::RasterInfo;
 use crate::style::Style;
@@ -35,6 +36,13 @@ pub enum LayerData {
     Raster(Box<RasterLayer>),
     /// A layer of a project whose file cannot be opened. It keeps its place and style until the file is found.
     Missing(Box<MissingLayer>),
+    /// Tiles of a web service, drawn in the coordinate system of the map. It does not set that system.
+    Basemap(Box<BasemapLayer>),
+}
+
+#[derive(Debug, Clone)]
+pub struct BasemapLayer {
+    pub service: Service,
 }
 
 #[derive(Debug, Clone)]
@@ -61,7 +69,7 @@ impl LayerData {
     pub fn crs(&self) -> Option<&Crs> {
         match self {
             LayerData::Raster(raster) => raster.info.crs.as_ref(),
-            LayerData::Missing(_) => None,
+            LayerData::Missing(_) | LayerData::Basemap(_) => None,
         }
     }
 }
@@ -98,10 +106,11 @@ impl Map {
         id
     }
 
-    /// An empty map starts over: its next layer sets the coordinate system.
+    /// A map that is empty, or shows only basemaps, starts over: its next raster sets the coordinate system.
     pub fn remove(&mut self, id: LayerId) {
         self.layers.retain(|layer| layer.id != id);
-        if self.layers.is_empty() {
+        let is_bare = (self.layers.iter()).all(|layer| matches!(layer.data, LayerData::Basemap(_)));
+        if is_bare {
             self.crs = None;
         }
     }
@@ -154,6 +163,25 @@ mod tests {
             map.remove(id);
         }
         assert!(map.layers().is_empty() && map.crs.is_none());
+    }
+
+    #[test]
+    fn a_basemap_never_sets_the_coordinate_system_of_the_map() {
+        let mut map = Map::default();
+        let osm = Service::find("openstreetmap").unwrap();
+        let basemap = || {
+            LayerData::Basemap(Box::new(BasemapLayer {
+                service: osm.clone(),
+            }))
+        };
+        map.add("streets", basemap());
+        assert_eq!(map.crs, None);
+        let photo = map.add("photo", data(Some(32631)));
+        map.add("streets again", basemap());
+        assert_eq!(map.crs.as_ref().unwrap().epsg, Some(32631));
+        map.remove(photo);
+        assert_eq!(map.crs, None, "only basemaps are left");
+        assert_eq!(names(&map), "streets againstreets");
     }
 
     #[test]

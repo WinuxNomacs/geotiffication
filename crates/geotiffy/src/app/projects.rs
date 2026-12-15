@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Id, Ui, ViewportCommand};
 use geotiffy_core::{
-    LayerData, LayerId, MissingLayer, PROJECT_ENDING, Project, ProjectLayer, Style,
+    BasemapLayer, LayerContent, LayerData, LayerId, MissingLayer, PROJECT_ENDING, Project,
+    ProjectLayer, Style,
 };
 
 use super::jobs::{self, Job};
@@ -128,12 +129,22 @@ impl App {
             self.add_missing(queued, reason);
             return;
         }
-        let (path, map) = (queued.layer.file.clone(), self.map.crs.clone());
-        let style = queued.layer.style.clone();
+        let (path, style) = match &queued.layer.content {
+            LayerContent::File { file, style } => (file.clone(), style.clone()),
+            LayerContent::Basemap(service) => {
+                let data = LayerData::Basemap(Box::new(BasemapLayer {
+                    service: service.clone(),
+                }));
+                let id = self.map.add(queued.layer.name.clone(), data);
+                return self.opened_queued(queued, Some(id));
+            }
+        };
+        let map = self.map.crs.clone();
+        let opened = path.clone();
         let job = Job::start(context, move || {
-            jobs::open(&super::LayerFile::new(path), map.as_ref(), Some(&style))
+            jobs::open(&super::LayerFile::new(opened), map.as_ref(), Some(&style))
         });
-        self.opening = Some((queued.layer.file.clone(), job));
+        self.opening = Some((path, job));
         self.opening_layer = Some(queued);
     }
 
@@ -163,11 +174,16 @@ impl App {
 
     /// Keeps a layer whose file cannot be opened in its place, with its style, until its file is found.
     pub(super) fn add_missing(&mut self, queued: Queued, reason: String) {
-        let data = LayerData::Missing(Box::new(MissingLayer {
-            file: queued.layer.file.clone(),
-            style: queued.layer.style.clone(),
-            reason,
-        }));
+        let data = match &queued.layer.content {
+            LayerContent::File { file, style } => LayerData::Missing(Box::new(MissingLayer {
+                file: file.clone(),
+                style: style.clone(),
+                reason,
+            })),
+            LayerContent::Basemap(service) => LayerData::Basemap(Box::new(BasemapLayer {
+                service: service.clone(),
+            })),
+        };
         let id = self.map.add(queued.layer.name.clone(), data);
         self.opened_queued(queued, Some(id));
     }
@@ -226,11 +242,13 @@ impl App {
         };
         let queued = Queued {
             layer: ProjectLayer {
-                file,
                 name: found.name.clone(),
                 is_visible: found.is_visible,
                 opacity: found.opacity,
-                style: missing.style.clone(),
+                content: LayerContent::File {
+                    file,
+                    style: missing.style.clone(),
+                },
             },
             left_out: None,
             replaces: Some(layer),
@@ -241,17 +259,21 @@ impl App {
     /// The map as a project.
     pub(super) fn current_project(&self) -> Project {
         let layers = self.map.layers().iter().filter_map(|layer| {
-            let (file, style) = match &layer.data {
-                LayerData::Raster(raster) => (raster.info.path.clone(), raster.style.clone()),
-                LayerData::Missing(missing) => (missing.file.clone(), missing.style.clone()),
+            let file = |file: &Path, style: &Style| LayerContent::File {
+                file: file.to_owned(),
+                style: style.clone(),
+            };
+            let content = match &layer.data {
+                LayerData::Raster(raster) => file(&raster.info.path, &raster.style),
+                LayerData::Missing(missing) => file(&missing.file, &missing.style),
+                LayerData::Basemap(basemap) => LayerContent::Basemap(basemap.service.clone()),
                 _ => return None,
             };
             Some(ProjectLayer {
-                file,
                 name: layer.name.clone(),
                 is_visible: layer.is_visible,
                 opacity: layer.opacity,
-                style,
+                content,
             })
         });
         Project {
@@ -272,11 +294,20 @@ impl App {
         };
         let now = self.current_project();
         let is_same = |(one, other): (&ProjectLayer, &ProjectLayer)| {
-            one.file == other.file
+            let is_same_content = match (&one.content, &other.content) {
+                (
+                    LayerContent::File { file, style },
+                    LayerContent::File {
+                        file: other_file,
+                        style: other_style,
+                    },
+                ) => file == other_file && looks_alike(style, other_style),
+                (one, other) => one == other,
+            };
+            is_same_content
                 && one.name == other.name
                 && one.is_visible == other.is_visible
                 && one.opacity == other.opacity
-                && looks_alike(&one.style, &other.style)
         };
         now.crs != saved.crs
             || now.layers.len() != saved.layers.len()

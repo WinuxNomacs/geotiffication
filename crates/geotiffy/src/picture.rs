@@ -2,7 +2,9 @@ use std::error::Error;
 use std::path::{Path, PathBuf};
 
 use clap::Args;
-use geotiffy_core::{PlacedRaster, Project, Raster, Style};
+use geotiffy_core::{
+    LayerContent, MapPicture, PlacedRaster, Project, ProjectLayer, Raster, Service, Style, Web,
+};
 
 #[derive(Args)]
 pub struct Arguments {
@@ -16,32 +18,79 @@ pub struct Arguments {
     /// The longer side of the picture in pixels. It is never finer than the file itself
     #[arg(long, default_value_t = 2000, value_parser = clap::value_parser!(u32).range(1..=10_000))]
     size: u32,
+    /// A basemap under everything, whose tiles are downloaded: openstreetmap, sentinel-2-cloudless, or the address
+    /// of another service with {z}, {x} and {y} where the level, column and row of a tile go
+    #[arg(long, value_name = "SERVICE")]
+    basemap: Option<String>,
     /// Replace the result if it exists
     #[arg(long)]
     overwrite: bool,
 }
 
 pub fn run(arguments: &Arguments) -> Result<(), Box<dyn Error>> {
-    let (drawing, layers) = if Project::is_project(&arguments.file) {
+    let basemap = arguments.basemap.as_deref().map(service).transpose()?;
+    let own: Vec<Service> = basemap
+        .iter()
+        .filter(|service| service.key.is_none())
+        .cloned()
+        .collect();
+    let size = arguments.size as usize;
+    let below = |service: Service| ProjectLayer {
+        name: service.name.clone(),
+        is_visible: true,
+        opacity: 1.0,
+        content: LayerContent::Basemap(service),
+    };
+    let (picture, layers) = if Project::is_project(&arguments.file) {
         if arguments.style.is_some() {
             return Err(
                 "a project has the styles of its layers, so --style is for a file only".into(),
             );
         }
-        let project = Project::load(&arguments.file)?;
-        let drawing = project.draw(arguments.size as usize)?;
-        (
-            drawing,
-            project.layers.into_iter().map(|layer| layer.file).collect(),
-        )
+        let mut project = Project::load(&arguments.file)?;
+        project.layers.extend(basemap.map(below));
+        let picture = project.draw(size, &web(), &own)?;
+        let files = project.layers.iter().filter_map(ProjectLayer::file);
+        (picture, files.map(Path::to_path_buf).collect())
     } else {
         let raster = Raster::open(&arguments.file)?;
         let style = style_for(&raster, arguments.style.as_deref())?;
-        let raster = PlacedRaster::new(raster, None)?;
-        (
-            raster.draw_whole(&style, arguments.size as usize)?,
-            Vec::new(),
-        )
+        match basemap {
+            None => {
+                let raster = PlacedRaster::new(raster, None)?;
+                let picture = MapPicture {
+                    drawing: raster.draw_whole(&style, size)?,
+                    credits: Vec::new(),
+                    notes: Vec::new(),
+                };
+                (picture, Vec::new())
+            }
+            Some(service) => {
+                let Some(crs) = raster.info().crs.clone() else {
+                    return Err(format!(
+                        "cannot draw a basemap under {}: it has no coordinate system",
+                        arguments.file.display()
+                    )
+                    .into());
+                };
+                let file = ProjectLayer {
+                    name: String::new(),
+                    is_visible: true,
+                    opacity: 1.0,
+                    content: LayerContent::File {
+                        file: std::path::absolute(&arguments.file)?,
+                        style,
+                    },
+                };
+                drop(raster);
+                let project = Project {
+                    crs: Some(crs),
+                    view: None,
+                    layers: vec![file, below(service)],
+                };
+                (project.draw(size, &web(), &own)?, Vec::new())
+            }
+        }
     };
     let sources: Vec<_> = [Some(&arguments.file), arguments.style.as_ref()]
         .into_iter()
@@ -49,13 +98,51 @@ pub fn run(arguments: &Arguments) -> Result<(), Box<dyn Error>> {
         .chain(&layers)
         .map(PathBuf::as_path)
         .collect();
-    (drawing.picture).save_png(&arguments.result, &sources, arguments.overwrite)?;
+    let drawing = &picture.drawing;
+    (drawing.picture).save_png_credited(
+        &arguments.result,
+        &sources,
+        arguments.overwrite,
+        &picture.credits,
+    )?;
+    for note in &picture.notes {
+        eprintln!("note: {note}");
+    }
+    if !picture.credits.is_empty() {
+        eprintln!(
+            "note: the picture shows map tiles: credit \"{}\" wherever it is shown",
+            picture.credits.join("; ")
+        );
+    }
     if drawing.is_rough {
         eprintln!(
             "note: drawn roughly, from samples, since a file is large and has no overviews. The window builds them"
         );
     }
     Ok(())
+}
+
+/// A listed service by its word, or another by its address.
+fn service(text: &str) -> Result<Service, Box<dyn Error>> {
+    if let Some(service) = Service::find(text) {
+        return Ok(service);
+    }
+    if !text.contains("://") {
+        let listed: Vec<String> = (Service::listed().into_iter())
+            .filter_map(|service| service.key)
+            .collect();
+        return Err(format!(
+            "there is no basemap {text}: choose {}, or give the address of a service",
+            listed.join(" or ")
+        )
+        .into());
+    }
+    Ok(Service::own("the service given", text, 19, "")?)
+}
+
+/// Tiles are kept where the window keeps them, so that each is downloaded once.
+fn web() -> Web {
+    Web::new(Web::usual_cache())
 }
 
 /// The style in a file, or else the one that is kept beside the raster, or the first look.

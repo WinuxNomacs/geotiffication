@@ -29,6 +29,10 @@ serde = { version = "=1.0.230", features = ["derive"] }
 # Without "float_roundtrip" the last digit of a number can change when it is read.
 serde_json = { version = "=1.0.157", features = ["float_roundtrip", "preserve_order"] }
 tempfile = "=3.27.0"
+# Downloads of map tiles. Its bundled roots ("rustls") are left out: they are not under a licence on the list, and the
+# system's own certificates are the ones a company adds its roots to.
+ureq = { version = "=3.6.0", default-features = false, features = ["rustls-no-provider", "platform-verifier", "gzip", "win-system-proxy"] }
+rustls = { version = "=0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12", "logging"] }
 
 [patch.crates-io]
 gdal-src = { path = "crates/gdal-src" }

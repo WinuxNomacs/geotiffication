@@ -112,7 +112,7 @@ pub fn save(order: &Order, file: &Path, overwrite: bool) -> Result<String, Strin
         .layers
         .iter()
         .zip(&rasters)
-        .map(|(part, (raster, _))| Drawn {
+        .map(|(part, (raster, _))| Drawn::Raster {
             raster,
             style: &part.style,
             opacity: part.opacity,
