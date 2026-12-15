@@ -165,12 +165,12 @@ fn a_truncated_file_is_an_error() {
 }
 
 /// Opens and reads a copy of the file with each of the bytes damaged in turn. Any answer will do, as long as the process
-/// survives to give it.
+/// survives to give it. The bytes are shared out among threads, each with a copy of its own.
 fn damage(compression: &str, positions: impl Fn(usize) -> Vec<usize>) {
     let (folder, path) = sample(compression);
     let whole = fs::read(&path).unwrap();
-    let damaged = folder.path().join("damaged.tif");
-    for position in positions(whole.len()) {
+    test_files::in_parallel(&positions(whole.len()), |thread, &position| {
+        let damaged = folder.path().join(format!("damaged{thread}.tif"));
         for byte in [0xff, whole[position] ^ 0x80] {
             let mut bytes = whole.clone();
             bytes[position] = byte;
@@ -179,7 +179,7 @@ fn damage(compression: &str, positions: impl Fn(usize) -> Vec<usize>) {
                 let _ = raster.read(1, everything(&raster), 64, 64);
             }
         }
-    }
+    });
 }
 
 /// The first 600 bytes hold the header and the tags, where every byte has a meaning.

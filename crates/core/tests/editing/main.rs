@@ -216,7 +216,7 @@ fn unsaved_edits_look_as_they_do_when_saved() {
         ("no overviews", &["TILED=YES"], 1, None),
         ("no overviews, colours", &["COMPRESS=DEFLATE"], 3, None),
     ];
-    for (what, options, bands, overviews) in kinds {
+    test_files::in_parallel(&kinds, |_, &(what, options, bands, overviews)| {
         let (_folder, path) = folder_with(|path| write_wide(path, options, bands));
         if let Some(beside) = overviews {
             test_files::build_overviews(&path, "AVERAGE", &[2, 4, 8], beside);
@@ -251,7 +251,7 @@ fn unsaved_edits_look_as_they_do_when_saved() {
         assert_eq!(after.info().bands[0].overviews, expected, "{what}");
         assert!(!after.has_old_overviews(), "{what}");
         assert_look_the_same(&before, &looks(&after), what);
-    }
+    });
 }
 
 /// Checks that the overviews are those that GDAL would build from all pixels.

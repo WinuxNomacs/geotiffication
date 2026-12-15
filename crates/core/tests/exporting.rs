@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use geotiffy_core::{
     Area, Compression, ConvertOptions, Crs, Cut, Fit, Layout, Numbers, Range, Raster, Resampling,
-    Shape, Window, convert, preview, transform_point,
+    Shape, Window, convert, convert_points, preview, transform_point,
 };
 use tempfile::TempDir;
 use test_files::{HEIGHT, Hiding, NODATA, WIDTH, gdalwarp, value};
@@ -246,14 +246,20 @@ fn another_coordinate_system_shows_every_value_at_its_place() {
     assert_eq!(info.crs.as_ref().unwrap().epsg, Some(4326));
     let place = info.placement.unwrap();
     let mut compared = 0;
-    for (index, value) in read(&result, 1).into_iter().enumerate() {
-        if value == NODATA {
-            continue;
-        }
-        let (x, y) = ((index % info.width) as f64, (index / info.width) as f64);
-        let longitude = place.west + (x + 0.5) * place.pixel_width;
-        let latitude = place.north - (y + 0.5) * place.pixel_height;
-        let (east, north) = transform_point(4326, 32631, longitude, latitude).unwrap();
+    let values: Vec<(usize, f64)> = (read(&result, 1).into_iter().enumerate())
+        .filter(|(_, value)| *value != NODATA)
+        .collect();
+    let middles: Vec<(f64, f64)> = (values.iter())
+        .map(|(index, _)| {
+            let (x, y) = ((index % info.width) as f64, (index / info.width) as f64);
+            let longitude = place.west + (x + 0.5) * place.pixel_width;
+            (longitude, place.north - (y + 0.5) * place.pixel_height)
+        })
+        .collect();
+    let utm = Crs::from_epsg(32631).unwrap();
+    let converted = convert_points(&Crs::from_epsg(4326).unwrap(), &utm, &middles).unwrap();
+    for ((_, value), converted) in values.into_iter().zip(converted) {
+        let (east, north) = converted.unwrap();
         let (x, y) = ((east - WEST) / PIXEL - 0.5, (NORTH - north) / PIXEL - 0.5);
         if x < 0.0 || y < 0.0 || x > WIDTH as f64 - 1.0 || y > HEIGHT as f64 - 1.0 {
             // Beyond the middle of the outermost pixels there is nothing to go between.
@@ -940,8 +946,12 @@ fn damage_found_halfway_stops_every_kind_of_conversion() {
 fn a_computed_result_can_be_stopped_at_any_point() {
     // Large enough for GDAL to say more than once how far it is.
     let (_folder, path) = folder_with(|path| test_files::write_codes(path, 1500, 1200));
-    let source = Raster::open(&path).unwrap();
-    for layout in [Layout::Tiles, Layout::CloudOptimized] {
+    let layouts = [Layout::Tiles, Layout::CloudOptimized];
+    let cases: Vec<(Layout, f64)> = (layouts.into_iter())
+        .flat_map(|layout| [0.0, 0.2, 0.4, 0.6, 0.8, 1.0].map(|point| (layout, point)))
+        .collect();
+    test_files::in_parallel(&cases, |_, &(layout, point)| {
+        let source = Raster::open(&path).unwrap();
         let options = ConvertOptions {
             crs: Some(Crs::from_epsg(3857).unwrap()),
             numbers: Some(Numbers::UInt16),
@@ -949,21 +959,19 @@ fn a_computed_result_can_be_stopped_at_any_point() {
             layout,
             ..Default::default()
         };
-        for point in [0.0, 0.2, 0.4, 0.6, 0.8, 1.0] {
-            let folder = tempfile::tempdir().unwrap();
-            let result = folder.path().join("result.tif");
-            let mut last = 0.0;
-            let error = convert(&source, &result, &options, &mut |done| {
-                assert!(done >= last, "{layout:?}: from {last} back to {done}");
-                last = done;
-                match done >= point {
-                    true => ControlFlow::Break(()),
-                    false => ControlFlow::Continue(()),
-                }
-            })
-            .unwrap_err();
-            assert!(error.is_cancelled(), "{layout:?} at {point}: {error}");
-            assert!(names(folder.path()).is_empty());
-        }
-    }
+        let folder = tempfile::tempdir().unwrap();
+        let result = folder.path().join("result.tif");
+        let mut last = 0.0;
+        let error = convert(&source, &result, &options, &mut |done| {
+            assert!(done >= last, "{layout:?}: from {last} back to {done}");
+            last = done;
+            match done >= point {
+                true => ControlFlow::Break(()),
+                false => ControlFlow::Continue(()),
+            }
+        })
+        .unwrap_err();
+        assert!(error.is_cancelled(), "{layout:?} at {point}: {error}");
+        assert!(names(folder.path()).is_empty());
+    });
 }

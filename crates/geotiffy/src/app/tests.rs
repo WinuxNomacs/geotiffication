@@ -47,7 +47,7 @@ fn wait(window: &mut Window, what: &str, is_done: impl Fn(&App) -> bool) {
             return;
         }
         assert!(Instant::now() < deadline, "still waiting for {what}");
-        thread::sleep(Duration::from_millis(5));
+        thread::sleep(Duration::from_millis(15));
     }
 }
 

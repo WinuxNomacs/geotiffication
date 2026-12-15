@@ -1100,3 +1100,21 @@ pub fn gdal_contours(path: &Path, options: &[&str]) -> Vec<Line> {
     lines.close().unwrap();
     read_lines(&file).0
 }
+
+/// Runs `check` for each case, in as many threads as there are processors. It gets the number of its thread too, for names of
+/// files that no other thread uses. The cases must not depend on each other.
+pub fn in_parallel<T: Sync>(cases: &[T], check: impl Fn(usize, &T) + Sync) {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let threads = std::thread::available_parallelism().map_or(1, usize::from);
+    std::thread::scope(|scope| {
+        for thread in 0..threads.min(cases.len()) {
+            let (next, check) = (&next, &check);
+            scope.spawn(move || {
+                let take = || next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                while let Some(case) = cases.get(take()) {
+                    check(thread, case);
+                }
+            });
+        }
+    });
+}

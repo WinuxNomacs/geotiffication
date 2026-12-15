@@ -83,7 +83,7 @@ fn saving_under_another_name_leaves_the_file_and_its_edits() {
 
 #[test]
 fn a_cloud_optimized_file_stays_one() {
-    for compression in ["DEFLATE", "LZW", "NONE", "ZSTD"] {
+    test_files::in_parallel(&["DEFLATE", "LZW", "NONE", "ZSTD"], |_, &compression| {
         let option = format!("COMPRESS={compression}");
         let (_folder, path) = folder_with(|path| write_colours(path, "COG", &[&option]));
         let before = saved(&path, 2);
@@ -103,7 +103,7 @@ fn a_cloud_optimized_file_stays_one() {
         assert!(editing.undo());
         save(&mut editing);
         assert!(saved(&path, 2) == before);
-    }
+    });
 }
 
 #[test]
@@ -239,59 +239,62 @@ fn stop_everywhere(mut run: impl FnMut(&mut dyn FnMut(f64) -> ControlFlow<()>) -
 
 #[test]
 fn stopping_at_any_moment_changes_nothing() {
-    for options in [&["TILED=YES"][..], &["COMPRESS=DEFLATE"]] {
-        let (folder, path) = folder_with(|path| write_colours(path, "GTiff", options));
-        test_files::build_overviews(&path, "AVERAGE", &[2, 4], true);
-        let files = names(folder.path());
-        let original = fs::read(&path).unwrap();
-        let mut editing = start(&path);
-        edit(&mut editing, &set(placed(&SQUARE), &[1.0]));
-        let before = unsaved(&editing, 1);
+    test_files::in_parallel(
+        &[&["TILED=YES"][..], &["COMPRESS=DEFLATE"]],
+        |_, &options| {
+            let (folder, path) = folder_with(|path| write_colours(path, "GTiff", options));
+            test_files::build_overviews(&path, "AVERAGE", &[2, 4], true);
+            let files = names(folder.path());
+            let original = fs::read(&path).unwrap();
+            let mut editing = start(&path);
+            edit(&mut editing, &set(placed(&SQUARE), &[1.0]));
+            let before = unsaved(&editing, 1);
 
-        // It has to look for a value that no pixel has first.
-        let across = remove(placed(&[(100.0, 100.0), (1000.0, 100.0), (900.0, 590.0)]));
-        let times = stop_everywhere(|on_progress| match editing.edit(&across, on_progress) {
-            Ok(_) => false,
-            Err(error) => {
-                assert!(error.is_cancelled(), "{error}");
-                assert!(unsaved(&editing, 1) == before && !editing.can_redo());
-                assert_eq!(editing.description().nodata, None);
-                true
-            }
-        });
-        assert!(times > 5, "{times}");
+            // It has to look for a value that no pixel has first.
+            let across = remove(placed(&[(100.0, 100.0), (1000.0, 100.0), (900.0, 590.0)]));
+            let times = stop_everywhere(|on_progress| match editing.edit(&across, on_progress) {
+                Ok(_) => false,
+                Err(error) => {
+                    assert!(error.is_cancelled(), "{error}");
+                    assert!(unsaved(&editing, 1) == before && !editing.can_redo());
+                    assert_eq!(editing.description().nodata, None);
+                    true
+                }
+            });
+            assert!(times > 5, "{times}");
 
-        let mut copy = None;
-        let times = stop_everywhere(|on_progress| match editing.prepare_save(on_progress) {
-            Ok(new) => {
-                copy = Some(new);
-                false
-            }
-            Err(error) => {
-                assert!(error.is_cancelled(), "{error}");
-                assert_eq!(names(folder.path()), files);
-                true
-            }
-        });
-        assert!(times > 3, "{times}");
-        // And also when all of it is done.
-        drop(copy);
-        assert_eq!(names(folder.path()), files);
-        assert!(fs::read(&path).unwrap() == original);
-
-        let result = folder.path().join("new.tif");
-        stop_everywhere(
-            |on_progress| match editing.save_as(&result, false, on_progress) {
-                Ok(()) => false,
+            let mut copy = None;
+            let times = stop_everywhere(|on_progress| match editing.prepare_save(on_progress) {
+                Ok(new) => {
+                    copy = Some(new);
+                    false
+                }
                 Err(error) => {
                     assert!(error.is_cancelled(), "{error}");
                     assert_eq!(names(folder.path()), files);
                     true
                 }
-            },
-        );
-        assert!(saved(&result, 1) == unsaved(&editing, 1));
-    }
+            });
+            assert!(times > 3, "{times}");
+            // And also when all of it is done.
+            drop(copy);
+            assert_eq!(names(folder.path()), files);
+            assert!(fs::read(&path).unwrap() == original);
+
+            let result = folder.path().join("new.tif");
+            stop_everywhere(
+                |on_progress| match editing.save_as(&result, false, on_progress) {
+                    Ok(()) => false,
+                    Err(error) => {
+                        assert!(error.is_cancelled(), "{error}");
+                        assert_eq!(names(folder.path()), files);
+                        true
+                    }
+                },
+            );
+            assert!(saved(&result, 1) == unsaved(&editing, 1));
+        },
+    );
 }
 
 #[test]

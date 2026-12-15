@@ -749,7 +749,7 @@ fn closing_while_a_new_file_is_chosen_does_not_wait_for_the_choice() {
 
 #[test]
 fn overviews_kept_elsewhere_are_used_and_made_anew_only_for_a_saved_file() {
-    let (folder, path) = file(test_files::write_survey);
+    let (folder, path) = file(|path| test_files::write_codes(path, 2000, 1500));
     // A folder of that name keeps them from lying beside the file, when they are to replace what is there.
     let in_the_way = folder.path().join("map.tif.ovr");
     fs::create_dir(&in_the_way).unwrap();
