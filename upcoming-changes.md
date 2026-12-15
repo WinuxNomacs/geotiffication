@@ -8,7 +8,7 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Up next**
 
-1. Projects and settings (being planned with the user: [design](#projects-and-settings))
+1. Projects and settings ([design](#projects-and-settings)). In progress: part 1, the project file and the command line
 
 **Then, up to the first release**
 
@@ -232,9 +232,23 @@ Settings, kept by the window itself, with nothing to save:
   does, also when a screen has gone.
 - A damaged settings file means the first settings, never a failed start. The tests use settings in memory.
 
-### Open questions for the user
+### Decided by the user, 2026-12-14
 
-Asked on 2026-12-14; answers recorded below when given.
+- Projects end in `.geotiffy` (JSON inside), so that the release can give them an icon and open them on a double-click.
+- A menu "File" replaces "Open" at the start of the map's tools: Open (rasters or a project, Ctrl+O), Recent, Save project, Save
+  project as, New (an empty map), Save picture (moved from the tools).
+- Without a file, the window starts empty and lists the files and projects opened last on the empty map. Nothing opens by itself.
+- A project keeps nothing more than the layers (file, name, shown, opacity, style), their order, the map's coordinate system and
+  the view. Panels are settings of the window; drawn lines and the choices in "Export" and "Analyse" are work of the moment.
+
+### Parts
+
+1. **The project file and the command line:** `project.rs` in the core library (reading, checking, writing through `new_file.rs`,
+   relative names), `geotiffy view` and `geotiffy picture` for projects, `docs/command-line.md`.
+2. **Projects in the window:** the menu "File", opening and saving, layers whose file is missing, the title, the questions before
+   changes are lost.
+3. **Settings:** eframe's persistence, the window's size and place, the panels, the last folders, the recent files on the empty
+   map and in "File".
 
 ## Done: editing with undo
 
@@ -1312,7 +1326,6 @@ QGIS is GPL-2.0 and this program is MIT or Apache-2.0: follow its behaviour, but
 
 ## Open decisions
 
-- What a "project" contains, beyond layers, order, styles and view (projects phase).
 - WebP, LZMA and JPEG XL compression, each of which needs one more library (after the first release: JPEG XL and WebP files
   are marked "Later" in the feature list).
 
@@ -1337,3 +1350,5 @@ QGIS is GPL-2.0 and this program is MIT or Apache-2.0: follow its behaviour, but
   a second raster, and contours as GeoJSON, Shapefile and DXF ([details](#done-analysis)).
 - 2026-12-14: editing: undo until closing, "Save" replaces the checked file without keeping the old one, JPEG stays JPEG, and filling,
   raising, smoothing and a brush beside setting values ([details](#editing-with-undo)).
+- 2026-12-14: projects: `.geotiffy` files holding layers, order, styles, the map's system and the view; a menu "File"; an empty start with
+  recent files; settings kept by eframe ([details](#projects-and-settings)).
