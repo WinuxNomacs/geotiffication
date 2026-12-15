@@ -2,11 +2,11 @@ use std::error::Error;
 use std::path::{Path, PathBuf};
 
 use clap::Args;
-use geotiffy_core::{PlacedRaster, Raster, Style};
+use geotiffy_core::{PlacedRaster, Project, Raster, Style};
 
 #[derive(Args)]
 pub struct Arguments {
-    /// The file to draw. It is only read
+    /// The file or the project to draw. It is only read
     file: PathBuf,
     /// The PNG file to write
     result: PathBuf,
@@ -22,19 +22,37 @@ pub struct Arguments {
 }
 
 pub fn run(arguments: &Arguments) -> Result<(), Box<dyn Error>> {
-    let raster = Raster::open(&arguments.file)?;
-    let style = style_for(&raster, arguments.style.as_deref())?;
-    let raster = PlacedRaster::new(raster, None)?;
-    let drawing = raster.draw_whole(&style, arguments.size as usize)?;
+    let (drawing, layers) = if Project::is_project(&arguments.file) {
+        if arguments.style.is_some() {
+            return Err(
+                "a project has the styles of its layers, so --style is for a file only".into(),
+            );
+        }
+        let project = Project::load(&arguments.file)?;
+        let drawing = project.draw(arguments.size as usize)?;
+        (
+            drawing,
+            project.layers.into_iter().map(|layer| layer.file).collect(),
+        )
+    } else {
+        let raster = Raster::open(&arguments.file)?;
+        let style = style_for(&raster, arguments.style.as_deref())?;
+        let raster = PlacedRaster::new(raster, None)?;
+        (
+            raster.draw_whole(&style, arguments.size as usize)?,
+            Vec::new(),
+        )
+    };
     let sources: Vec<_> = [Some(&arguments.file), arguments.style.as_ref()]
         .into_iter()
         .flatten()
+        .chain(&layers)
         .map(PathBuf::as_path)
         .collect();
     (drawing.picture).save_png(&arguments.result, &sources, arguments.overwrite)?;
     if drawing.is_rough {
         eprintln!(
-            "note: drawn roughly, from samples, since the file is large and has no overviews. The window builds them"
+            "note: drawn roughly, from samples, since a file is large and has no overviews. The window builds them"
         );
     }
     Ok(())

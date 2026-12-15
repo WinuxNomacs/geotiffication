@@ -8,7 +8,7 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Up next**
 
-1. Projects and settings ([design](#projects-and-settings)). In progress: part 1, the project file and the command line
+1. Projects and settings ([design](#projects-and-settings)). In progress: part 2, projects in the window
 
 **Then, up to the first release**
 
@@ -27,6 +27,9 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Done**
 
+- Projects and settings, part 1 (2026-12-14): the project file and `geotiffy picture` of a project. Code in `crates/core/src/project.rs`
+  (and `crs.rs` for reading a system without file or network access) and `crates/geotiffy/src/picture.rs`, tests beside the code, in
+  `crates/core/tests/projects.rs` and `crates/geotiffy/tests/command_line.rs`, results [below](#results-of-projects-part-1).
 - Editing with undo, part 3 (2026-12-14): filling from around, raising, multiplying and smoothing, in the panel "Edit" and the command
   `edit`, and a brush on the map. Code in `crates/core/src` (`retouch.rs`, `repaint.rs`, `edit.rs`), `crates/geotiffy/src/edit.rs` and
   `crates/geotiffy/src/app` (`editing.rs`, `editing/`, `canvas.rs`), tests beside them, in `crates/core/tests/editing/retouching.rs`,
@@ -198,16 +201,20 @@ The project file, in the core library (`project.rs`), so that the command line a
 - JSON with a version number, as style files have. For each layer from the top: the file, the name, whether it is shown, the
   opacity and the style. Also the map's coordinate system and the area the view shows (not its scale: the window can have
   another size when it opens).
-- Files are named relative to the project when they can be (not on another drive), so a folder can be moved or sent with its
-  project.
+- Files inside the project's folder are named relative to it, so the folder can be moved or sent with its project. Any other
+  file is named in full, so it is still found when the project's folder moves without it (changed while building: `../` names
+  broke when only the project's folder moved).
 - A layer opened from a project takes the project's style, not the one kept beside its file. Ranges are found again, as for
   style files.
 - A file that is missing or cannot be read stays in "Layers", marked, with "Find the file" in its "..." menu, and the rest
   opens. Saving the project keeps it.
 - Unsaved edits are not part of a project: it names files, and saving it says so when a layer has unsaved edits.
 - A project is untrusted input: its size, the number of layers (1,000), the length of names and every number are bounded and
-  checked, and a wrong one is an error message that names the project. It names only files on this computer (remote files
-  come in a later phase, with their limits).
+  checked, and a wrong one is an error message that names the project. A coordinate system is read with GDAL's limits for
+  untrusted text (no file and no network), and Windows names of devices (`\\.\`, `\\?\GLOBALROOT\`) are refused.
+- A project can name files on other computers (`\\server\share\a.tif`), and Windows offers such a computer the user's login when
+  a file there is opened. The window asks before it opens files on a computer other than the project's own (found while building).
+  Remote files over HTTP come in a later phase, with their limits.
 
 In the window:
 
@@ -240,6 +247,13 @@ Settings, kept by the window itself, with nothing to save:
 - Without a file, the window starts empty and lists the files and projects opened last on the empty map. Nothing opens by itself.
 - A project keeps nothing more than the layers (file, name, shown, opacity, style), their order, the map's coordinate system and
   the view. Panels are settings of the window; drawn lines and the choices in "Export" and "Analyse" are work of the moment.
+
+### Results of projects, part 1
+
+- 7 tests in the core library and one for the command line. 14 deliberate mistakes (names, `..`, Windows device names, each bound,
+  hidden layers, order, size of the picture, other computers, layers that a save could replace, `--style`), all noticed.
+- 572 tests pass on Windows (26 s) and in the Linux container (13 s). clippy and fmt are clean. No new dependency.
+- `geotiffy view` and a bare `geotiffy map.geotiffy` still take rasters only: the window learns projects in part 2.
 
 ### Parts
 

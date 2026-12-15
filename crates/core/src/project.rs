@@ -56,6 +56,11 @@ pub struct ProjectLayer {
 }
 
 impl Project {
+    /// Whether a file is a project, as the ending of its name says.
+    pub fn is_project(file: &Path) -> bool {
+        (file.extension()).is_some_and(|ending| ending.eq_ignore_ascii_case(PROJECT_ENDING))
+    }
+
     /// Writes the project as a file. A failure leaves an existing one as it was, and the files of its layers are never
     /// replaced.
     pub fn save(&self, file: &Path, overwrite: bool) -> Result<()> {

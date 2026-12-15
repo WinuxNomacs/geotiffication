@@ -28,6 +28,7 @@ geotiffy terrain slope ground.tif slope.tif           # or aspect, hillshade, ru
 geotiffy contours ground.tif contours.dxf --interval 1   # or .geojson, .shp
 geotiffy colours ground.tif picture.tif               # as it looks on the map
 geotiffy picture elevation.tif elevation.png
+geotiffy picture survey.geotiffy survey.png           # a project: its layers in their styles
 ```
 
 [docs/command-line.md](docs/command-line.md) describes the commands, their JSON output and the exit codes.
