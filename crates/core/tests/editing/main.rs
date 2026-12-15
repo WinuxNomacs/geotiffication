@@ -1,6 +1,7 @@
 //! Changing pixels and descriptions, taking that back, and saving it.
 
 mod describing;
+mod retouching;
 mod saving;
 
 use std::fs;
@@ -241,6 +242,30 @@ fn unsaved_edits_look_as_they_do_when_saved() {
                 &[3.0],
             ),
         );
+        // Worked out from the pixels around them, across the edges of pieces.
+        let worked_out = [
+            ((480.0, 400.0), (620.0, 560.0), Change::Smooth { radius: 4 }),
+            (
+                (700.0, 100.0),
+                (760.0, 700.0),
+                Change::Fill {
+                    distance: None,
+                    only_gaps: false,
+                },
+            ),
+        ];
+        for ((west, north), (east, south), change) in worked_out {
+            let spot = placed(&[(west, north), (east, north), (east, south), (west, south)]);
+            let bands = Vec::new();
+            edit(
+                &mut editing,
+                &Edit {
+                    spot,
+                    bands,
+                    change,
+                },
+            );
+        }
         let view = editing.view().unwrap();
         let shown = Raster::open_edited(&view).unwrap();
         let before = looks(&shown);
@@ -293,6 +318,18 @@ fn overviews_follow_the_pixels_as_gdal_would_work_them_out() {
         test_files::build_overviews(&path, "AVERAGE", factors, false);
         let mut editing = start(&path);
         edit(&mut editing, &set(placed(&ACROSS), &[250.0, 3.0, 77.0]));
+        // Values worked out from those around them, too.
+        let elsewhere = placed(&[(100.5, 500.5), (700.2, 450.0), (650.0, 880.0)]);
+        let change = Change::Smooth { radius: 3 };
+        let bands = Vec::new();
+        edit(
+            &mut editing,
+            &Edit {
+                spot: elsewhere,
+                bands,
+                change,
+            },
+        );
         save(&mut editing);
         // Those worked out from other overviews are rounded twice, by GDAL as well.
         assert_overviews_are_right(&path, "AVERAGE", factors, 1.0);

@@ -15,7 +15,7 @@ geotiffy profile elevation.tif --line 500000,4980000,501000,4981000   # heights 
 geotiffy validate elevation.tif        # finds damaged parts
 geotiffy convert elevation.tif cloud.tif --layout cog
 geotiffy convert elevation.tif part.tif --polygons area.geojson --crs 3857
-geotiffy edit elevation.tif new.tif --polygons lake.geojson --value 312.5   # or --in-place, --no-data, --nodata, --assign-crs
+geotiffy edit elevation.tif new.tif --polygons lake.geojson --value 312.5   # or --no-data, --fill, --add, --smooth, --in-place, --nodata
 geotiffy merge west.tif east.tif both.tif   # later files lie over earlier ones
 geotiffy stack red.tif green.tif blue.tif colour.tif
 geotiffy fill elevation.tif whole.tif --distance 20
@@ -66,8 +66,9 @@ and made see-through. Layers in other coordinate systems are placed where they b
 - "Terrain" finds the slope of the ground, the direction in which it falls, light and shadow, and how rough it is. "Contours" draws
   lines of equal height into a GeoJSON file, a Shapefile, or a DXF drawing for CAD. "Colours of the style" writes a layer as it
   looks on the map, in full resolution.
-- "Edit" in the "..." menu of a layer changes the file itself: one pixel, or all inside a drawn outline or the polygons of a file, get
-  a new value or no data. It also corrects what the file says about itself: its coordinate system, the value for no data, the names and
+- "Edit" in the "..." menu of a layer changes the file itself: one pixel, all inside a drawn outline or the polygons of a file, or what
+  a brush paints, get a new value or no data, are filled from the data around them (which removes a car or a tree drawn around from a
+  surface), raised or lowered, multiplied, or smoothed. It also corrects what the file says about itself: its coordinate system, the value for no data, the names and
   units of its bands, and its metadata. The map and every tool show the edits at once, and the file changes only with "Save" (Ctrl+S).
   "Undo" (Ctrl+Z) takes back any edit until the layer is closed, also after saving. "Keep the old file" leaves the old one beside the new.
 - Old coordinate systems, such as NAD27, OSGB36 or ED50, are converted with the official correction grids of the USA, Canada,

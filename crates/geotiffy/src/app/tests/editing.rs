@@ -1,6 +1,6 @@
 //! The panel "Edit", and what the window does so that no edit is lost.
 
-use eframe::egui::{ViewportEvent, ViewportId};
+use eframe::egui::{Vec2, ViewportEvent, ViewportId};
 
 use super::*;
 use crate::app::styling::band_name;
@@ -170,7 +170,7 @@ fn every_tool_sees_edits_that_are_not_saved() {
 fn an_outline_or_the_polygons_of_a_file_lose_their_data() {
     let (folder, path) = file(|path| test_files::write(path, "ZSTD"));
     let mut window = open_to_edit(&path);
-    choose(&mut window, "They get:", "No data");
+    choose(&mut window, "They are:", "Set to no data");
     assert!(window.query_by_label("Value:").is_none());
     choose(&mut window, "Change:", "The polygons of a file");
     window.get_by_label("Choose a GeoJSON file or a Shapefile.");
@@ -858,4 +858,166 @@ fn drawing_for_an_edit_ends_other_tools_and_ends_with_the_panel() {
     click_map(&mut window, 0.0, 0.0);
     assert!(app(&mut window).identified.is_some());
     wait(&mut window, "the values", is_quiet);
+}
+
+#[test]
+fn pixels_can_be_raised_multiplied_smoothed_and_filled_from_the_panel() {
+    let (_folder, path) = file(|path| test_files::write(path, "DEFLATE"));
+    let holes = [(20, 30), (21, 30), (250, 150)];
+    test_files::make_holes(&path, &holes);
+    let mut window = open_to_edit(&path);
+    let pixel = click_pixel(&mut window, 0.0, 0.0);
+    choose(&mut window, "They are:", "Raised or lowered");
+    window.get_by_label("Type what to add.");
+    write_in(&mut window, "Add:", "-2.5");
+    press(&mut window, "Change the pixels");
+    window.get_by_label("1 pixel with -2.5 added.");
+    window.get_by_label(&(own(pixel) - 2.5).to_string());
+    choose(&mut window, "They are:", "Multiplied");
+    // What was typed for another way is gone.
+    window.get_by_label("Type what to multiply by.");
+    write_in(&mut window, "Multiply by:", "2");
+    press(&mut window, "Change the pixels");
+    window.get_by_label("1 pixel multiplied by 2.");
+    let doubled = (own(pixel) - 2.5) * 2.0;
+    window.get_by_label(&doubled.to_string());
+    choose(&mut window, "They are:", "Smoothed");
+    type_number(&mut window, "Radius:", "2");
+    press(&mut window, "Change the pixels");
+    window.get_by_label("1 pixel smoothed.");
+    assert!(window.query_by_label(&doubled.to_string()).is_none());
+
+    choose(&mut window, "They are:", "Filled from around them");
+    choose(&mut window, "Change:", "Everything");
+    // Only gaps can be filled when there is nothing around.
+    let only = window.get_by_role_and_label(egui::Role::CheckBox, "Only those without data");
+    assert!(only.accesskit_node().is_disabled());
+    assert_eq!(
+        only.accesskit_node().toggled(),
+        Some(egui::accesskit::Toggled::True)
+    );
+    write_in(&mut window, "Distance:", "far");
+    window.get_by_label("The distance has to be a whole number of pixels.");
+    write_in(&mut window, "Distance:", "150");
+    press(&mut window, "Change the pixels");
+    window.get_by_label("3 pixels filled.");
+    press(&mut window, "Save");
+    for hole in holes {
+        // The values rise evenly, so what is filled in lies near what was there.
+        assert!((held(&path, hole) - own(hole)).abs() < 1.0, "{hole:?}");
+    }
+    assert_eq!(
+        held(&path, pixel),
+        stored(&path)[pixel.1 * test_files::WIDTH + pixel.0]
+    );
+}
+
+/// Drags on the map with a button, from one place to another, in steps.
+fn drag_on_map(window: &mut Window, button: egui::PointerButton, from: Vec2, to: Vec2) {
+    window.run_steps(30);
+    let centre = app(window).canvas.center();
+    let (from, to) = (centre + from, centre + to);
+    window.hover_at(from);
+    window.step();
+    let press = |window: &mut Window, place, pressed| {
+        window.event(egui::Event::PointerButton {
+            pos: place,
+            button,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        window.step();
+    };
+    press(window, from, true);
+    for step in 1..=10 {
+        window.hover_at(from + (to - from) * step as f32 / 10.0);
+        window.step();
+    }
+    press(window, to, false);
+    window.run_steps(2);
+}
+
+/// The column and the row of the pixel at a place of the map, measured from its middle.
+fn pixel_at(window: &mut Window, place: Vec2) -> (usize, usize) {
+    let app = app(window);
+    let (x, y) = (app.view.unwrap()).to_map(app.canvas, app.canvas.center() + place);
+    (
+        ((x - 500_000.0) / 10.0) as usize,
+        ((4_983_000.0 - y) / 10.0) as usize,
+    )
+}
+
+#[test]
+fn a_brush_paints_each_stroke_as_one_edit_and_the_left_button_does_not_move_the_map() {
+    let (_folder, path) = file(|path| test_files::write(path, "DEFLATE"));
+    let mut window = open_to_edit(&path);
+    choose(&mut window, "Change:", "A brush");
+    window.get_by_label("Type the new value.");
+    write_in(&mut window, "Value:", "7");
+    window.get_by_label_contains("Drag on the map to paint");
+    type_number(&mut window, "Size:", "3");
+    let view = app(&mut window).view;
+    let (start, end) = (vec2(-60.0, -10.0), vec2(60.0, -10.0));
+    drag_on_map(&mut window, egui::PointerButton::Primary, start, end);
+    wait(&mut window, "the stroke", is_quiet);
+    assert_eq!(app(&mut window).view, view);
+    window.get_by_label_contains("pixels set to 7.");
+    // Another stroke at once, and a click, which wait for the one before them.
+    drag_on_map(
+        &mut window,
+        egui::PointerButton::Primary,
+        vec2(-60.0, 30.0),
+        vec2(-60.0, 60.0),
+    );
+    click_map(&mut window, 50.0, 50.0);
+    wait(&mut window, "the strokes", is_quiet);
+    let painted = [
+        start,
+        end,
+        (start + end) / 2.0,
+        vec2(-60.0, 45.0),
+        vec2(50.0, 50.0),
+    ];
+    let untouched = vec2(0.0, 20.0);
+    let pixels: Vec<_> = (painted.iter())
+        .map(|&place| pixel_at(&mut window, place))
+        .collect();
+    let other = pixel_at(&mut window, untouched);
+
+    // Other buttons move the map, and paint nothing.
+    drag_on_map(
+        &mut window,
+        egui::PointerButton::Secondary,
+        vec2(0.0, 0.0),
+        vec2(40.0, 0.0),
+    );
+    wait(&mut window, "the map", is_quiet);
+    assert!(app(&mut window).view != view);
+    press(&mut window, "Save");
+    for pixel in pixels {
+        assert_eq!(held(&path, pixel), 7.0, "{pixel:?}");
+    }
+    assert_eq!(held(&path, other), own(other));
+    // Three strokes, three steps.
+    for _ in 0..3 {
+        assert!(is_enabled(&window, "Undo"));
+        press(&mut window, "Undo");
+    }
+    assert!(!is_enabled(&window, "Undo"));
+
+    // Another tool puts the brush down, and so does closing the panel.
+    click(&mut window, "Measure length");
+    assert!(app(&mut window).brush().is_none());
+    click(&mut window, "Measure length");
+    choose(&mut window, "Change:", "A brush");
+    assert!(app(&mut window).brush().is_some());
+    click(&mut window, "Close the panel Edit");
+    assert!(app(&mut window).brush().is_none());
+    edit(&mut window, "map");
+    window.get_by_role_and_label(egui::Role::ComboBox, "Change:");
+    assert!(
+        window
+            .query_by_label_contains("Drag on the map to paint")
+            .is_none()
+    );
 }

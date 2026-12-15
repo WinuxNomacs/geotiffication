@@ -39,7 +39,9 @@ saves a picture (`saved.png`, see-through around the hills) and opens the file d
 "dialog: Open files", and "Results" floating at the end (`after.png`).
 
 `edit.ps1` edits a copy of the hills, `edited.tif`, in the panel "Edit" (`edit.png`): it gives one pixel the value 400 (`edit-pixel.png`), takes
-the data out of a drawn triangle, through which the grid shows (`edit-outline.png`), undoes that (`edit-undone.png`) and does it again, saves it with the old file
+the data out of a drawn triangle, through which the grid shows (`edit-outline.png`), undoes that (`edit-undone.png`) and does it again, paints a
+light line across the hills with the brush while the map stays where it is (`edit-brush.png`), fills a drawn square from around it (`edit-filled.png`,
+whose fill shows a cross of seams, as GDAL's does without smoothing), saves it with the old file
 kept (`edit-saved.png`), undoes it once more and closes the window, which then asks (`edit-question.png`). Expect "True" in all of its lines.
 After a failure, `failed.png` shows the window as it was. Both scripts share `drive-window.ps1`, which starts the program and presses its buttons.
 

@@ -351,10 +351,29 @@ pub fn changed_text(edit: &Edit, edited: &Edited) -> String {
         let values: Vec<String> = values.into_iter().map(number_text).collect();
         values.join(", ")
     };
-    let mut text = match &edited.values[..] {
-        [] => format!("{count} without data now."),
-        values => format!("{count} set to {}.", list(values)),
+    let mut text = match &edit.change {
+        Change::Values(_) => format!("{count} set to {}.", list(&edited.values)),
+        Change::NoData => format!("{count} without data now."),
+        Change::Fill { .. } => match edited.pixels - edited.out_of_reach {
+            1 => "1 pixel filled.".to_owned(),
+            filled => format!("{filled} pixels filled."),
+        },
+        Change::Add(values) => format!("{count} with {} added.", list(values)),
+        Change::Multiply(values) => format!("{count} multiplied by {}.", list(values)),
+        Change::Smooth { .. } => format!("{count} smoothed."),
     };
+    if edited.out_of_reach > 0 {
+        text += &format!(
+            " {} had no data near enough, and stay as they were.",
+            edited.out_of_reach
+        );
+    }
+    if edited.cut_off > 0 {
+        text += &format!(
+            " {} values did not fit in the file and were cut off at its limits.",
+            edited.cut_off
+        );
+    }
     if let Change::Values(asked) = &edit.change
         && !edited.values.is_empty()
     {
@@ -387,7 +406,7 @@ mod tests {
 
     #[test]
     fn the_user_is_told_what_became_of_a_value() {
-        let text = |asked: Change, values: &[f64], marking| {
+        let reported = |asked: Change, values: &[f64], marking, (cut_off, out_of_reach)| {
             let edit = Edit {
                 spot: Spot::Everywhere,
                 bands: Vec::new(),
@@ -398,9 +417,13 @@ mod tests {
                 is_different: true,
                 values: values.to_vec(),
                 marking,
+                cut_off,
+                out_of_reach,
             };
             changed_text(&edit, &edited)
         };
+        let text =
+            |asked: Change, values: &[f64], marking| reported(asked, values, marking, (0, 0));
         let value = |value| Change::Values(vec![value]);
         assert_eq!(text(value(5.0), &[5.0, 5.0], None), "1200 pixels set to 5.");
         assert_eq!(
@@ -416,5 +439,25 @@ mod tests {
             "1200 pixels without data now. The file marks them with -9999, which no pixel had."
         );
         assert!(text(Change::NoData, &[], Some(NewMarking::Mask)).contains("has a mask"));
+        let fill = Change::Fill {
+            distance: None,
+            only_gaps: true,
+        };
+        assert_eq!(
+            reported(fill, &[], None, (0, 200)),
+            "1000 pixels filled. 200 had no data near enough, and stay as they were."
+        );
+        assert_eq!(
+            reported(Change::Add(vec![-2.5]), &[], None, (30, 0)),
+            "1200 pixels with -2.5 added. 30 values did not fit in the file and were cut off at its limits."
+        );
+        assert_eq!(
+            text(Change::Multiply(vec![2.0]), &[], None),
+            "1200 pixels multiplied by 2."
+        );
+        assert_eq!(
+            text(Change::Smooth { radius: 3 }, &[], None),
+            "1200 pixels smoothed."
+        );
     }
 }

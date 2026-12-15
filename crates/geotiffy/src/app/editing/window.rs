@@ -3,12 +3,15 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use eframe::egui::{self, Id, Key, Modifiers, Ui, ViewportCommand};
+use eframe::egui::{
+    self, Color32, Id, Key, Modifiers, PointerButton, Rect, Stroke, Ui, ViewportCommand,
+};
 use geotiffy_core::LayerId;
 
-use super::{Place, Step};
+use super::{Brush, Place, Step};
 use crate::app::layers::Action;
 use crate::app::sources::candidates;
+use crate::app::view::View;
 use crate::app::{ANALYSE, App, EDIT, EXPORT, Leaving, Overviews, open_dialog};
 
 impl App {
@@ -32,6 +35,79 @@ impl App {
         if !was_drawing && self.editing.is_drawing() {
             self.measuring = None;
             self.stop_drawing_but(Some(EDIT));
+        }
+    }
+
+    /// What the brush paints with, when it is chosen in the panel "Edit". Closing the panel or choosing another tool puts it
+    /// down.
+    pub(in crate::app) fn brush(&self) -> Option<Brush> {
+        self.editing.brush().cloned()
+    }
+
+    /// Paints with the brush: a drag with the left button, or a click, is one stroke, and one edit.
+    pub(in crate::app) fn paint(
+        &mut self,
+        ui: &Ui,
+        map: &egui::Response,
+        window: Rect,
+        view: View,
+        brush: &Brush,
+    ) {
+        let context = ui.ctx().clone();
+        let to_map = |point| view.to_map(window, point);
+        let stroke = &mut self.editing.stroke;
+        if map.drag_started_by(PointerButton::Primary) {
+            stroke.clear();
+            // Where the button went down, before the pointer had moved far enough for a drag.
+            let origin = context.input(|input| input.pointer.press_origin());
+            stroke.extend(origin.map(to_map));
+        }
+        let mut ends = map.drag_stopped_by(PointerButton::Primary);
+        if map.clicked() {
+            stroke.clear();
+            ends = true;
+        }
+        if (map.dragged_by(PointerButton::Primary) || map.clicked())
+            && let Some(point) = map.interact_pointer_pos()
+            && stroke
+                .last()
+                .is_none_or(|last| view.to_window(window, *last).distance(point) >= 1.0)
+        {
+            stroke.push(to_map(point));
+        }
+        if map.hovered() {
+            context.set_cursor_icon(egui::CursorIcon::Crosshair);
+        }
+        if let Some(position) = self.position(brush.layer) {
+            let painter = ui.painter().with_clip_rect(window);
+            let radius = (brush.radius * position.pixel_size / view.scale) as f32;
+            let colour = ui.visuals().selection.bg_fill.gamma_multiply(0.6);
+            let strokes = self.editing.painted.iter().chain([&self.editing.stroke]);
+            for stroke in strokes {
+                let points: Vec<_> = stroke
+                    .iter()
+                    .map(|it| view.to_window(window, *it))
+                    .collect();
+                for &point in &points {
+                    painter.circle_filled(point, radius, colour);
+                }
+                painter.add(egui::Shape::line(points, Stroke::new(2.0 * radius, colour)));
+            }
+            if let Some(pointer) = map.hover_pos() {
+                let radius = radius.max(1.0);
+                painter.circle_stroke(
+                    pointer,
+                    radius,
+                    Stroke::new(3.0, Color32::from_black_alpha(170)),
+                );
+                painter.circle_stroke(pointer, radius, Stroke::new(1.2, Color32::WHITE));
+            }
+        }
+        if ends && !self.editing.stroke.is_empty() {
+            let line = std::mem::take(&mut self.editing.stroke);
+            self.editing.painted.push(line.clone());
+            let edit = brush.edit(line, self.map.crs.clone());
+            self.edit(brush.layer, Step::Change(edit), &context);
         }
     }
 

@@ -103,6 +103,8 @@ impl App {
             }
             // The panel was drawn before this.
             context.request_repaint();
+        } else if let Some(brush) = self.brush() {
+            self.paint(ui, map, window, view, &brush);
         } else if let Some(measuring) = &mut self.measuring {
             if map.hovered() {
                 context.set_cursor_icon(egui::CursorIcon::Crosshair);
@@ -189,7 +191,9 @@ impl App {
         // From a pixel that is 200 points wide, to all layers together in 20 points.
         let largest = all.width().max(all.height()) / 20.0;
         let scales = (smallest / 200.0, largest.max(smallest));
-        if map.dragged() {
+        // The left button paints while the brush is chosen.
+        let is_painting = map.dragged_by(egui::PointerButton::Primary) && self.brush().is_some();
+        if map.dragged() && !is_painting {
             view.drag(map.drag_delta());
         }
         if let Some(pointer) = map.hover_pos() {

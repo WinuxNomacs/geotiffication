@@ -8,35 +8,32 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Up next**
 
-1. Editing with undo ([plan](#editing-with-undo)): parts 1 and 2 of three are done
-
-**In progress** (2026-12-14, kept current at every step)
-
-- [x] Planned with the user, and the way to save and to show edits tried on a large compressed file
-- [x] Part 1: edits, undo and saving in the engine, the description of a file, and the command `edit`
-- [x] Part 2: the panel "Edit", with values set inside outlines, undo, saving and unsaved changes
-- [x] Review of all tests, asked by the user on 2026-12-14 before part 3: is each one useful and does it check what its name
-  says, and can the run and its waiting be shorter ([details](#review-of-the-tests), [results](#results-of-the-review-of-the-tests))
-- [ ] Part 3: filling, raising, smoothing and the brush
+1. Projects and settings (to be planned with the user)
 
 **Then, up to the first release**
 
-2. Projects and settings
-3. Basemap
-4. Python SDK
-5. Packaging and first release (Windows, Linux)
+2. Basemap
+3. Python SDK
+4. Packaging and first release (Windows, Linux)
 
 **Later**
 
-6. macOS
-7. Vector layers: viewing
-8. Vector layers: editing and analysis
-9. Remote files (cloud-optimized GeoTIFF over HTTP)
-10. The raster features marked "Later"
-11. Background themes
+5. macOS
+6. Vector layers: viewing
+7. Vector layers: editing and analysis
+8. Remote files (cloud-optimized GeoTIFF over HTTP)
+9. The raster features marked "Later"
+10. Background themes
 
 **Done**
 
+- Editing with undo, part 3 (2026-12-14): filling from around, raising, multiplying and smoothing, in the panel "Edit" and the command
+  `edit`, and a brush on the map. Code in `crates/core/src` (`retouch.rs`, `repaint.rs`, `edit.rs`), `crates/geotiffy/src/edit.rs` and
+  `crates/geotiffy/src/app` (`editing.rs`, `editing/`, `canvas.rs`), tests beside them, in `crates/core/tests/editing/retouching.rs`,
+  `crates/geotiffy/tests/command_line.rs` and `crates/geotiffy/src/app/tests/editing.rs`, results
+  [below](#results-of-editing-part-3). With it, the phase is complete.
+- Review of all tests (2026-12-14), asked by the user before part 3: the run takes 22 s instead of 29, tests that repeated each other
+  are merged, and tests check what their names say. Results [below](#results-of-the-review-of-the-tests).
 - Editing with undo, part 2 (2026-12-14): the panel "Edit", one way for the map and every tool to open the file of a layer with
   its unsaved edits, and the questions before edits are lost. Code in `crates/geotiffy/src/app` (`files.rs`, `editing.rs`,
   `editing/`), tests in `crates/geotiffy/src/app/tests/editing.rs` and beside the code, results [below](#results-of-editing-part-2).
@@ -177,7 +174,7 @@ UI.
 - Upstream's CI config does not cover 64-bit ARM Linux, so treat it as untested.
 - GEOS is LGPL, and linking it statically affects the program's licence. Leave it out unless a feature needs it.
 
-## Editing with undo
+## Done: editing with undo
 
 **Goal:** change the pixels of a file and what it says about itself, see it at once, take it back, and save without risk to the
 original.
@@ -220,10 +217,42 @@ original.
 2. The window: the panel, outlines and polygons, undo and redo, saving, and the questions about unsaved changes.
 3. More edits, also in the command: filling (with `gaps.rs`), raising and lowering, smoothing. The brush, in the window only.
 
+**Part 3, decided by the user on 2026-12-14:**
+
+- Fill changes all the chosen pixels, from the data outside them, so that an object drawn around is gone. "Only pixels without data"
+  (`--only-gaps`) limits it to holes. With "Everything" only holes can be filled.
+- Raising, lowering and multiplying cut off results at the lowest or highest value the file can hold, and say how many.
+- The brush's size is in pixels of the file.
+
+**Part 3, proposed with the plan:**
+
+- **The panel "Edit", section "Pixels":** "They get" becomes "Change them", with: a value, no data, filled from around them,
+  raised or lowered (a number added), multiplied, smoothed. "Change" (which pixels) gets "A brush".
+- **Fill** uses `gaps.rs`, as the command `fill` does: the mean of the nearest data in each of four quarters, the nearer counting more;
+  classes and palettes take the nearest value. The data comes from outside the chosen pixels (or from all pixels with data, with
+  "Only pixels without data"), read with a margin, so the result does not depend on where pieces begin. The distance is found by itself (far enough to reach the middle of the chosen pixels, at most
+  1,000), or typed. Pixels with no data near enough stay as they were, and the panel says how many.
+- **Raise, lower, multiply** work on the values a click shows (scale and offset counted in). Pixels without data stay so. Whole numbers
+  are rounded, and results the file cannot hold are cut off at its limits. A result that lands on the nodata value gets the nearest value beside it, as overviews do, and the panel says so.
+- **Smooth:** a weighted mean over a circle of a given radius in pixels (1 to 50), the weights a bell curve, as a blur in an image
+  editor. Pixels without data neither change nor count. Pixels outside the chosen ones count but stay. Classes and palettes are refused:
+  their values cannot be mixed (sieve is for them).
+- **The brush:** a circle on the map that follows the pointer. Dragging paints; on release the stroke is one edit and one step of undo,
+  with whatever "Change them" says. While the brush is chosen, dragging no longer moves the map (the right or middle button does). In the
+  engine the stroke is a new `Spot::Stroke` (a line in pixels of the file and a radius), so pixels are chosen exactly, without buffering
+  polygons (GDAL here has no GEOS).
+- **The command `edit`:** `--fill [--distance N] [--only-gaps]`, `--add X`, `--multiply K`, `--smooth RADIUS`, each with
+  `--polygons`, `--area`, `--pixel`, `--everywhere` and `--bands`, and one of them with `--value` and `--no-data` at a time.
+- **References in the tests:** `GDALFillNodata` without smoothing for fill (as for the command `fill`), numpy for raise, multiply and
+  smooth, and the same pixels through the engine and through a saved file.
+
 **What can go wrong (each gets a test that makes it happen):**
 
 | What | What happens |
 |---|---|
+| Fill finds no data near enough, or smoothing meets only gaps | An error that says so, and nothing changes |
+| A filled or smoothed area is very large (all of a 20,000 x 20,000 file) | Pieces with their margin, progress, stop; memory bounded. Time measured and recorded |
+| A brush stroke leaves the file, or is a single click | Only pixels in the file change; a click paints one circle |
 | Saving fails halfway, the disk is full, or it is stopped | The original is as it was, and the edits are still there |
 | Another program has the file open, or the folder cannot be written | An error that says so. The edits stay, and "Save as" is offered |
 | Another program changed the file since it was opened | "Save" is refused with the reason, and "Save as" is offered |
@@ -312,6 +341,35 @@ performance improvements to reduce test runtimes and wait times." Done before pa
 - `info` shows names, units, scales and offsets of bands, and with `--json` the metadata.
 - The program is 70.1 MB on Windows (0.8 MB more) and 72.9 MB on Linux, where all tests pass too.
 - Put wrong on purpose in 49 places, the code passed the tests in 10 at first. The tests notice all of them now.
+
+### Results of editing, part 3
+
+2026-12-14:
+
+- Fill, raise, multiply and smooth read each piece with a margin, so results do not depend on where pieces begin: fills are those of
+  `GDALFillNodata` on the same pixels made gaps, also across pieces, and smoothing is that worked out pixel by pixel. A bug that this
+  found before it was merged: the chosen pixels of a neighbouring piece counted as data for a fill. Put wrong on purpose in 21 places
+  of the engine and the command, the tests noticed all of them in the end; at first 2 went unnoticed (the overviews of smoothed pixels,
+  which the test that compares unsaved edits with saved ones cannot see, and `--only-gaps` alone).
+- Time and memory on Windows, 20 threads, 20,000 x 20,000 heights in Float32 (1.1 GB in Deflate tiles, 300 round gaps, 261 MB of overviews
+  beside them), to a new file, saving included. VS Code, Docker with its WSL stacks, Discord and Brave were running:
+
+  | `edit` | Time | Most memory |
+  |---|---|---|
+  | `--pixel --smooth 5` | 1.8 s | 49 MB |
+  | `--area` of 3,000 x 3,000 pixels `--fill` (1 million in the middle are farther than 1,000 pixels from data, and stay) | 7.3 s | 266 MB |
+  | the same `--smooth 50` | 4.6 s | 211 MB |
+  | `--everywhere --add 1` | 41 s | 628 MB |
+  | `--everywhere --smooth 3` | 44 s | 629 MB |
+  | `--everywhere --fill` (only gaps) | 28 s | 637 MB |
+- The window: "They are:" in the panel "Edit" offers "Set to a value", "Set to no data", "Filled from around them", "Raised or lowered",
+  "Multiplied" and "Smoothed", and "Change:" offers "A brush". While it is chosen the left button paints and the right or middle one
+  moves the map; another tool, or closing the panel, puts it down. Strokes made while an edit runs wait for it. A brush of 1 paints the
+  pixels its line passes through. Put wrong on purpose in 9 places of the window's code, the tests noticed all of them after one check
+  that could never matter was removed.
+- The real window on Windows: `check-window` paints a stroke with the brush (the map stays where it is) and fills a drawn square. A fill of
+  a large area shows a cross of straight seams, as `GDALFillNodata` does without its smoothing passes: "Smoothed" afterwards softens it.
+  On Linux the window opens and shows the file as on Windows; all 564 tests pass on Windows and in the Linux container.
 
 ### Results of editing, part 2
 
