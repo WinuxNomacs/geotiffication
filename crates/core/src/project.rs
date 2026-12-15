@@ -175,9 +175,7 @@ impl Project {
                     placed.push(Placed::Raster(layer, style, Box::new(raster)));
                 }
                 LayerContent::Basemap(kept) => {
-                    let known = own
-                        .iter()
-                        .find(|known| known.name == kept.name && known.address() == kept.address());
+                    let known = own.iter().find(|known| known.is_same(kept));
                     let service = match (&kept.key, known) {
                         (Some(_), _) => kept,
                         (None, Some(known)) => known,

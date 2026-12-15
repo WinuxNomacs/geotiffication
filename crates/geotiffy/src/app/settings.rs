@@ -8,6 +8,7 @@ use eframe::egui::pos2;
 use serde::{Deserialize, Serialize};
 
 use super::App;
+use super::basemaps::KeptService;
 use super::open_dialog::Folders;
 use super::panels::Place;
 
@@ -35,6 +36,10 @@ pub struct Settings {
     pub recent: Vec<PathBuf>,
     /// By the title of each dialog.
     pub folders: BTreeMap<String, PathBuf>,
+    /// The listed services of map tiles that the user has chosen before, by their words.
+    pub basemaps: Vec<String>,
+    /// The services of map tiles that the user added. An address can hold a key.
+    pub services: Vec<KeptService>,
 }
 
 /// Where a panel is.
@@ -62,6 +67,8 @@ impl App {
             panels: panels.collect(),
             recent: self.recent.clone(),
             folders: self.folders.known(),
+            basemaps: self.basemaps.agreed.iter().cloned().collect(),
+            services: self.basemaps.kept_services(),
         }
     }
 
@@ -86,6 +93,7 @@ impl App {
             .filter(|file| file.is_absolute());
         self.recent = recent.take(MOST_RECENT).collect();
         self.folders = Folders::new(settings.folders);
+        (self.basemaps).use_settings(settings.basemaps, &settings.services);
     }
 
     /// Puts a file or project first in "Recent".

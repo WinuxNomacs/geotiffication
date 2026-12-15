@@ -15,7 +15,7 @@ Put every output in a scratch folder (`$out` below), never in the repository. Ru
 Every script sets `GEOTIFFY_SETTINGS` to a file in its scratch folder, so the program never reads or writes the user's own settings
 (`%APPDATA%\geotiffy\data\app.ron` on Windows, `~/.local/share/geotiffy/app.ron` on Linux), and each check starts as a new user
 would. The runs of `check-windows.ps1` share `settings.ron` beside the picture, so the second lists under "Opened last:" the file the
-first opened. `press-buttons.ps1` and `edit.ps1` start from no settings, since their steps expect the panels where they first are. A
+first opened. `press-buttons.ps1`, `edit.ps1` and `basemap.ps1` start from no settings, since their steps expect the panels where they first are. A
 program started by hand writes the user's settings: set `GEOTIFFY_SETTINGS` first.
 
 ## Windows
@@ -27,6 +27,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .claude/skills/check-window/
 powershell -NoProfile -ExecutionPolicy Bypass -File .claude/skills/check-window/check-windows.ps1 -Out "$out\empty.png"
 powershell -NoProfile -ExecutionPolicy Bypass -File .claude/skills/check-window/press-buttons.ps1 -Out $out -File "$out\hills.tif"
 powershell -NoProfile -ExecutionPolicy Bypass -File .claude/skills/check-window/edit.ps1 -Out $out -File "$out\hills.tif"
+powershell -NoProfile -ExecutionPolicy Bypass -File .claude/skills/check-window/basemap.ps1 -Out $out -File "$out\hills.tif"
 ```
 
 Expect `console windows: none` and `exit code 0x0`. `0xC0000005` is a crash: the Application event log names the module.
@@ -52,7 +53,14 @@ the data out of a drawn triangle, through which the grid shows (`edit-outline.pn
 light line across the hills with the brush while the map stays where it is (`edit-brush.png`), fills a drawn square from around it (`edit-filled.png`,
 whose fill shows a cross of seams, as GDAL's does without smoothing), saves it with the old file
 kept (`edit-saved.png`), undoes it once more and closes the window, which then asks (`edit-question.png`). Expect "True" in all of its lines.
-After a failure, `failed.png` shows the window as it was. Both scripts share `drive-window.ps1`, which starts the program and presses its buttons.
+
+`basemap.ps1` uses the network: it downloads some dozens of real tiles, as the user allowed for this, and keeps them in `$out\cache`, so keep
+`$out` between runs. It puts OpenStreetMap under the hills (`basemap-menu.png`, `basemap.png`: the map around them and in the round hole, with
+writing that can be read and the credit at the bottom right), saves that as a picture (`basemap-saved.png`, `basemap-message.png`) and a project,
+shows the window for another service (`basemap-form.png`, and `basemap-form-empty.png` with what is wrong) and the world on satellite pictures
+(`basemap-world.png`). Then it opens the project with new settings, which asks (`basemap-question.png`). Expect the
+hills alone after "Leave it out" (`basemap-left-out.png`) and the map under them after "Show it" (`basemap-shown.png`).
+After a failure, `failed.png` shows the window as it was. The scripts share `drive-window.ps1`, which starts the program and presses its buttons.
 
 ## Linux
 

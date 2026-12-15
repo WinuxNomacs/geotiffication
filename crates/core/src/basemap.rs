@@ -23,6 +23,9 @@ pub const FINEST_LEVEL: u8 = 22;
 /// The distance in pixels between the points that are converted exactly.
 const STEP: usize = 8;
 
+/// The same on a screen, where the part between is straight, and drawn again with every movement.
+const SCREEN_STEP: usize = 32;
+
 /// How many levels to go up for a coarser tile, when a tile has not arrived.
 const COARSER: u8 = 8;
 
@@ -70,6 +73,21 @@ pub struct Basemap {
     service: Service,
     /// From the map to Web Mercator. `None` when the map is in Web Mercator.
     to_mercator: Option<Conversion>,
+}
+
+/// A triangle of a tile on a screen.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Piece {
+    pub tile: TileNumber,
+    pub corners: [Corner; 3],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Corner {
+    /// Counted from the top left corner of the screen.
+    pub at: (f64, f64),
+    /// In the tile: from 0, 0 at its top left corner to 1, 1.
+    pub in_tile: (f64, f64),
 }
 
 impl Service {
@@ -168,6 +186,12 @@ impl Service {
     pub fn address(&self) -> &str {
         self.url.split('?').next().unwrap_or_default()
     }
+
+    /// Whether both are the same service, perhaps with another key.
+    pub fn is_same(&self, other: &Service) -> bool {
+        let about = |it: &Service| (it.key.clone(), it.name.clone(), it.address().to_owned());
+        about(self) == about(other)
+    }
 }
 
 fn check_url(url: &str, is_whole: bool) -> Result<()> {
@@ -216,7 +240,7 @@ impl TileNumber {
     }
 
     /// The tile of a coarser level that holds this one.
-    fn above(&self, levels: u8) -> TileNumber {
+    pub fn above(&self, levels: u8) -> TileNumber {
         TileNumber {
             level: self.level - levels,
             x: self.x >> levels,
@@ -244,10 +268,11 @@ impl Tiles {
     }
 }
 
-/// Points of a drawing every `STEP` pixels, in Web Mercator.
+/// Points of a drawing every `step` pixels, in Web Mercator.
 struct Net {
     points: Vec<(f64, f64)>,
     columns: usize,
+    step: usize,
 }
 
 impl Net {
@@ -261,6 +286,26 @@ impl Net {
         ];
         let is_real = corners.iter().all(|(x, y)| x.is_finite() && y.is_finite());
         is_real.then_some(corners)
+    }
+
+    /// The corners counted in tiles. Those of a cell across the 180th meridian go on to the east of the world, where it
+    /// begins again. `None` for a cell that has no place in one piece.
+    fn places(&self, (column, row): (usize, usize), count: f64) -> Option<[(f64, f64); 4]> {
+        let mut places = self.corners(column, row)?.map(|point| global(point, count));
+        let width = |places: &[(f64, f64); 4]| {
+            let xs = places.map(|(x, _)| x);
+            xs.iter().copied().fold(f64::NEG_INFINITY, f64::max)
+                - xs.iter().copied().fold(f64::INFINITY, f64::min)
+        };
+        if width(&places) > count / 2.0 {
+            for (x, _) in &mut places {
+                *x = x.rem_euclid(count);
+                if *x < count / 2.0 {
+                    *x += count;
+                }
+            }
+        }
+        (width(&places) <= count / 2.0).then_some(places)
     }
 
     fn cells(&self) -> impl Iterator<Item = (usize, usize)> + use<'_> {
@@ -285,14 +330,25 @@ impl Basemap {
     /// The level of tiles for a drawing: the one whose pixels are as large as those drawn or a little smaller, as long
     /// as no more than [`MOST_TILES`] are needed. `None` when no part of the area lies in the world of the tiles.
     pub fn level(&self, area: Area, width: usize, height: usize) -> Option<u8> {
-        let net = self.net(area, width, height)?;
+        let net = self.net(area, width, height, STEP)?;
+        self.level_of(&net, |wanted| (wanted - 0.05).ceil())
+    }
+
+    /// The level of tiles for a screen: the one whose pixels are closest to those of the screen, so that the writing on
+    /// a map can be read.
+    pub fn screen_level(&self, area: Area, width: usize, height: usize) -> Option<u8> {
+        let net = self.net(area, width, height, SCREEN_STEP)?;
+        self.level_of(&net, f64::round)
+    }
+
+    fn level_of(&self, net: &Net, choose: impl Fn(f64) -> f64) -> Option<u8> {
         let mut sizes: Vec<f64> = net
             .cells()
             .filter_map(|(column, row)| net.corners(column, row))
             .map(|[top_left, top_right, bottom_left, _]| {
                 let across = (top_right.0 - top_left.0, top_right.1 - top_left.1);
                 let down = (bottom_left.0 - top_left.0, bottom_left.1 - top_left.1);
-                (across.0 * down.1 - across.1 * down.0).abs().sqrt() / STEP as f64
+                (across.0 * down.1 - across.1 * down.0).abs().sqrt() / net.step as f64
             })
             .filter(|size| size.is_finite() && *size > 0.0)
             .collect();
@@ -302,11 +358,9 @@ impl Basemap {
         let middle = sizes.len() / 2;
         let size = *sizes.select_nth_unstable_by(middle, f64::total_cmp).1;
         // Tiles of level 0 have 256 pixels across the world.
-        let wanted = (2.0 * HALF / (256.0 * size)).log2() - 0.05;
-        let mut level = (wanted
-            .ceil()
-            .clamp(0.0, f64::from(self.service.finest_level))) as u8;
-        while level > 0 && self.tiles_in(&net, level, MOST_TILES).is_none() {
+        let wanted = choose((2.0 * HALF / (256.0 * size)).log2());
+        let mut level = wanted.clamp(0.0, f64::from(self.service.finest_level)) as u8;
+        while level > 0 && tiles_in(net, level, MOST_TILES).is_none() {
             level -= 1;
         }
         Some(level)
@@ -314,48 +368,66 @@ impl Basemap {
 
     /// The tiles of a level that a drawing shows, at most [`MOST_TILES`].
     pub fn needed(&self, area: Area, width: usize, height: usize, level: u8) -> Vec<TileNumber> {
-        let Some(net) = self.net(area, width, height) else {
+        let Some(net) = self.net(area, width, height, STEP) else {
             return Vec::new();
         };
-        let tiles = self.tiles_in(&net, level, MOST_TILES).unwrap_or_default();
+        let tiles = tiles_in(&net, level, MOST_TILES).unwrap_or_default();
         tiles.into_iter().collect()
     }
 
-    /// `None` when there are more than `most`.
-    fn tiles_in(&self, net: &Net, level: u8, most: usize) -> Option<BTreeSet<TileNumber>> {
+    /// Where the tiles of a level lie on a screen that shows part of the map, as triangles for a graphics card to draw.
+    /// They cover the screen without overlapping, where there are tiles, and may reach over its edges.
+    pub fn pieces(&self, area: Area, width: usize, height: usize, level: u8) -> Vec<Piece> {
+        let Some(net) = self.net(area, width, height, SCREEN_STEP) else {
+            return Vec::new();
+        };
         let count = f64::from(1_u32 << level);
-        let mut tiles = BTreeSet::new();
+        let mut pieces = Vec::new();
         for (column, row) in net.cells() {
-            let Some(corners) = net.corners(column, row) else {
+            let Some(places) = net.places((column, row), count) else {
                 continue;
             };
-            let places = corners.map(|point| global(point, count));
-            let (mut west, mut east) = (f64::INFINITY, f64::NEG_INFINITY);
-            let (mut north, mut south) = (f64::INFINITY, f64::NEG_INFINITY);
-            for (x, y) in places {
-                (west, east) = (west.min(x), east.max(x));
-                (north, south) = (north.min(y), south.max(y));
-            }
-            // A cell across the seam of the world, where the 180th meridian lies, is left out.
-            if east - west > count / 2.0 {
+            let Some(tiles) = Span::of(&places, count).filter(|span| span.len() <= MOST_TILES)
+            else {
                 continue;
-            }
-            let first_row = north.max(0.0).floor();
-            let last_row = south.min(count - 1.0).floor();
-            for y in (first_row as i64)..=(last_row as i64) {
-                for x in (west.floor() as i64)..=(east.floor() as i64) {
-                    tiles.insert(TileNumber {
+            };
+            let at = |right: usize, down: usize| {
+                let pixel = |index: usize| (index * SCREEN_STEP) as f64;
+                (pixel(column + right), pixel(row + down))
+            };
+            let [top_left, top_right, bottom_left, bottom_right] = [
+                (at(0, 0), places[0]),
+                (at(1, 0), places[1]),
+                (at(0, 1), places[2]),
+                (at(1, 1), places[3]),
+            ];
+            for triangle in [
+                [top_left, top_right, bottom_left],
+                [top_right, bottom_right, bottom_left],
+            ] {
+                for (x, y) in tiles.tiles() {
+                    let inside = cut_to_tile(&triangle, (x as f64, y as f64));
+                    let tile = TileNumber {
                         level,
                         x: x.rem_euclid(count as i64) as u32,
                         y: y as u32,
-                    });
-                    if tiles.len() > most {
-                        return None;
-                    }
+                    };
+                    let corner = |index: usize| {
+                        let (at, place) = inside[index];
+                        let part = |place: f64, first: i64| (place - first as f64).clamp(0.0, 1.0);
+                        Corner {
+                            at,
+                            in_tile: (part(place.0, x), part(place.1, y)),
+                        }
+                    };
+                    pieces.extend((2..inside.len()).map(|last| Piece {
+                        tile,
+                        corners: [corner(0), corner(last - 1), corner(last)],
+                    }));
                 }
             }
         }
-        Some(tiles)
+        pieces
     }
 
     /// Draws part of the map from the tiles of a level, each pixel with the nearest pixel of a tile. Where a tile has not
@@ -379,18 +451,15 @@ impl Basemap {
             height,
             rgba: vec![0; width * height * 4],
         };
-        let Some(net) = self.net(area, width, height) else {
+        let Some(net) = self.net(area, width, height, STEP) else {
             return Ok(picture);
         };
         let count = f64::from(1_u32 << level);
         let to = picture.rgba.as_chunks_mut::<4>().0;
         for (column, row) in net.cells() {
-            let Some([top_left, top_right, bottom_left, bottom_right]) = net.corners(column, row)
-            else {
+            let Some(places) = net.places((column, row), count) else {
                 continue;
             };
-            let places =
-                [top_left, top_right, bottom_left, bottom_right].map(|point| global(point, count));
             for y in row * STEP..((row + 1) * STEP).min(height) {
                 let down = (y - row * STEP) as f64 + 0.5;
                 for x in column * STEP..((column + 1) * STEP).min(width) {
@@ -406,17 +475,17 @@ impl Basemap {
     }
 
     /// `None` when no point of the area can be converted.
-    fn net(&self, area: Area, width: usize, height: usize) -> Option<Net> {
+    fn net(&self, area: Area, width: usize, height: usize, step: usize) -> Option<Net> {
         if width == 0 || height == 0 {
             return None;
         }
-        let (columns, rows) = (width.div_ceil(STEP) + 1, height.div_ceil(STEP) + 1);
+        let (columns, rows) = (width.div_ceil(step) + 1, height.div_ceil(step) + 1);
         let mut points: Vec<_> = (0..rows)
             .flat_map(|row| (0..columns).map(move |column| (column, row)))
             .map(|(column, row)| {
                 (
-                    area.west + area.width() * (column * STEP) as f64 / width as f64,
-                    area.north - area.height() * (row * STEP) as f64 / height as f64,
+                    area.west + area.width() * (column * step) as f64 / width as f64,
+                    area.north - area.height() * (row * step) as f64 / height as f64,
                 )
             })
             .collect();
@@ -424,8 +493,118 @@ impl Basemap {
             conversion.convert(&mut points);
         }
         let is_any_real = points.iter().any(|(x, y)| x.is_finite() && y.is_finite());
-        is_any_real.then_some(Net { points, columns })
+        is_any_real.then_some(Net {
+            points,
+            columns,
+            step,
+        })
     }
+}
+
+/// The tiles that a cell of a net may touch, the last ones included. Columns go on beyond the world.
+struct Span {
+    columns: (i64, i64),
+    rows: (i64, i64),
+}
+
+impl Span {
+    /// `None` when the cell lies north or south of all tiles.
+    fn of(places: &[(f64, f64); 4], count: f64) -> Option<Span> {
+        let (mut west, mut east) = (f64::INFINITY, f64::NEG_INFINITY);
+        let (mut north, mut south) = (f64::INFINITY, f64::NEG_INFINITY);
+        for &(x, y) in places {
+            (west, east) = (west.min(x), east.max(x));
+            (north, south) = (north.min(y), south.max(y));
+        }
+        let span = Span {
+            columns: (west.floor() as i64, east.floor() as i64),
+            rows: (
+                north.max(0.0).floor() as i64,
+                south.min(count - 1.0).floor() as i64,
+            ),
+        };
+        (span.rows.0 <= span.rows.1).then_some(span)
+    }
+
+    fn len(&self) -> usize {
+        let length = |(first, last): (i64, i64)| last.abs_diff(first) as usize + 1;
+        length(self.columns).saturating_mul(length(self.rows))
+    }
+
+    fn tiles(&self) -> impl Iterator<Item = (i64, i64)> + use<> {
+        let (columns, rows) = (self.columns, self.rows);
+        (rows.0..=rows.1).flat_map(move |y| (columns.0..=columns.1).map(move |x| (x, y)))
+    }
+}
+
+/// `None` when there are more than `most`.
+fn tiles_in(net: &Net, level: u8, most: usize) -> Option<BTreeSet<TileNumber>> {
+    let count = f64::from(1_u32 << level);
+    let mut tiles = BTreeSet::new();
+    let spans = net
+        .cells()
+        .filter_map(|cell| Span::of(&net.places(cell, count)?, count));
+    for span in spans {
+        for (x, y) in span.tiles() {
+            tiles.insert(TileNumber {
+                level,
+                x: x.rem_euclid(count as i64) as u32,
+                y: y as u32,
+            });
+            if tiles.len() > most {
+                return None;
+            }
+        }
+    }
+    Some(tiles)
+}
+
+/// A corner of a shape: where it lies on the screen, and where that is, counted in tiles.
+type Place = ((f64, f64), (f64, f64));
+
+/// The part of a triangle that lies in the tile whose top left corner is at `x`, `y`.
+fn cut_to_tile(triangle: &[Place; 3], (x, y): (f64, f64)) -> Vec<Place> {
+    let mut shape = triangle.to_vec();
+    for (edge, is_across, keeps_larger) in [
+        (x, true, true),
+        (x + 1.0, true, false),
+        (y, false, true),
+        (y + 1.0, false, false),
+    ] {
+        let along = |place: &Place| if is_across { place.1.0 } else { place.1.1 };
+        let is_inside = |place: &Place| match keeps_larger {
+            true => along(place) >= edge,
+            false => along(place) <= edge,
+        };
+        let mut cut = Vec::with_capacity(shape.len() + 1);
+        for (index, &from) in shape.iter().enumerate() {
+            let to = shape[(index + 1) % shape.len()];
+            if is_inside(&from) {
+                cut.push(from);
+            }
+            if is_inside(&from) != is_inside(&to) {
+                // From the same end for both triangles at a side, or rounding leaves a gap between them.
+                let (one, other) = if along(&from) < along(&to) {
+                    (from, to)
+                } else {
+                    (to, from)
+                };
+                let part = (edge - along(&one)) / (along(&other) - along(&one));
+                let between = |one: f64, other: f64| one + (other - one) * part;
+                let pair = |one: (f64, f64), other: (f64, f64)| {
+                    (between(one.0, other.0), between(one.1, other.1))
+                };
+                let mut place = (pair(one.0, other.0), pair(one.1, other.1));
+                match is_across {
+                    true => place.1.0 = edge,
+                    false => place.1.1 = edge,
+                }
+                cut.push(place);
+            }
+        }
+        shape = cut;
+    }
+    shape
 }
 
 /// A place in Web Mercator, counted in tiles of a level with `count` tiles across, from the north west corner.

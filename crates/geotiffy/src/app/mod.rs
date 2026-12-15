@@ -1,8 +1,10 @@
 mod analysing;
 mod background;
+mod basemaps;
 mod canvas;
 mod chart;
 mod computing;
+mod downloads;
 mod editing;
 mod exporting;
 mod files;
@@ -41,6 +43,7 @@ use geotiffy_core::{
 };
 
 use analysing::Analysing;
+use basemaps::Basemaps;
 use editing::Editor;
 use exporting::Exporting;
 use files::LayerFile;
@@ -106,6 +109,7 @@ struct App {
     shown: HashMap<LayerId, Shown>,
     reader: Reader,
     tiles: Tiles,
+    basemaps: Basemaps,
     division: Option<Division>,
     /// `None` until there is something to show.
     view: Option<View>,
@@ -166,6 +170,8 @@ struct App {
 
     /// Measures in the coordinate system beside it, which is that of the map in the last frame.
     ruler: Option<(Option<Crs>, Ruler)>,
+    /// What the coordinate system beside it is made for, which a basemap can show.
+    world: Option<(Crs, Option<Area>)>,
     /// The scale of the view beside it.
     scale: Option<(View, Option<f64>)>,
     /// The place on the map under the pointer, in the last frame.
@@ -190,6 +196,7 @@ struct Saving {
 const PANELS: usize = 7;
 
 /// The places of some panels among the others.
+const LAYERS: usize = 0;
 const STYLE: usize = 2;
 const EXPORT: usize = 3;
 const ANALYSE: usize = 4;
@@ -256,6 +263,7 @@ impl App {
             shown: HashMap::new(),
             reader: Reader::new(context),
             tiles: Tiles::default(),
+            basemaps: Basemaps::new(),
             division: None,
             view: None,
             history: History::default(),
@@ -279,7 +287,7 @@ impl App {
             building: None,
             moving: None,
             panels: [
-                Panel::new("Layers"),
+                Panel::with_submenu("Layers", "Add a basemap"),
                 Panel::new("Results"),
                 Panel::closed("Style"),
                 Panel::closed("Export"),
@@ -303,6 +311,7 @@ impl App {
             crs_choice: None,
             messages: Vec::new(),
             ruler: None,
+            world: None,
             scale: None,
             pointer: None,
             measuring: None,
@@ -346,6 +355,7 @@ impl App {
         if !self.panels_open[EDIT] {
             self.editing.stop_drawing();
         }
+        panels[LAYERS].submenu.1 = self.basemap_choices();
         panels::show_docked(ui, &mut panels, &mut |index, ui| {
             self.show_panel(index, ui, &mut actions);
         });
@@ -354,6 +364,10 @@ impl App {
             self.show_panel(index, ui, &mut actions);
         });
         self.panels = panels;
+        if let Some(chosen) = self.panels[LAYERS].chosen.take() {
+            self.choose_basemap(chosen);
+            context.request_repaint();
+        }
         // After the map, so that it belongs to the view that is seen.
         self.show_status(
             &mut ui.new_child(egui::UiBuilder::new().max_rect(bar)),
@@ -367,6 +381,7 @@ impl App {
         }
         self.ask_before_leaving(&context);
         self.ask_about_project(&context);
+        self.show_basemap_windows(&context);
         actions.extend(self.editing_key(&context));
         for action in actions {
             self.act(action, &context, frame);
@@ -433,6 +448,7 @@ impl App {
                 .collect(),
             map: &mut self.map,
             shown: &self.shown,
+            basemaps: &self.basemaps,
             building: self.building.as_ref(),
             editing: &self.editing,
             renaming: &mut self.renaming,
@@ -480,7 +496,7 @@ impl App {
         let status = status::Status {
             pointer: self.pointer,
             view: self.view,
-            crs: self.map.crs.as_ref(),
+            crs: self.shown_crs(),
             ruler,
             scale: self.scale.and_then(|(_, scale)| scale),
         };
@@ -488,13 +504,25 @@ impl App {
     }
 
     fn prepare_ruler(&mut self) {
-        let is_ready = (self.ruler.as_ref()).is_some_and(|(crs, _)| *crs == self.map.crs);
+        let is_ready =
+            (self.ruler.as_ref()).is_some_and(|(crs, _)| crs.as_ref() == self.shown_crs());
         if !is_ready {
-            let crs = self.map.crs.clone();
+            let crs = self.shown_crs().cloned();
             // A system that is incomplete has no place on the earth: then the map is flat.
             let ruler = Ruler::new(crs.as_ref()).or_else(|_| Ruler::new(None));
             self.ruler = ruler.ok().map(|ruler| (crs, ruler));
             self.scale = None;
+        }
+        let has_basemap =
+            |layer: &geotiffy_core::Layer| matches!(layer.data, LayerData::Basemap(_));
+        let crs = self.shown_crs().cloned();
+        if self.map.layers().iter().any(has_basemap)
+            && self.world.as_ref().map(|(known, _)| known) != crs.as_ref()
+        {
+            self.world = crs.map(|crs| {
+                let extent = crs.extent();
+                (crs, extent)
+            });
         }
     }
 
@@ -514,6 +542,7 @@ impl App {
         if news.has_more {
             context.request_repaint();
         }
+        self.basemaps.receive(context);
         self.receive_moved(context);
         self.receive_reloaded(context);
         self.receive_overviews(context);
@@ -673,7 +702,8 @@ impl App {
                 .messages
                 .push("Changing the coordinate system stopped unexpectedly".into()),
             Some(Some(positions)) => {
-                let old = self.map.crs.replace(crs.clone());
+                let old = self.shown_crs().cloned();
+                self.map.crs = Some(crs.clone());
                 self.tiles.clear();
                 self.division = None;
                 for (layer, position) in positions {
@@ -716,6 +746,11 @@ impl App {
         }
         let name = info.path.file_stem().unwrap_or_default();
         let name = name.to_string_lossy().into_owned();
+        // The raster sets the system of a map that held only basemaps, so what was seen before has no meaning in it. A
+        // project brings its own view.
+        if self.map.crs.is_none() && basemaps::is_bare(&self.map) && self.opening_layer.is_none() {
+            self.start_over();
+        }
         let data = LayerData::Raster(Box::new(RasterLayer { info, style }));
         let layer = self.map.add(name, data);
         let opened = Opened { file, ..opened };
@@ -851,6 +886,11 @@ impl App {
                 }
             }
             Action::FindFile(layer) => self.find_file(layer, context, frame),
+            Action::AgreeToBasemap(key) => {
+                self.basemaps.agreed.insert(key);
+            }
+            Action::AddService(layer) => self.add_service_of(layer),
+            Action::TryBasemapAgain(layer) => self.basemaps.try_again(layer),
             Action::ChooseCrs => self.crs_choice = Some(CrsChoice::new(&self.map)),
             Action::UseCrs(crs) => self.change_crs(crs, context),
             Action::ShowStyle(layer) => {
@@ -918,7 +958,9 @@ impl App {
 
     fn remove(&mut self, layer: LayerId) {
         self.editing.forget(layer);
+        let old = self.shown_crs().cloned();
         self.map.remove(layer);
+        self.basemaps.forget(layer);
         self.shown.remove(&layer);
         self.analysing.forget(layer);
         self.reader.set_source(layer, None);
@@ -938,16 +980,27 @@ impl App {
             build.progress.stop();
         }
         if self.map.layers().is_empty() {
-            self.view = None;
-            self.division = None;
-            self.history = History::default();
-            self.measuring = None;
-            self.editing.drawing = None;
-            for drawing in self.analysing.drawings() {
-                *drawing = None;
-            }
-            self.identified = None;
+            self.start_over();
+        } else if basemaps::is_bare(&self.map) && self.shown_crs() != old.as_ref() {
+            // The basemap goes on showing the same place.
+            let view = self.view.zip(old.as_ref()).zip(self.shown_crs());
+            let view = view.and_then(|((view, old), new)| view.moved(old, new));
+            self.start_over();
+            self.view = view;
         }
+    }
+
+    /// Forgets what belongs to the places of a map whose coordinate system is gone.
+    fn start_over(&mut self) {
+        self.view = None;
+        self.division = None;
+        self.history = History::default();
+        self.measuring = None;
+        self.editing.drawing = None;
+        for drawing in self.analysing.drawings() {
+            *drawing = None;
+        }
+        self.identified = None;
     }
 
     /// Gives the map another coordinate system, once every layer has found its place in it.
@@ -1225,6 +1278,16 @@ impl App {
             .filter_map(|layer| self.position(layer.id()))
             .map(|position| position.extent)
             .reduce(|all, extent| all.with(&extent))
+            .or_else(|| basemaps::is_bare(&self.map).then(|| self.world())?)
+    }
+
+    /// What the coordinate system of the map is made for. `None` without a basemap that could show it.
+    fn world(&self) -> Option<Area> {
+        let (crs, extent) = self.world.as_ref()?;
+        let has_basemap =
+            |layer: &geotiffy_core::Layer| matches!(layer.data, LayerData::Basemap(_));
+        let is_shown = Some(crs) == self.shown_crs() && self.map.layers().iter().any(has_basemap);
+        extent.filter(|_| is_shown)
     }
 
     /// The layers that can be seen, from the top down.
@@ -1253,20 +1316,35 @@ impl App {
     /// What the map shows now, to be drawn again for a picture.
     fn order(&self, pixels_per_point: f32) -> Option<saving::Order> {
         let (area, width, height) = saving::frame(self.view?, self.canvas.size(), pixels_per_point);
-        let mut layers: Vec<_> = self
-            .visible()
-            .filter_map(|(layer, shown)| {
-                Some(saving::Part {
-                    file: shown.file.clone(),
-                    style: self.style(layer.id())?.clone(),
-                    opacity: layer.opacity,
-                })
+        let part = |layer: &geotiffy_core::Layer| {
+            let content = match &layer.data {
+                LayerData::Raster(raster) => {
+                    let shown = self.shown.get(&layer.id())?;
+                    shown.position.as_ref().ok()?;
+                    saving::Content::Raster(shown.file.clone(), Box::new(raster.style.clone()))
+                }
+                LayerData::Basemap(basemap) => {
+                    let hidden =
+                        self.basemaps
+                            .hidden(layer.id(), &basemap.service, self.shown_crs());
+                    let (service, level) = self.basemaps.in_view(layer.id())?;
+                    hidden
+                        .is_none()
+                        .then_some(saving::Content::Basemap(service, level))?
+                }
+                _ => return None,
+            };
+            Some(saving::Part {
+                content,
+                opacity: layer.opacity,
             })
-            .collect();
-        layers.reverse();
+        };
+        let layers = self.map.layers().iter().rev();
+        let layers = layers.filter(|layer| layer.is_visible && layer.opacity > 0.0);
         Some(saving::Order {
-            layers,
-            map: self.map.crs.clone(),
+            layers: layers.filter_map(part).collect(),
+            web: self.basemaps.web.clone(),
+            map: self.shown_crs().cloned(),
             area,
             width,
             height,

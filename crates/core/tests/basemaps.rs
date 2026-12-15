@@ -246,8 +246,7 @@ fn across_the_180th_meridian_only_the_tiles_on_either_side_are_needed() {
         .draw(area, 400, 200, level, &tiles_of(&needed))
         .unwrap();
     let opaque = drawn.rgba.chunks(4).filter(|pixel| pixel[3] == 255).count();
-    // A column of cells of 8 pixels across the seam is left out.
-    assert!(opaque >= 400 * 200 - 8 * 200, "{opaque}");
+    assert_eq!(opaque, 400 * 200, "there is no gap at the meridian");
 }
 
 #[test]
@@ -280,4 +279,126 @@ fn near_the_poles_where_there_are_no_tiles_nothing_is_drawn() {
     assert_eq!(drawn.rgba[middle + 3], 0, "the pole lies beyond 85 degrees");
     let corner = 4 * 3;
     assert_eq!(drawn.rgba[corner + 3], 255, "72 degrees north has tiles");
+}
+
+/// Places on screens of 800 x 500 pixels: the system, the middle and the size of a pixel.
+const SCREENS: [(u32, (f64, f64), f64); 5] = [
+    (32631, (520_000.0, 4_969_000.0), 7.0),
+    (3857, (250_000.0, 5_600_000.0), 40.0),
+    // Around the 180th meridian.
+    (3832, (3_339_585.0, 0.0), 900.0),
+    (4326, (10.0, 60.0), 0.001),
+    // 72 degrees north in polar stereographic, where north is not up.
+    (3413, (1_400_000.0, 1_300_000.0), 300.0),
+];
+
+#[test]
+fn on_a_screen_the_tiles_lie_side_by_side_where_proj_puts_them() {
+    let mercator = Crs::from_epsg(3857).unwrap();
+    for (epsg, (x, y), pixel) in SCREENS {
+        let map = Crs::from_epsg(epsg).unwrap();
+        let basemap = Basemap::new(service(), &map).unwrap();
+        let area = Area {
+            west: x - 400.0 * pixel,
+            east: x + 400.0 * pixel,
+            south: y - 250.0 * pixel,
+            north: y + 250.0 * pixel,
+        };
+        let level = basemap.screen_level(area, 800, 500).unwrap();
+        let pieces = basemap.pieces(area, 800, 500, level);
+
+        // As large together as the cells of 32 pixels that cover the screen: no gaps, and none over each other.
+        let size = |[a, b, c]: [(f64, f64); 3]| {
+            ((b.0 - a.0) * (c.1 - a.1) - (c.0 - a.0) * (b.1 - a.1)).abs() / 2.0
+        };
+        let covered: f64 = (pieces.iter())
+            .map(|piece| size(piece.corners.map(|corner| corner.at)))
+            .sum();
+        assert!(
+            (covered - 800.0 * 512.0).abs() < 1e-3,
+            "EPSG:{epsg}: {covered}"
+        );
+
+        let corners: Vec<_> = (pieces.iter())
+            .flat_map(|piece| piece.corners.map(|corner| (piece.tile, corner)))
+            .collect();
+        let on_map: Vec<_> = (corners.iter())
+            .map(|(_, corner)| {
+                (
+                    area.west + corner.at.0 * pixel,
+                    area.north - corner.at.1 * pixel,
+                )
+            })
+            .collect();
+        let expected = geotiffy_core::convert_points(&map, &mercator, &on_map).unwrap();
+        for ((tile, corner), expected) in corners.iter().zip(expected) {
+            let (tile_area, expected) = (tile.area(), expected.unwrap());
+            let x = tile_area.west + corner.in_tile.0 * tile_area.width();
+            let y = tile_area.north - corner.in_tile.1 * tile_area.height();
+            let world = 2.0 * std::f64::consts::PI * 6_378_137.0;
+            let aside = (x - expected.0).rem_euclid(world);
+            let off = aside.min(world - aside).hypot(y - expected.1) / tile_area.width() * 256.0;
+            assert!(
+                off < 0.5,
+                "EPSG:{epsg}: {off} pixels off at {:?}",
+                corner.at
+            );
+        }
+    }
+}
+
+#[test]
+fn on_a_screen_tiles_are_shown_at_the_size_closest_to_their_own() {
+    let mercator = Crs::from_epsg(3857).unwrap();
+    let basemap = Basemap::new(service(), &mercator).unwrap();
+    // The size of a pixel of level 12.
+    let own = 2.0 * std::f64::consts::PI * 6_378_137.0 / (256.0 * 4096.0);
+    for (times, level) in [
+        (1.0, 12),
+        (1.4, 12),
+        (1.45, 11),
+        (0.72, 12),
+        (0.69, 13),
+        (1e-4, 19),
+    ] {
+        let pixel = own * times;
+        let area = Area {
+            west: 250_000.0,
+            east: 250_000.0 + 800.0 * pixel,
+            south: 5_600_000.0,
+            north: 5_600_000.0 + 500.0 * pixel,
+        };
+        assert_eq!(basemap.screen_level(area, 800, 500), Some(level), "{times}");
+    }
+}
+
+/// The bounds of EPSG:32631 are those that the EPSG registry gives.
+#[test]
+fn a_coordinate_system_says_what_it_is_made_for() {
+    let close = |epsg: u32, [west, south, east, north]: [f64; 4], within: f64| {
+        let extent = Crs::from_epsg(epsg).unwrap().extent().unwrap();
+        let off = [
+            extent.west - west,
+            extent.south - south,
+            extent.east - east,
+            extent.north - north,
+        ];
+        assert!(
+            off.iter().all(|off| off.abs() < within),
+            "{epsg}: {extent:?}"
+        );
+    };
+    let half = std::f64::consts::PI * 6_378_137.0;
+    // The registry rounds its latitudes to 85.06 degrees.
+    close(3857, [-half, -half, half, half], 12_000.0);
+    close(32631, [166_021.44, 0.0, 833_978.56, 9_329_005.18], 0.01);
+    close(4326, [-180.0, -90.0, 180.0, 90.0], 1e-9);
+    // It reaches over the 180th meridian. The numbers are those of pyproj, for points as many as here.
+    let pacific = [
+        -5_711_803.073,
+        -8_362_698.549,
+        15_807_367.693,
+        10_023_392.492,
+    ];
+    close(3832, pacific, 0.01);
 }

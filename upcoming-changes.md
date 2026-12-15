@@ -6,26 +6,26 @@
 release, then vector layers: viewing first, editing and analysis later. The agreed raster features, and which of them
 are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster-features.md).
 
-**Up next**
+**Up next, up to the first release**
 
-1. Basemap ([design](#basemap)). Part 1, core and command line, is done; next: part 2, the window
-
-**Then, up to the first release**
-
-2. Python SDK
-3. Packaging and first release (Windows, Linux)
+1. Python SDK
+2. Packaging and first release (Windows, Linux)
 
 **Later**
 
-4. macOS
-5. Vector layers: viewing
-6. Vector layers: editing and analysis
-7. Remote files (cloud-optimized GeoTIFF over HTTP)
-8. The raster features marked "Later"
-9. Background themes
+3. macOS
+4. Vector layers: viewing
+5. Vector layers: editing and analysis
+6. Remote files (cloud-optimized GeoTIFF over HTTP)
+7. The raster features marked "Later"
+8. Background themes
 
 **Done**
 
+- Basemap, part 2 (2026-12-15): basemaps in the window, from "Add a basemap" in the "..." menu of the panel "Layers", with the user's own
+  services, the credit on the map, and a question before a project connects to a service. Code in `crates/geotiffy/src/app` (`basemaps.rs`,
+  `downloads.rs`) and `crates/core/src/basemap.rs`, tests beside the code and in `crates/geotiffy/src/app/tests/basemaps.rs`, results
+  [below](#results-of-basemap-part-2). With it, the phase is complete.
 - Basemap, part 1 (2026-12-15): map tiles of OpenStreetMap, Sentinel-2 cloudless or a service given by its address, drawn in any
   coordinate system, kept on the disk, in `picture --basemap` and in projects. Code in `crates/core/src` (`basemap.rs`, `web.rs`,
   `tile_cache.rs`, `project.rs`, `map_picture.rs`) and `crates/geotiffy/src/picture.rs`, tests beside the code, in
@@ -190,7 +190,7 @@ UI.
 - Upstream's CI config does not cover 64-bit ARM Linux, so treat it as untested.
 - GEOS is LGPL, and linking it statically affects the program's licence. Leave it out unless a feature needs it.
 
-## Basemap
+## Done: basemap
 
 In the first plan (2026-12-12): "One map tile layer, off until the user turns it on, since the tile service sees which area is
 viewed. Needs a network library, and credit to the map's source on screen." Planned with the user from 2026-12-15.
@@ -292,7 +292,22 @@ program is to be measured. The same library can serve the remote files phase lat
 - Tiles are in `%LOCALAPPDATA%\geotiffy\tiles` and `~/.cache/geotiffy/tiles`, not in `cache` as planned. PNG tiles are decoded by the
   `png` crate, JPEG tiles by GDAL.
 - A project with a basemap has version 2, which earlier builds refuse. One without stays version 1.
-- For part 2: `picture` leaves out a project's basemap from a service the user added, since it does not read the window's settings.
+- `picture` leaves out a project's basemap from a service the user added, since it does not read the window's settings.
+
+### Results of basemap, part 2
+
+- 18 new tests, with a tile server on 127.0.0.1. 33 deliberate mistakes, all noticed once five tests were made stricter or added.
+- The tests found a fault: a tile that had just arrived was downloaded once more, which nearly doubled the requests. Fixed before anything
+  was merged; each tile in view is now asked for once.
+- Tiles are drawn as triangles that the graphics card bends into the map's coordinate system, at the size closest to their own, so that
+  writing can be read. Until a tile arrives, a coarser or finer one stands in. The pieces lie within half a pixel of where PROJ puts them.
+- 629 tests pass on Windows (26 s), 628 in the Linux container (16 s). clippy, fmt and `cargo deny` are clean.
+- The real window, on Windows and in WSL, with 28 real tiles in all: OpenStreetMap around the sample and through its hole, the world on Sentinel-2
+  pictures, the saved picture, the project and its question. One fault seen and fixed: messages covered part of a long credit.
+- The program is 75.4 MB on Windows and 79.2 MB on Linux.
+- Decided on the way: a project's question is asked only for basemaps that it shows, and closing it means no. The command line does not read
+  the services added in the window, since scripts should not depend on the window's settings; `--basemap` takes an address instead.
+- A tile that failed is asked for again after 30 seconds, then less and less often up to 8 minutes, or at once with "Try again".
 
 ## Done: projects and settings
 
@@ -1468,22 +1483,18 @@ On 2026-12-13, with rasterio 1.5.2 on 20 threads, on a generated 40,000 x 40,000
 
 Each is planned in detail with the user before it is built.
 
-1. **Editing with undo.** Planned [above](#editing-with-undo).
-2. **Projects and settings.** Layers, order, styles and view in one file; recent files and remembered settings.
-3. **Basemap.** One map tile layer, off until the user turns it on, since the tile service sees which area is viewed.
-   Needs a network library, and credit to the map's source on screen.
-4. **Python SDK.** The core library is the Rust SDK already, with an API kept easy to wrap. This phase adds the
+1. **Python SDK.** The core library is the Rust SDK already, with an API kept easy to wrap. This phase adds the
    Python package.
-5. **Packaging and first release.** Downloads, checksums, signing, the association with file types, third-party notices
+2. **Packaging and first release.** Downloads, checksums, signing, the association with file types, third-party notices
     (also the sentence that the Independent JPEG Group asks for) and the release workflow. Signing can cost money, and workflows need the user's approval.
-6. **macOS.** Needs a Mac to check the app by hand.
-7. **Vector layers: viewing.**
-8. **Vector layers: editing and analysis.** Needs GEOS, which is LGPL and left out today, or a replacement. Decide
+3. **macOS.** Needs a Mac to check the app by hand.
+4. **Vector layers: viewing.**
+5. **Vector layers: editing and analysis.** Needs GEOS, which is LGPL and left out today, or a replacement. Decide
    before this phase.
-9. **Remote files.** Reading by HTTP range. Needs limits on where it may connect, since a file or project could name
+6. **Remote files.** Reading by HTTP range. Needs limits on where it may connect, since a file or project could name
     an internal address.
-10. **The raster features marked "Later"** in the [feature list](docs/qgis-raster-features.md).
-11. **Background themes.** Other backgrounds behind the map than the grid, such as deep space or sky, chosen by the user
+7. **The raster features marked "Later"** in the [feature list](docs/qgis-raster-features.md).
+8. **Background themes.** Other backgrounds behind the map than the grid, such as deep space or sky, chosen by the user
     (asked for on 2026-12-13).
 
 QGIS is GPL-2.0 and this program is MIT or Apache-2.0: follow its behaviour, but copy none of its code, icons or text.
@@ -1513,6 +1524,8 @@ QGIS is GPL-2.0 and this program is MIT or Apache-2.0: follow its behaviour, but
 - 2026-12-14: analysis: charts in a panel below the map, missing values stay missing in formulas, volumes against a level, an outline or
   a second raster, and contours as GeoJSON, Shapefile and DXF ([details](#done-analysis)).
 - 2026-12-14: editing: undo until closing, "Save" replaces the checked file without keeping the old one, JPEG stays JPEG, and filling,
-  raising, smoothing and a brush beside setting values ([details](#editing-with-undo)).
+  raising, smoothing and a brush beside setting values ([details](#done-editing-with-undo)).
 - 2026-12-14: projects: `.geotiffy` files holding layers, order, styles, the map's system and the view; a menu "File"; an empty start with
   recent files; settings kept by eframe ([details](#done-projects-and-settings)).
+- 2026-12-15: basemaps: OpenStreetMap and Sentinel-2 cloudless are listed, and a user can add others by their address; projects keep
+  a basemap, and the window asks once before it connects to a service for one ([details](#done-basemap)).

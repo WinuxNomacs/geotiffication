@@ -29,6 +29,10 @@ pub struct Panel {
     pub place: Place,
     pub is_open: bool,
     can_close: bool,
+    /// A menu in its menu, by its title, and what it offers. Not shown when that is nothing.
+    pub submenu: (&'static str, Vec<String>),
+    /// What the user has just chosen from it, by its place.
+    pub chosen: Option<usize>,
     /// What it shows is as large as the panel, so that nothing has to scroll.
     fills: bool,
     /// Drawn in this frame. One that moves is drawn in its new place from the next frame on, never twice in one.
@@ -48,9 +52,18 @@ impl Panel {
             place: Place::Left,
             is_open: true,
             can_close: false,
+            submenu: ("", Vec::new()),
+            chosen: None,
             fills: false,
             is_drawn: false,
             held: None,
+        }
+    }
+
+    pub fn with_submenu(name: &'static str, title: &'static str) -> Self {
+        Panel {
+            submenu: (title, Vec::new()),
+            ..Panel::new(name)
         }
     }
 
@@ -129,7 +142,20 @@ impl Panel {
                 name(&close, &format!("Close the panel {}", self.name));
                 self.is_open &= !close.clicked();
             }
+            let has_more = !self.submenu.1.is_empty();
             let menu = ui.menu_button("...", |ui| {
+                if has_more {
+                    let (title, choices) = &self.submenu;
+                    ui.menu_button(*title, |ui| {
+                        for (index, choice) in choices.iter().enumerate() {
+                            if ui.button(choice).clicked() {
+                                self.chosen = Some(index);
+                                ui.close();
+                            }
+                        }
+                    });
+                    ui.separator();
+                }
                 let floating = Place::Floating(window.min + vec2(320.0, 60.0));
                 for (text, place) in [
                     ("Dock on the left", Place::Left),
@@ -144,7 +170,11 @@ impl Panel {
                     }
                 }
             });
-            name(&menu.response, &format!("Move the panel {}", self.name));
+            let about = match has_more {
+                true => format!("More for the panel {}", self.name),
+                false => format!("Move the panel {}", self.name),
+            };
+            name(&menu.response, &about);
         });
 
         let pointer = moved.interact_pointer_pos();

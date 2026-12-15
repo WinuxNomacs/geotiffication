@@ -3,9 +3,11 @@
 use std::path::{Path, PathBuf};
 
 use geotiffy_core::{
-    Area, Crs, Drawn, LineFile, PROJECT_ENDING, PlacedRaster, STYLE_SUFFIX, Style, draw_map,
+    Area, Basemap, Crs, Drawn, LineFile, PROJECT_ENDING, PlacedRaster, STYLE_SUFFIX, Service,
+    Style, Tiles, draw_map,
 };
 
+use super::downloads::SharedWeb;
 use super::files::{InUse, LayerFile};
 use super::view::View;
 
@@ -13,6 +15,7 @@ use super::view::View;
 pub struct Order {
     /// From the bottom up.
     pub layers: Vec<Part>,
+    pub web: SharedWeb,
     pub map: Option<Crs>,
     pub area: Area,
     pub width: usize,
@@ -20,9 +23,24 @@ pub struct Order {
 }
 
 pub struct Part {
-    pub file: LayerFile,
-    pub style: Style,
+    pub content: Content,
     pub opacity: f32,
+}
+
+pub enum Content {
+    Raster(LayerFile, Box<Style>),
+    /// With the level of the tiles that the window shows.
+    Basemap(Service, u8),
+}
+
+/// A layer that is ready to be drawn.
+enum Ready<'a> {
+    Raster {
+        raster: Box<PlacedRaster>,
+        style: &'a Style,
+        _in_use: InUse,
+    },
+    Basemap(Basemap, u8, Tiles),
 }
 
 /// The size of a picture with the pixels of the screen, and the part of the map in it. `size` is in points.
@@ -99,38 +117,82 @@ fn with_ending(chosen: PathBuf, extensions: &[&str], ending: &str) -> (PathBuf, 
 
 /// Draws the map again from the files and saves it. Returns what to tell the user.
 pub fn save(order: &Order, file: &Path, overwrite: bool) -> Result<String, String> {
-    let rasters = order
-        .layers
-        .iter()
-        .map(|part| {
-            let (in_use, raster) = part.file.open()?;
-            let raster = PlacedRaster::new(raster, order.map.as_ref());
-            Ok((raster.map_err(|error| error.to_string())?, in_use))
-        })
-        .collect::<Result<Vec<(PlacedRaster, InUse)>, String>>()?;
-    let layers: Vec<Drawn> = order
-        .layers
-        .iter()
-        .zip(&rasters)
-        .map(|(part, (raster, _))| Drawn::Raster {
-            raster,
-            style: &part.style,
-            opacity: part.opacity,
+    let mut credits: Vec<String> = Vec::new();
+    let mut missing = String::new();
+    let mut ready = Vec::new();
+    for part in &order.layers {
+        let placed = match &part.content {
+            Content::Raster(file, style) => {
+                let (in_use, raster) = file.open()?;
+                let raster = PlacedRaster::new(raster, order.map.as_ref());
+                let raster = raster.map_err(|error| error.to_string())?;
+                Ready::Raster {
+                    raster: Box::new(raster),
+                    style,
+                    _in_use: in_use,
+                }
+            }
+            Content::Basemap(service, level) => {
+                let Some(map) = &order.map else {
+                    continue;
+                };
+                let basemap = Basemap::new(service.clone(), map);
+                let basemap = basemap.map_err(|error| error.to_string())?;
+                let needed = basemap.needed(order.area, order.width, order.height, *level);
+                let (tiles, errors) = order.web.get().tiles(service, &needed);
+                if let Some(first) = errors.first() {
+                    let (lost, all, name) = (errors.len(), needed.len(), &service.name);
+                    missing +=
+                        &format!(" {lost} of the {all} tiles of {name} are missing: {first}.");
+                }
+                let is_new = !service.credit.is_empty() && !credits.contains(&service.credit);
+                if is_new && !tiles.is_empty() {
+                    credits.push(service.credit.clone());
+                }
+                Ready::Basemap(basemap, *level, tiles)
+            }
+        };
+        ready.push((placed, part.opacity));
+    }
+    let layers: Vec<Drawn> = (ready.iter())
+        .map(|(placed, opacity)| match placed {
+            Ready::Raster { raster, style, .. } => Drawn::Raster {
+                raster,
+                style,
+                opacity: *opacity,
+            },
+            Ready::Basemap(basemap, level, tiles) => Drawn::Basemap {
+                basemap,
+                level: *level,
+                tiles,
+                opacity: *opacity,
+            },
         })
         .collect();
     let drawing = draw_map(&layers, order.area, order.width, order.height)
         .map_err(|error| error.to_string())?;
-    let sources: Vec<&Path> = order.layers.iter().map(|part| part.file.path()).collect();
+    let files = order.layers.iter().filter_map(|part| match &part.content {
+        Content::Raster(file, _) => Some(file.path()),
+        Content::Basemap(..) => None,
+    });
+    let sources: Vec<&Path> = files.collect();
     drawing
         .picture
-        .save_png(file, &sources, overwrite)
+        .save_png_credited(file, &sources, overwrite, &credits)
         .map_err(|error| error.to_string())?;
     let rough = match drawing.is_rough {
         true => " It is rough, since a layer has no overviews yet.",
         false => "",
     };
+    let credit = match credits.is_empty() {
+        true => String::new(),
+        false => format!(
+            " It shows map tiles: credit \"{}\" wherever it is shown.",
+            credits.join("; ")
+        ),
+    };
     Ok(format!(
-        "Saved {}, {} x {} pixels.{rough}",
+        "Saved {}, {} x {} pixels.{rough}{missing}{credit}",
         file.display(),
         order.width,
         order.height
