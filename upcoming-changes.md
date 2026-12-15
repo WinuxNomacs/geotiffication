@@ -25,7 +25,7 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 - Files written at the same time no longer wait forever (2026-12-15, found by a test that hung): a fault in GDAL, repaired in our build
   (`repair_threads` in `crates/gdal-src/build.rs`), test in `crates/core/tests/converting.rs`. All files that are being written share GDAL's
   threads, and a finished job woke only one of those waiting. It showed when several conversions were stopped, or failed on damaged files, at the
-  same moment: the test of files cut short hung in 14 of 40 runs. It matters most for the Python SDK, where scripts run several conversions side by
+  same moment: the test of files cut short hung in 13 of 40 runs. It matters most for the Python SDK, where scripts run several conversions side by
   side. GDAL's development branch has the fault too (seen on 2026-12-15).
 - Smoothing what is filled (2026-12-15, asked for by the user): "Smooth what is filled" with a radius in the panels "Edit" and "Export", and
   `--smooth` for `fill` and `edit --fill`. Off unless asked for. Code in `crates/core/src` (`gaps.rs`, `smooth.rs`), results
