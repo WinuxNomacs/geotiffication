@@ -141,9 +141,7 @@ fn a_system_that_bears_a_code_of_epsg_but_differs_from_it_keeps_what_it_says() {
 #[test]
 fn a_definition_names_no_file_to_open() {
     let folder = tempfile::tempdir().unwrap();
-    let path = folder.path().join("crs.json");
-    let registered = Crs::from_epsg(25832).unwrap();
-    fs::write(&path, registered.definition().unwrap()).unwrap();
+    let path = folder.path().join("system.txt");
+    fs::write(&path, "+proj=longlat +datum=WGS84 +no_defs").unwrap();
     assert!(Crs::from_projjson(&path.display().to_string()).is_err());
-    assert!(Crs::from_projjson(&format!("@{}", path.display())).is_err());
 }

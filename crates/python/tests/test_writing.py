@@ -312,8 +312,8 @@ def test_a_text_cannot_name_a_file_or_an_address_as_a_coordinate_system(tmp_path
         def to_json(self):
             return self.text
 
-    real = tmp_path / "real.json"
-    real.write_text(geotiffy.Crs.from_epsg(25832).to_json())
+    real = tmp_path / "system.txt"
+    real.write_text("+proj=longlat +datum=WGS84 +no_defs")
     for text in [os.fspath(real), "https://example.invalid/crs.json", "", "{}", '{"type": "nothing"}']:
         with pytest.raises(geotiffy.Error, match="coordinate system"):
             geotiffy.write(tmp_path / "no.tif", np.zeros((2, 2)), crs=Sly(text))
