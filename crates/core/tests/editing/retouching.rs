@@ -241,8 +241,12 @@ fn smoothing_gives_each_pixel_the_weighted_mean_of_those_around_it_also_across_p
 fn a_brush_stroke_changes_the_pixels_near_its_line() {
     let (_folder, path) = heights();
     let mut editing = start(&path);
+    // In columns and rows, where pixels are 10 metres wide and the top left corner lies at (500000, 4983000).
     let stroke = |line: &[(f64, f64)], radius| Spot::Stroke {
-        line: line.to_vec(),
+        line: (line.iter())
+            .map(|(x, y)| (500_000.0 + 10.0 * x, 4_983_000.0 - 10.0 * y))
+            .collect(),
+        crs: None,
         radius,
     };
     // A click: the middles at most 3 pixels from that of pixel 10, 10.
@@ -258,6 +262,23 @@ fn a_brush_stroke_changes_the_pixels_near_its_line() {
     assert_eq!(now[20 * WIDTH + 60], 2.0);
     assert_eq!(now[22 * WIDTH + 60], 2.0);
     assert!(now[23 * WIDTH + 60] != 2.0);
+    // The same line drawn on a map in degrees.
+    let (utm, degrees) = (
+        Crs::from_epsg(32631).unwrap(),
+        Crs::from_epsg(4326).unwrap(),
+    );
+    let ends = [(500_505.0, 4_982_795.0), (500_805.0, 4_982_795.0)];
+    let ends = geotiffy_core::convert_points(&utm, &degrees, &ends).unwrap();
+    let drawn = Spot::Stroke {
+        line: ends.into_iter().map(Option::unwrap).collect(),
+        crs: Some(degrees),
+        // Not 2, since converting moves the line by a little, and whole rows lie 2 pixels from it.
+        radius: 2.5,
+    };
+    let edited = edit(&mut editing, &set(drawn, &[4.0]));
+    // Rows at 0, 1 and 2 from the line: 31 + 4, 31 + 4 and 31 + 2 pixels.
+    assert_eq!(edited.pixels, 35 + 2 * 35 + 2 * 33);
+    assert_eq!(unsaved(&editing, 1)[22 * WIDTH + 60], 4.0);
     // Partly outside the file, and wholly.
     let edited = edit(
         &mut editing,

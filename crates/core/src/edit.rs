@@ -42,10 +42,12 @@ pub enum Spot {
     },
     /// Those whose middle lies in a polygon, or that touch an area.
     Inside(Cut),
-    /// Those whose middle lies at most `radius` from a line, as a brush paints them. The line is in columns and rows of the
-    /// file, counted from its top left corner: the middle of the first pixel is at 0.5, 0.5. A line of one point is a circle.
+    /// Those whose middle lies at most `radius` pixels from a line, as a brush paints them. The line is in the coordinates of
+    /// `crs`, or of the file when that is `None`; a file without a position has its rows go down from 0. A line of one point is
+    /// a circle.
     Stroke {
         line: Vec<(f64, f64)>,
+        crs: Option<Crs>,
         radius: f64,
     },
     Everywhere,
@@ -797,7 +799,7 @@ impl Editing {
                 return Ok((pixel, None));
             }
             Spot::Inside(cut) => cut,
-            Spot::Stroke { line, radius } => {
+            Spot::Stroke { line, crs, radius } => {
                 let is_real = |value: &f64| value.is_finite();
                 let points = line.iter().flat_map(|point| [point.0, point.1]);
                 if line.is_empty()
@@ -807,6 +809,24 @@ impl Editing {
                     return Err(Error::new(
                         "a stroke takes a point or more and a radius above 0",
                     ));
+                }
+                let own = self.about().description.crs.as_ref();
+                let mut line = line.clone();
+                if let (Some(from), Some(to)) = (crs, own)
+                    && converts(Some(from), Some(to))?
+                {
+                    let converted = crate::crs::convert_points(from, to, &line)?;
+                    line = converted.into_iter().flatten().collect();
+                }
+                let transform = file.transform().unwrap_or(Affine::UNPLACED.0);
+                let to_pixels = Affine(transform).inverse();
+                let to_pixels = to_pixels.expect("the pixels have a size");
+                let line: Vec<(f64, f64)> = line
+                    .into_iter()
+                    .map(|point| to_pixels.apply(point))
+                    .collect();
+                if line.is_empty() {
+                    return Err(Error::new("the stroke lies outside the file"));
                 }
                 let side = |values: &mut dyn Iterator<Item = f64>, end: usize| {
                     let (low, high) = values
@@ -829,7 +849,7 @@ impl Editing {
                     height: south - north,
                 };
                 let chosen = Chosen::Stroke {
-                    line: line.clone(),
+                    line,
                     radius: *radius,
                 };
                 return Ok((window, Some(chosen)));
