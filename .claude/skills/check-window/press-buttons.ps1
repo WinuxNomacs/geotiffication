@@ -60,12 +60,20 @@ try {
   Press 'Measure area'; Click 900 500; Click 1300 500; Click 1300 800; [Shot]::Move($h,900,800); Start-Sleep -Milliseconds 400
   [Shot]::Save($h,"$Out\area.png"); Press 'Measure area'
   Remove-Item "$Out\saved.png" -ErrorAction SilentlyContinue
-  Press 'Save picture'; Start-Sleep -Seconds 2
+  Press 'File'; [Shot]::Save($h,"$Out\file-menu.png"); Press 'Save picture'; Start-Sleep -Seconds 2
   if(-not [Shot]::SaveAs('Save the map as a picture', (Join-Path (Resolve-Path $Out) 'saved'))){ throw 'no dialog to save with' }
   Start-Sleep -Seconds 2; "saved.png exists: $(Test-Path "$Out\saved.png")"; [Shot]::Save($h,"$Out\saved-message.png")
+  Remove-Item "$Out\hills.geotiffy" -ErrorAction SilentlyContinue
+  Press 'File'; Press 'Save project'; Start-Sleep -Seconds 2
+  if(-not [Shot]::SaveAs('Save the project', (Join-Path (Resolve-Path $Out) 'hills'))){ throw 'no dialog to save a project with' }
+  Start-Sleep -Seconds 2; "hills.geotiffy exists: $(Test-Path "$Out\hills.geotiffy")"
+  Press 'File'; Press 'New'; Start-Sleep 1; [Shot]::Save($h,"$Out\new.png")
+  Press 'File'; Press 'Open'; Start-Sleep -Seconds 2
+  if(-not [Shot]::SaveAs('Open files', (Join-Path (Resolve-Path $Out) 'hills.geotiffy'))){ throw 'no dialog to open a project with' }
+  Start-Sleep -Seconds 3; [Shot]::Save($h,"$Out\project.png")
   Press 'Actual size'; [Shot]::Save($h,"$Out\actual.png")
   Press 'Move the panel Results'; [Shot]::Save($h,"$Out\menu.png"); Press 'Float'; [Shot]::Save($h,"$Out\float.png")
-  Press 'Open'; Start-Sleep -Seconds 2
+  Press 'File'; Press 'Open'; Start-Sleep -Seconds 2
   $c=New-Object Windows.Automation.PropertyCondition($A::NameProperty,'Open files')
   $d=$w.FindFirst($T::Descendants,$c); if(-not $d){$d=$A::RootElement.FindFirst($T::Children,$c)}
   if($d){ "dialog: $($d.Current.Name), process is ours: $($d.Current.ProcessId -eq $p.Id)"; $d.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close(); Start-Sleep 1; 'dialog closed' } else {'no dialog found'}

@@ -33,9 +33,10 @@ many (`counted.png`), measures the volume inside a drawn outline (`volume.png`) 
 grey on top (`calculated.png`), shows the tools for a table of new values (`reclassify.png`) and for small patches (`patches.png`, which
 says that only whole numbers form them), shows the tool for colours (`colours.png`), draws contours into a DXF file and says how
 many (`contours.png`, `drawn.png`), makes a hillshade (`terrain.png`) that becomes a layer on top (`shade.png`), measures an area (`area.png`),
-saves a picture (`saved.png`, see-through around the hills) and opens the file dialog. Expect "style file exists: True", "roots.tif exists: True",
+saves a picture from the menu "File" (`file-menu.png`, `saved.png`, see-through around the hills), saves the map as a project,
+empties the map (`new.png`), opens the project again (`project.png`, the hills as they were) and opens the file dialog. Expect "style file exists: True", "roots.tif exists: True",
 "lines.dxf exists: True", "shade.tif exists: True",
-"style saved elsewhere: True", "exported.tif exists: True", "saved.png exists: True" and
+"style saved elsewhere: True", "exported.tif exists: True", "saved.png exists: True", "hills.geotiffy exists: True" and
 "dialog: Open files", and "Results" floating at the end (`after.png`).
 
 `edit.ps1` edits a copy of the hills, `edited.tif`, in the panel "Edit" (`edit.png`): it gives one pixel the value 400 (`edit-pixel.png`), takes

@@ -8,7 +8,8 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Up next**
 
-1. Projects and settings ([design](#projects-and-settings)). In progress: part 2, projects in the window
+1. Projects and settings ([design](#projects-and-settings)). In progress: part 2, projects in the window (built and tested on
+   branch `phase-projects-window`; left: deliberate mistakes, the real window, merge)
 
 **Then, up to the first release**
 

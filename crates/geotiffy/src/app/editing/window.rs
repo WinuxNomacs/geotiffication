@@ -342,7 +342,8 @@ impl App {
         let is_at_risk = !self.at_risk(Leaving::Close).is_empty() || self.project_has_changes();
         if is_closing && !self.may_close && is_at_risk {
             context.send_viewport_cmd(ViewportCommand::CancelClose);
-            self.question = Some(Leaving::Close);
+            // Edits first, then the project.
+            self.leave(Leaving::Close, context);
         }
         let Some(leaving) = self.question else {
             return;

@@ -3,6 +3,7 @@
 ```
 geotiffy                                 opens an empty window
 geotiffy map.tif                         opens a file in the window
+geotiffy map.geotiffy                    opens a project in the window
 geotiffy info map.tif [--json]
 geotiffy stats map.tif [--histogram STEPS] [--values] [--json]
 geotiffy profile map.tif --line X,Y,X,Y... [--line-crs EPSG] [--band N] [--json | --csv]
@@ -437,7 +438,8 @@ is still 0. Opening the file in the window once builds its overviews.
 
 ## Projects
 
-The window saves a map as a project: a JSON file ending in `.geotiffy`. Other programs may write one too:
+The window saves a map as a project: a JSON file ending in `.geotiffy`. It opens one given on the command line too
+(`geotiffy map.geotiffy` or `geotiffy view map.geotiffy`). Other programs may write one:
 
 ```json
 {

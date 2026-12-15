@@ -102,6 +102,22 @@ fn a_project_opens_in_place_of_the_map_with_its_layers_styles_and_view() {
     // Moving the view is no change, but a new name is.
     app(&mut window).view.as_mut().unwrap().scale *= 2.0;
     assert!(!app(&mut window).project_has_changes());
+    // Nor are ranges found again for what the map shows, unlike one that is typed.
+    let set_range = |window: &mut Window, rule| {
+        let LayerData::Raster(raster) = &mut top(window).data else {
+            panic!("not a raster")
+        };
+        let channel = &mut raster.style.channels_mut()[0];
+        channel.range = geotiffy_core::Range::new(1.0, 2.0);
+        channel.rule = rule;
+    };
+    let rule = style(&mut window, 0).channels()[0].rule;
+    assert_ne!(rule, geotiffy_core::Rule::Typed);
+    set_range(&mut window, rule);
+    assert!(!app(&mut window).project_has_changes());
+    set_range(&mut window, geotiffy_core::Rule::Typed);
+    assert!(app(&mut window).project_has_changes());
+    set_range(&mut window, rule);
     top(&mut window).name = "Top".into();
     assert!(app(&mut window).project_has_changes());
 }
@@ -232,4 +248,84 @@ fn files_on_other_computers_are_opened_only_when_the_user_agrees() {
         "{}",
         missing.reason
     );
+}
+
+#[test]
+fn the_menu_file_offers_what_the_map_allows() {
+    let mut window = window();
+    click(&mut window, "File");
+    assert!(is_enabled(&window, "Open"));
+    for item in ["Save project", "Save project as", "New", "Save picture"] {
+        assert!(!is_enabled(&window, item), "{item}");
+    }
+    window.key_press(Key::Escape);
+    window.run_steps(2);
+    let (_folder, path) = super::file(test_files::write_world);
+    app(&mut window).waiting.push_back(path);
+    wait(&mut window, "the file", is_quiet);
+    click(&mut window, "File");
+    for item in [
+        "Open",
+        "Save project",
+        "Save project as",
+        "New",
+        "Save picture",
+    ] {
+        assert!(is_enabled(&window, item), "{item}");
+    }
+    click(&mut window, "New");
+    assert!(layers(&mut window).is_empty());
+}
+
+#[test]
+fn the_title_names_the_project_and_closing_asks_before_its_changes_are_lost() {
+    use super::editing::{ask_to_close, commands};
+    use egui::ViewportCommand::{CancelClose, Close, Title};
+
+    let (_folder, file, mut project) = survey();
+    // The file has one band only.
+    project.layers[0].style = Style::grey(geotiffy_core::Channel::new(
+        2,
+        geotiffy_core::Rule::Extremes,
+    ));
+    project.save(&file, true).unwrap();
+    let mut window = window();
+    app(&mut window).waiting.push_back(file.clone());
+    let (mut given, deadline) = (Vec::new(), Instant::now() + Duration::from_secs(20));
+    while given.is_empty() || !is_quiet(app(&mut window)) {
+        assert!(
+            Instant::now() < deadline,
+            "still waiting for the project: {given:?}"
+        );
+        window.step();
+        given.extend(commands(&window));
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        given.contains(&Title("survey - geotiffy".into())),
+        "{given:?}"
+    );
+    let state = app(&mut window);
+    let problem = state.shown[&state.map.layers()[0].id()]
+        .style_problem
+        .clone();
+    assert!(
+        problem
+            .unwrap()
+            .starts_with("its style does not suit the file: the style shows band 2")
+    );
+
+    assert!(!ask_to_close(&mut window).contains(&CancelClose));
+    let mut window = super::window();
+    open_project(&mut window, &file);
+    top(&mut window).is_visible = false;
+    assert!(ask_to_close(&mut window).contains(&CancelClose));
+    window.run_steps(3);
+    window.get_by_label("The project survey has changes that are not saved.");
+    window.get_by_label("Close without saving").click();
+    window.step();
+    let mut given = commands(&window);
+    window.step();
+    given.extend(commands(&window));
+    assert!(given.contains(&Close), "{given:?}");
 }
