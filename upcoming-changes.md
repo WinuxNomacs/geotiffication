@@ -8,7 +8,7 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Up next**
 
-1. Basemap
+1. Basemap ([design](#basemap)). Part 1, core and command line, is done; next: part 2, the window
 
 **Then, up to the first release**
 
@@ -26,6 +26,11 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Done**
 
+- Basemap, part 1 (2026-12-15): map tiles of OpenStreetMap, Sentinel-2 cloudless or a service given by its address, drawn in any
+  coordinate system, kept on the disk, in `picture --basemap` and in projects. Code in `crates/core/src` (`basemap.rs`, `web.rs`,
+  `tile_cache.rs`, `project.rs`, `map_picture.rs`) and `crates/geotiffy/src/picture.rs`, tests beside the code, in
+  `crates/core/tests/basemaps.rs`, `crates/core/tests/projects.rs` and `crates/geotiffy/tests/command_line.rs`, with the test server in
+  `crates/test-files/src/tile_server.rs`, results [below](#results-of-basemap-part-1).
 - Projects and settings, part 3 (2026-12-15): the window remembers its size and place, the panels, the folder of each file dialog
   and the files and projects opened last ("Recent" in the menu "File", and "Opened last:" on the empty map). `GEOTIFFY_SETTINGS`
   names another settings file. Code in `crates/geotiffy/src/app` (`settings.rs`, `open_dialog.rs`, `canvas.rs`), tests in
@@ -184,6 +189,110 @@ UI.
   distribution version to choose.
 - Upstream's CI config does not cover 64-bit ARM Linux, so treat it as untested.
 - GEOS is LGPL, and linking it statically affects the program's licence. Leave it out unless a feature needs it.
+
+## Basemap
+
+In the first plan (2026-12-12): "One map tile layer, off until the user turns it on, since the tile service sees which area is
+viewed. Needs a network library, and credit to the map's source on screen." Planned with the user from 2026-12-15.
+
+### What there is now
+
+- The program never uses the network: GDAL is built without curl (`ENABLE_CURL` off in `crates/gdal-src/build.rs`), no HTTP library
+  is in the build, and coordinate systems are read with network access off.
+- GDAL's PNG and JPEG drivers are in the build, so tiles can be decoded without a new library.
+- `placed.rs` draws a raster in the map's coordinate system through a grid of converted points; `app/reader.rs` draws tiles of 512
+  pixels on up to 6 threads; `map.rs` knows two kinds of layer, a raster and a missing file.
+- The map's coordinate system is set by the first layer, or chosen in the window "Coordinate system".
+
+### Proposed design
+
+- **A basemap is a kind of layer** in the core library (`LayerData::Basemap`), so it has a row in "Layers" with shown, opacity,
+  order, name and "Remove from the map", and the command line and the SDK can draw it. It is added from the menu "..." of the panel
+  "Layers": "Add a basemap", with the services listed. Nothing connects before that.
+- **Core, `basemap.rs`:** the services, tile numbers of Web Mercator, and drawing an area of the map in any coordinate system from
+  tiles, through the grid of converted points that rasters use. The level of tiles is the one whose pixels are as large as those
+  drawn, or a little smaller, and is not finer than the service has (larger pixels beyond it). Where the service has no tiles (past
+  85 degrees, or outside the USA for USGS) the basemap is see-through.
+- **Core, `web.rs`:** downloads with ureq (below). The User-Agent names the program, its version and the repository, as the
+  OpenStreetMap policy asks. HTTPS only for the services in the list. A tile is at most 2 MB and 512 x 512 pixels, decoded by GDAL
+  from memory; anything else is an error for that tile, never a crash. At most 2 connections to a server; a server that answers 429
+  or 503 is left alone for as long as it says (`Retry-After`), or a minute.
+- **Core, `tile_cache.rs`:** tiles are kept on disk in the system's cache folder (`%LOCALAPPDATA%\geotiffy\cache` on Windows,
+  `~/.cache/geotiffy` on Linux, or beside the file `GEOTIFFY_SETTINGS` names), as long as the server's `Cache-Control` or `Expires`
+  allow, 7 days when they say nothing, and asked again with `If-None-Match` or `If-Modified-Since`. At most 500 MB: the tiles used
+  longest ago go first. Each tile is written whole under a temporary name, then renamed. No area is downloaded ahead of being
+  viewed (the OpenStreetMap policy forbids it).
+- **Credit on screen:** at the bottom right of the map, whenever a basemap is shown, never behind a button, with a link to the
+  service's page. A saved picture (window and `geotiffy picture`) carries the credit in the PNG's text, and the program says to
+  credit the service when the picture is shared.
+- **When it fails:** without a network the cached tiles still show, and the basemap's row says "Cannot reach <service>: <reason>".
+  A Linux system without certificates says so ("no CA certificates were found on this system").
+- **The map's coordinate system** is not set by a basemap: on a map with only basemaps it is Web Mercator and the view is the world;
+  the first raster added then sets it, as now. A map without a coordinate system (rasters with no position) cannot show a basemap,
+  and its row says so.
+- **Command line:** `geotiffy picture hills.tif map.png --basemap openstreetmap`, and `geotiffy picture` of a project with one.
+- **Projects** save a basemap layer by its service (and the URL when it is the user's own). See the open decisions.
+
+### Services, checked 2026-12-15 from each provider's own pages
+
+| Service | Kind | Third-party apps | Credit | Rules |
+|---|---|---|---|---|
+| OpenStreetMap (`tile.openstreetmap.org`) | Map, world | Allowed: "We do not review websites or apps in advance." Best effort, no guarantee | "© OpenStreetMap contributors", on the map, bottom right | Own User-Agent; cache by the headers or 7 days; no bulk or offline download; HTTPS; avoid hard-coding the URL. QGIS ships it |
+| Sentinel-2 cloudless by EOX | Imagery, 10 m, world | "Feel free to use the provided service endpoints ... directly in your application." 2018-2025: CC BY-NC-SA 4.0, non-commercial only | "Sentinel-2 cloudless by EOX IT Services GmbH (Contains modified Copernicus Sentinel data <year>)" | None stated |
+| OpenTopoMap | Topographic map, world | Allowed unless the server is overloaded by mass downloads; commercial use allowed | "© OpenStreetMap contributors, SRTM; map style © OpenTopoMap (CC-BY-SA)" | Volunteers, no guarantee |
+| USGS The National Map, imagery | Imagery, USA only | Public domain: "There are no restrictions." | "USGS The National Map" | Its "Imagery Topo" service was retired on 2026-11-16; "Imagery Only" remains |
+| Esri World Imagery | Imagery | **Not allowed**: needs Esri software or a paid ArcGIS subscription | | Answers without a key, but its terms forbid it |
+| CARTO | Map | **Not without a key** of one's own (free, 5 million requests a month non-commercial) | | Could be a user's own URL |
+| Wikimedia Maps | Map | **Forbidden** outside Wikimedia projects | | |
+
+### Network library, checked 2026-12-15
+
+ureq 3.6.0 (2026-12-05, 11 releases in a year, two maintainers, issues answered within days) with rustls 0.23.49, aws-lc-rs 1.20.0
+and rustls-platform-verifier 0.7.1: 37 crates on Windows, no OpenSSL (on AlmaLinux 9 the program still needs only libc and libgcc_s),
+the system's certificates (so a company's own roots are trusted), proxies from `HTTPS_PROXY` and from the Windows settings. All
+licences are on the allowed list, with no exception: ureq's own `rustls` feature is left out, since its bundled roots
+(webpki-roots) are CDLA-Permissive-2.0 and would not trust a company's roots. Windows needs no NASM (prebuilt objects). No RustSec
+advisory open for these versions. Not covered: proxies that need NTLM or Kerberos logins, and PAC files. reqwest was weighed: 91 to
+95 crates with tokio and hyper, nothing more that is needed. Building our own HTTPS is not reasonable. The size it adds to the
+program is to be measured. The same library can serve the remote files phase later, through a GDAL file system plugin.
+
+### Parts
+
+1. **Core and command line:** `basemap.rs`, `web.rs`, `tile_cache.rs`, `LayerData::Basemap`, `picture --basemap`, projects.
+2. **Window:** the menu, the row in "Layers", the credit, tiles drawn by the reader threads as they arrive, the messages.
+
+### Decided by the user, 2026-12-15
+
+1. **Services listed:** OpenStreetMap, and Sentinel-2 cloudless (the latest year), marked "non-commercial use only" in the list.
+   OpenTopoMap and USGS are not listed; a user can add them by their URL.
+2. **A user's own service:** yes, in this phase. "Add a basemap", "Another service..." asks for a name, a URL with `{z}`, `{x}` and
+   `{y}`, the largest level and the credit. HTTPS or HTTP, nothing else. Kept in the settings.
+3. **Projects** save a basemap like a layer. Opening a project shows a listed service at once when this computer has shown it
+   before, and otherwise asks once: "This project shows a basemap from <service>, which will see the area you view." (My reading
+   for the user's own services: a project names one by its name and its URL without what follows `?`, so a key typed in a URL never
+   goes into a project that is sent to others. A project whose service is not among this computer's shows the layer as not shown,
+   with "Add this service", the URL filled in; nothing connects before the user adds it.)
+4. **Network in checks:** tests may start an HTTP server on 127.0.0.1 only, for caching, 429 replies, timeouts and bad tiles. The
+   real-window checks may download a few dozen real tiles from the listed services, for the synthetic sample's area.
+
+### Results of basemap, part 1
+
+- 29 new tests. Tiles drawn in UTM are pixel for pixel those of `gdalwarp -r near -et 0`, and the bounds of tiles those of mercantile
+  1.2.1. 24 deliberate mistakes, all noticed once four tests were made stricter: three requests at once, a service matched by its name
+  alone, tile rows beyond 85 degrees, and a credit note for a service without a credit.
+- 611 tests pass on Windows (26 s), 610 in the Linux container (22 s). clippy, fmt and `cargo deny` are clean.
+- Real services, over the synthetic sample at 800 pixels: OpenStreetMap in 1.5 s and Sentinel-2 cloudless in 2.7 s, 24 tiles and 475 KB
+  together. Both show in the sample's round hole. The Linux program draws the same file, byte for byte.
+- The Linux program without any certificates showed two faults, now fixed: the reason was jargon, and tiles that did not show were
+  credited. It now says "no CA certificates were found on this system".
+- The network library and the rest of this part make the program 3.1 MB larger on Windows (71.9 to 75.0 MB). It is
+  79.0 MB on Linux, where it still needs only libc, libm and libgcc_s.
+- `cargo deny` now looks only at the systems geotiffy is built for, since a crate used only in browsers has a licence that is not on the
+  list.
+- Tiles are in `%LOCALAPPDATA%\geotiffy\tiles` and `~/.cache/geotiffy/tiles`, not in `cache` as planned. PNG tiles are decoded by the
+  `png` crate, JPEG tiles by GDAL.
+- A project with a basemap has version 2, which earlier builds refuse. One without stays version 1.
+- For part 2: `picture` leaves out a project's basemap from a service the user added, since it does not read the window's settings.
 
 ## Done: projects and settings
 

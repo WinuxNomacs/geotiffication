@@ -2,10 +2,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use geotiffy_core::{
-    Area, Colours, Crs, Drawn, MOST_LAYERS, PlacedRaster, Project, ProjectLayer, Ramp, Raster,
-    Style, draw_map,
+    Area, Basemap, Colours, Crs, Drawn, LayerContent, MOST_LAYERS, Picture, PlacedRaster, Project,
+    ProjectLayer, Ramp, Raster, Service, Style, Tiles, Web, draw_map,
 };
 use tempfile::TempDir;
+use test_files::tile_server::{TileServer, tile_colour};
 
 const UTM: u32 = 32617;
 
@@ -35,15 +36,19 @@ fn survey() -> (TempDir, PathBuf, Project) {
         }),
         layers: vec![
             ProjectLayer {
-                style: style(&top, Ramp::Batlow),
-                file: top,
+                content: LayerContent::File {
+                    style: style(&top, Ramp::Batlow),
+                    file: top,
+                },
                 name: "Hills".into(),
                 is_visible: true,
                 opacity: 0.5,
             },
             ProjectLayer {
-                style: style(&below, Ramp::Viridis),
-                file: below,
+                content: LayerContent::File {
+                    style: style(&below, Ramp::Viridis),
+                    file: below,
+                },
                 name: "Lower".into(),
                 is_visible: true,
                 opacity: 1.0,
@@ -77,7 +82,9 @@ fn a_folder_moved_with_its_project_still_opens_and_files_elsewhere_keep_their_pl
     let elsewhere = tempfile::tempdir().unwrap();
     let outside = elsewhere.path().join("outside.tif");
     test_files::write_hills(&outside, UTM, (500_000.0, 4_500_000.0), (2.0, -2.0));
-    project.layers[0].file = outside.clone();
+    if let LayerContent::File { file, .. } = &mut project.layers[0].content {
+        file.clone_from(&outside);
+    }
     project.save(&file, false).unwrap();
 
     let moved = tempfile::tempdir().unwrap();
@@ -92,12 +99,12 @@ fn a_folder_moved_with_its_project_still_opens_and_files_elsewhere_keep_their_pl
     let files: Vec<&Path> = opened
         .layers
         .iter()
-        .map(|layer| layer.file.as_path())
+        .filter_map(ProjectLayer::file)
         .collect();
     let outside = std::path::absolute(&outside).unwrap();
     let lower = std::path::absolute(moved_folder.join(lower)).unwrap();
     assert_eq!(files, [outside.as_path(), lower.as_path()]);
-    assert!(opened.draw(100).is_ok());
+    assert!(opened.draw(100, &Web::new(None), &[]).is_ok());
 }
 
 #[test]
@@ -112,6 +119,7 @@ fn damaged_or_hostile_projects_are_refused_with_the_reason() {
         document.to_string()
     };
     let layer = saved["layers"][0].clone();
+    let basemap = |service: serde_json::Value| serde_json::json!({"name": "Streets", "shown": true, "opacity": 1.0, "basemap": service});
     let cases: Vec<(String, &str)> = vec![
         ("{ \"layers\": ".into(), "it is damaged"),
         (
@@ -119,7 +127,7 @@ fn damaged_or_hostile_projects_are_refused_with_the_reason() {
             "it is not a project made by geotiffy",
         ),
         (
-            changed(&|it| it["geotiffy_project"] = 2.into()),
+            changed(&|it| it["geotiffy_project"] = 3.into()),
             "it was made by a later version of geotiffy",
         ),
         (
@@ -154,6 +162,53 @@ fn damaged_or_hostile_projects_are_refused_with_the_reason() {
             changed(&|it| it["layers"][0]["style"]["show"]["ramp"]["colours"] = "nothing".into()),
             "layer 1 has a style that is damaged",
         ),
+        (
+            changed(&|it| {
+                it["layers"][0]["basemap"] = serde_json::json!({"service": "openstreetmap"})
+            }),
+            "layer 1 is neither a file with its style nor a basemap",
+        ),
+        (
+            changed(&|it| {
+                it["layers"][0] = serde_json::json!({"name": "", "shown": true, "opacity": 1.0})
+            }),
+            "layer 1 is neither a file with its style nor a basemap",
+        ),
+        (
+            changed(&|it| it["layers"][0] = basemap(serde_json::json!({"service": "esri"}))),
+            "layer 1 shows a basemap that cannot be used: this version of geotiffy does not know its service",
+        ),
+        (
+            changed(&|it| {
+                it["layers"][0] =
+                    basemap(serde_json::json!({"service": "openstreetmap", "address": "x"}))
+            }),
+            "layer 1 shows a basemap that cannot be used: it names its service in a way that is not allowed",
+        ),
+        (
+            changed(&|it| {
+                it["layers"][0] = basemap(
+                    serde_json::json!({"name": "Mine", "address": "file:///c/tiles/{z}/{x}/{y}.png"}),
+                )
+            }),
+            "layer 1 shows a basemap that cannot be used: the address of a service starts with https:// or http://",
+        ),
+        (
+            changed(&|it| {
+                it["layers"][0] = basemap(
+                    serde_json::json!({"name": "Mine\u{1b}[2J", "address": "https://a.org/"}),
+                )
+            }),
+            "layer 1 shows a basemap that cannot be used: a service needs a name of 1 to 100 characters",
+        ),
+        (
+            changed(&|it| {
+                it["layers"][0] = basemap(
+                    serde_json::json!({"name": "Mine", "address": "https://a.org/", "finest_level": 23}),
+                )
+            }),
+            "layer 1 shows a basemap that cannot be used: the finest level of a service is at most 22",
+        ),
         // GDAL would read a file or an address given in place of a system.
         (
             changed(&|it| it["crs"]["definition"] = "/etc/passwd".into()),
@@ -186,7 +241,7 @@ fn damaged_or_hostile_projects_are_refused_with_the_reason() {
 #[test]
 fn saving_never_replaces_a_layer_and_replaces_a_project_only_when_asked() {
     let (_folder, file, project) = survey();
-    let layer = project.layers[0].file.clone();
+    let layer = project.layers[0].file().unwrap().to_owned();
     let before = fs::read(&layer).unwrap();
     assert!(project.save(&layer, true).is_err());
     assert_eq!(fs::read(&layer).unwrap(), before);
@@ -205,7 +260,7 @@ fn saving_never_replaces_a_layer_and_replaces_a_project_only_when_asked() {
 fn a_project_draws_its_shown_layers_in_order_over_its_view() {
     let (_folder, _file, mut project) = survey();
     let open = |layer: &ProjectLayer| {
-        let raster = Raster::open(&layer.file).unwrap();
+        let raster = Raster::open(layer.file().unwrap()).unwrap();
         PlacedRaster::new(raster, project.crs.as_ref()).unwrap()
     };
     let (top, below) = (open(&project.layers[0]), open(&project.layers[1]));
@@ -214,20 +269,21 @@ fn a_project_draws_its_shown_layers_in_order_over_its_view() {
         .iter()
         .map(|(raster, place)| {
             raster
-                .find_ranges(&project.layers[*place].style, view)
+                .find_ranges(project.layers[*place].style().unwrap(), view)
                 .unwrap()
         })
         .collect();
     // The view is 400 m wide and the finest layer has pixels of 2 m.
-    let drawing = project.draw(1000).unwrap();
+    let web = Web::new(None);
+    let drawing = project.draw(1000, &web, &[]).unwrap().drawing;
     assert_eq!((drawing.picture.width, drawing.picture.height), (200, 200));
     let layers = [
-        Drawn {
+        Drawn::Raster {
             raster: &below,
             style: &styles[1],
             opacity: 1.0,
         },
-        Drawn {
+        Drawn::Raster {
             raster: &top,
             style: &styles[0],
             opacity: 0.5,
@@ -238,21 +294,181 @@ fn a_project_draws_its_shown_layers_in_order_over_its_view() {
         draw_map(&layers, view, 200, 200).unwrap().picture.rgba
     );
 
-    let small = project.draw(50).unwrap();
+    let small = project.draw(50, &web, &[]).unwrap().drawing;
     assert_eq!((small.picture.width, small.picture.height), (50, 50));
 
     project.layers[0].is_visible = false;
     project.view = None;
-    let drawing = project.draw(10_000).unwrap();
-    let whole = below.draw_whole(&project.layers[1].style, 10_000).unwrap();
+    let drawing = project.draw(10_000, &web, &[]).unwrap().drawing;
+    let whole = below
+        .draw_whole(project.layers[1].style().unwrap(), 10_000)
+        .unwrap();
     assert_eq!(drawing.picture.rgba, whole.picture.rgba);
 
     project.layers[1].opacity = 0.0;
-    let error = project.draw(100).unwrap_err().to_string();
+    let error = project.draw(100, &web, &[]).unwrap_err().to_string();
     assert_eq!(error, "the project shows nothing to draw");
     project.layers[1].opacity = 1.0;
     drop((top, below));
-    fs::remove_file(&project.layers[1].file).unwrap();
-    let error = project.draw(100).unwrap_err().to_string();
+    fs::remove_file(project.layers[1].file().unwrap()).unwrap();
+    let error = project.draw(100, &web, &[]).unwrap_err().to_string();
     assert!(error.starts_with("cannot draw"), "{error}");
+}
+
+/// A service that a user added, with a key, served from 127.0.0.1.
+fn own_service(server: &TileServer) -> Service {
+    Service::own(
+        "My tiles",
+        &format!("{}?key=secret", server.url()),
+        18,
+        "© my tiles",
+    )
+    .unwrap()
+}
+
+fn basemap_layer(service: Service) -> ProjectLayer {
+    ProjectLayer {
+        name: service.name.clone(),
+        is_visible: true,
+        opacity: 1.0,
+        content: LayerContent::Basemap(service),
+    }
+}
+
+#[test]
+fn a_project_keeps_its_basemaps_without_the_key_of_a_service_a_user_added() {
+    let (_folder, file, mut project) = survey();
+    project.save(&file, false).unwrap();
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(
+        text.contains(r#""geotiffy_project": 1,"#),
+        "read by versions before basemaps: {text}"
+    );
+
+    let server = TileServer::of_tiles();
+    let osm = Service::find("openstreetmap").unwrap();
+    project.layers.insert(1, basemap_layer(osm));
+    project.layers.push(basemap_layer(own_service(&server)));
+    project.save(&file, true).unwrap();
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(text.contains(r#""geotiffy_project": 2,"#), "{text}");
+    assert!(text.contains(r#""service": "openstreetmap""#), "{text}");
+    assert!(!text.contains("secret"), "{text}");
+
+    let opened = Project::load(&file).unwrap();
+    assert_eq!(opened.layers[..3], project.layers[..3]);
+    let LayerContent::Basemap(kept) = &opened.layers[3].content else {
+        panic!("{:?}", opened.layers[3]);
+    };
+    let without_key = Service {
+        url: server.url(),
+        ..own_service(&server)
+    };
+    assert_eq!(*kept, without_key);
+}
+
+#[test]
+fn a_project_draws_a_basemap_under_its_rasters_only_from_a_service_this_computer_knows() {
+    let (_folder, _file, mut project) = survey();
+    project.layers.remove(0);
+    let server = TileServer::of_tiles();
+    let service = own_service(&server);
+    project.layers.push(basemap_layer(service.clone()));
+    // As a project that was saved keeps it, without its key.
+    let mut kept = project.clone();
+    if let LayerContent::Basemap(service) = &mut kept.layers[1].content {
+        service.url = server.url();
+    }
+    let web = Web::new(None);
+
+    let unknown = kept.draw(1000, &web, &[]).unwrap();
+    assert!(server.requests().is_empty());
+    assert_eq!(unknown.notes.len(), 1, "{:?}", unknown.notes);
+    assert!(
+        unknown.notes[0].starts_with("the basemap My tiles is left out"),
+        "{:?}",
+        unknown.notes
+    );
+    assert!(unknown.credits.is_empty());
+
+    // A service of the same name at another address is another service.
+    let elsewhere = Service {
+        url: "https://elsewhere.example/{z}/{x}/{y}.png?key=secret".into(),
+        ..service.clone()
+    };
+    let other = kept.draw(1000, &web, &[elsewhere]).unwrap();
+    assert!(server.requests().is_empty());
+    assert_eq!(other.notes, unknown.notes);
+
+    let known = kept
+        .draw(1000, &web, std::slice::from_ref(&service))
+        .unwrap();
+    assert!(known.notes.is_empty(), "{:?}", known.notes);
+    assert_eq!(known.credits, ["© my tiles"]);
+    let requests = server.requests();
+    assert!(!requests.is_empty());
+    assert!(
+        requests
+            .iter()
+            .all(|request| request.path.ends_with("?key=secret"))
+    );
+
+    // Beside the raster the tiles show, and on it the raster.
+    let crs = project.crs.clone().unwrap();
+    let view = project.view.unwrap();
+    let picture = &known.drawing.picture;
+    let basemap = Basemap::new(service, &crs).unwrap();
+    let level = basemap.level(view, picture.width, picture.height).unwrap();
+    let mut tiles = Tiles::default();
+    for number in basemap.needed(view, picture.width, picture.height, level) {
+        let rgba = (0..256)
+            .flat_map(|row| (0..256).map(move |column| (column, row)))
+            .flat_map(|(column, row)| tile_colour(number.level, number.x, number.y, column, row))
+            .collect();
+        let tile = Picture {
+            width: 256,
+            height: 256,
+            rgba,
+        };
+        tiles.insert(number, Some(std::sync::Arc::new(tile)));
+    }
+    let under = (basemap.draw(view, picture.width, picture.height, level, &tiles)).unwrap();
+    let alone = project.layers.remove(1);
+    let raster = project.draw(1000, &web, &[]).unwrap().drawing.picture;
+    project.layers.push(alone);
+    let (mut beside, mut on) = (0, 0);
+    for at in (0..picture.rgba.len()).step_by(4) {
+        let expected = match raster.rgba[at + 3] {
+            0 => &under.rgba[at..at + 4],
+            255 => &raster.rgba[at..at + 4],
+            _ => continue,
+        };
+        assert_eq!(&picture.rgba[at..at + 4], expected, "pixel {}", at / 4);
+        match raster.rgba[at + 3] {
+            0 => beside += 1,
+            _ => on += 1,
+        }
+    }
+    assert!(
+        beside > 1000 && on > 1000,
+        "{beside} beside, {on} on the raster"
+    );
+
+    // Tiles that cannot be downloaded are left out, and said so.
+    let failing = TileServer::start(|_| test_files::tile_server::Reply::new(500, Vec::new()));
+    let service = own_service(&failing);
+    if let LayerContent::Basemap(kept) = &mut project.layers[1].content {
+        *kept = service.clone();
+    }
+    let missing = project.draw(1000, &web, &[service]).unwrap();
+    assert_eq!(missing.notes.len(), 1, "{:?}", missing.notes);
+    let note = &missing.notes[0];
+    assert!(
+        note.contains("tiles of My tiles are missing: cannot download tile"),
+        "{note}"
+    );
+    assert!(
+        missing.credits.is_empty(),
+        "no tile shows, so none is credited"
+    );
 }

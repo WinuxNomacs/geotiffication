@@ -2,6 +2,8 @@
 
 use std::path::Path;
 
+pub mod tile_server;
+
 use gdal::raster::{
     Buffer, ColorEntry, ColorTable, GdalType, PaletteInterpretation, RasterBand,
     RasterCreationOptions,
@@ -1117,4 +1119,33 @@ pub fn in_parallel<T: Sync>(cases: &[T], check: impl Fn(usize, &T) + Sync) {
             });
         }
     });
+}
+
+/// Writes red, green, blue and opacity, as `colour` gives them for each column and row.
+pub fn write_rgba(
+    path: &Path,
+    size: (usize, usize),
+    transform: [f64; 6],
+    epsg: u32,
+    colour: impl Fn(usize, usize) -> [u8; 4],
+) {
+    let options = RasterCreationOptions::from_iter(["TILED=YES", "COMPRESS=DEFLATE", "ALPHA=YES"]);
+    let driver = DriverManager::get_driver_by_name("GTiff").unwrap();
+    let mut dataset = driver
+        .create_with_band_type_with_options::<u8, _>(path, size.0, size.1, 4, &options)
+        .unwrap();
+    dataset
+        .set_spatial_ref(&SpatialRef::from_epsg(epsg).unwrap())
+        .unwrap();
+    dataset.set_geo_transform(&transform).unwrap();
+    for band in 0..4 {
+        let values = (0..size.1)
+            .flat_map(|row| (0..size.0).map(move |column| (column, row)))
+            .map(|(column, row)| colour(column, row)[band])
+            .collect();
+        let mut values = Buffer::new(size, values);
+        let mut written = dataset.rasterband(band + 1).unwrap();
+        written.write((0, 0), size, &mut values).unwrap();
+    }
+    dataset.close().unwrap();
 }

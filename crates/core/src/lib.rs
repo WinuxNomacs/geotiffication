@@ -4,6 +4,7 @@
 
 mod accuracy;
 mod areas;
+mod basemap;
 mod classes;
 mod colouring;
 mod compute;
@@ -53,12 +54,15 @@ mod style_file;
 mod table;
 mod task;
 mod terrain;
+mod tile_cache;
 mod translate;
 mod volumes;
+mod web;
 mod within;
 mod zones;
 
 pub use accuracy::{Accuracy, MissingGrid, accuracy};
+pub use basemap::{Basemap, FINEST_LEVEL, MOST_TILES, Service, TileNumber, Tiles};
 pub use classes::{Class, Classes, MOST_CLASSES, MOST_VALUES, Split, UniqueValue, UniqueValues};
 pub use contours::{Contours, Levels, MOST_LEVELS, preview_contours, write_contours};
 pub use convert::{
@@ -79,7 +83,7 @@ pub use gaps::{FARTHEST, USUAL_REACH};
 pub use identify::{BandValue, Number, Pixel};
 pub use job::OnProgress;
 pub use lines::LineFile;
-pub use map::{Layer, LayerData, LayerId, Map, MissingLayer, RasterLayer};
+pub use map::{BasemapLayer, Layer, LayerData, LayerId, Map, MissingLayer, RasterLayer};
 pub use map_picture::{Drawn, draw_map};
 pub use numbers::Numbers;
 pub use overlay::EditedView;
@@ -88,7 +92,7 @@ pub use patches::Patches;
 pub use picture::Picture;
 pub use placed::{Area, Drawing, PlacedRaster};
 pub use profile::{Profile, ProfilePoint, ProfileValues};
-pub use project::{MOST_LAYERS, PROJECT_ENDING, Project, ProjectLayer};
+pub use project::{LayerContent, MOST_LAYERS, MapPicture, PROJECT_ENDING, Project, ProjectLayer};
 pub use ramps::{Purpose, Ramp};
 pub use raster::{BandInfo, MAX_PIXELS_PER_READ, Placement, Raster, RasterInfo, Window};
 pub use reclassify::{MOST_ROWS, Reclassification, Row};
@@ -103,6 +107,7 @@ pub use table::Table;
 pub use task::{Task, compute, preview_computed};
 pub use terrain::Terrain;
 pub use volumes::{Base, Rim, Volume, Volumes};
+pub use web::Web;
 pub use zones::{Zone, ZoneName, Zoned, Zones};
 
 #[cfg(test)]

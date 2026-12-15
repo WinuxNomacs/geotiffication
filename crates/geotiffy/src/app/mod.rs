@@ -419,16 +419,16 @@ impl App {
             }
             _ => {}
         }
-        let name = |file: &PathBuf| {
+        let name = |file: &Path| {
             let name = file.file_name().unwrap_or_default();
             name.to_string_lossy().into_owned()
         };
-        let opening = self.opening.iter().map(|(file, _)| file);
-        let of_project = self.project_layers.iter().map(|queued| &queued.layer.file);
+        let opening = self.opening.iter().map(|(file, _)| file.as_path());
+        let of_project = (self.project_layers.iter()).filter_map(|queued| queued.layer.file());
         layers::Panel {
             opening: opening
                 .chain(of_project)
-                .chain(&self.waiting)
+                .chain(self.waiting.iter().map(PathBuf::as_path))
                 .map(name)
                 .collect(),
             map: &mut self.map,

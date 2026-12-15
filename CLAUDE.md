@@ -38,8 +38,8 @@ After a change to the app, use the `check-window` skill: the tests draw without 
 
 ## Structure
 
-- `crates/core`: the engine. No GDAL types in its public API. Long work reports through `job.rs`, and every file is
-  written through `new_file.rs`.
+- `crates/core`: the engine. No GDAL types in its public API. Long work reports through `job.rs`, every file is
+  written through `new_file.rs`, and `web.rs` is the only place that uses the network.
 - `crates/geotiffy`: the program: command line (`main.rs` and a file for each command) and window (`app/`).
 - `docs/command-line.md`: the commands. Scripts depend on its JSON names and exit codes, so change them with care.
 - `crates/gdal-src`: builds the official releases of GDAL and PROJ, with datum grids and a newer libpng inside, and replaces the

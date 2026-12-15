@@ -25,5 +25,6 @@ log.workspace = true
 
 [dev-dependencies]
 egui_kittest.workspace = true
+png.workspace = true
 tempfile.workspace = true
 test-files.workspace = true

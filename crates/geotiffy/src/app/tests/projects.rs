@@ -23,8 +23,10 @@ fn survey() -> (TempDir, PathBuf, Project) {
         style
     };
     let layer = |file: PathBuf, name: &str, is_visible, opacity| geotiffy_core::ProjectLayer {
-        style: style(&file),
-        file,
+        content: geotiffy_core::LayerContent::File {
+            style: style(&file),
+            file,
+        },
         name: name.into(),
         is_visible,
         opacity,
@@ -140,7 +142,8 @@ fn a_layer_whose_file_is_missing_keeps_its_place_until_its_file_is_found() {
     window.get_by_label("Find the file");
     // Saved again, it still names the file.
     assert!(!app(&mut window).project_has_changes());
-    assert_eq!(app(&mut window).current_project().layers[1].file, lower);
+    let project = app(&mut window).current_project();
+    assert_eq!(project.layers[1].file(), Some(lower.as_path()));
 
     let context = window.ctx.clone();
     let found = moved.clone();
@@ -179,7 +182,8 @@ fn a_saved_project_holds_what_the_map_shows_and_its_changes_are_asked_about_befo
     wait(&mut window, "the project", is_quiet);
     let saved = Project::load(&file).unwrap();
     assert_eq!(saved.layers.len(), 1);
-    assert_eq!(saved.layers[0].file, std::path::absolute(&path).unwrap());
+    let path = std::path::absolute(&path).unwrap();
+    assert_eq!(saved.layers[0].file(), Some(path.as_path()));
     assert_eq!(saved.view.unwrap(), {
         let app = app(&mut window);
         app.view.unwrap().area(app.canvas)
@@ -216,7 +220,9 @@ fn a_saved_project_holds_what_the_map_shows_and_its_changes_are_asked_about_befo
 #[test]
 fn files_on_other_computers_are_opened_only_when_the_user_agrees() {
     let (_folder, file, mut project) = survey();
-    project.layers[1].file = r"\\127.0.0.1\no-such-share\lower.tif".into();
+    if let geotiffy_core::LayerContent::File { file, .. } = &mut project.layers[1].content {
+        *file = r"\\127.0.0.1\no-such-share\lower.tif".into();
+    }
     project.save(&file, true).unwrap();
     let mut window = window();
     open_project(&mut window, &file);
@@ -284,10 +290,12 @@ fn the_title_names_the_project_and_closing_asks_before_its_changes_are_lost() {
 
     let (_folder, file, mut project) = survey();
     // The file has one band only.
-    project.layers[0].style = Style::grey(geotiffy_core::Channel::new(
-        2,
-        geotiffy_core::Rule::Extremes,
-    ));
+    if let geotiffy_core::LayerContent::File { style, .. } = &mut project.layers[0].content {
+        *style = Style::grey(geotiffy_core::Channel::new(
+            2,
+            geotiffy_core::Rule::Extremes,
+        ));
+    }
     project.save(&file, true).unwrap();
     let mut window = window();
     app(&mut window).waiting.push_back(file.clone());

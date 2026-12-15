@@ -220,7 +220,7 @@ fn a_large_picture_of_the_map_has_no_seams() {
     let raster = placed(&path, None);
     let style = raster.raster().first_style().unwrap();
     let area = raster.extent();
-    let layers = [Drawn {
+    let layers = [Drawn::Raster {
         raster: &raster,
         style: &style,
         opacity: 1.0,
@@ -245,12 +245,12 @@ fn a_picture_of_the_map_holds_its_layers_and_is_see_through_elsewhere() {
         ..extent
     };
     let draw = |layers: &[Drawn]| draw_map(layers, area, 2 * WIDTH, HEIGHT).unwrap().picture;
-    let below = Drawn {
+    let below = Drawn::Raster {
         raster: &world,
         style: &styles[0],
         opacity: 1.0,
     };
-    let above = |opacity| Drawn {
+    let above = |opacity| Drawn::Raster {
         raster: &hills,
         style: &styles[1],
         opacity,

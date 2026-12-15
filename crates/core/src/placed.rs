@@ -261,7 +261,7 @@ impl PlacedRaster {
         let down = self.extent.height() / self.pixel_size;
         let scale = (longest_side as f64 / across.max(down)).min(1.0);
         let side = |length: f64| ((length * scale).round() as usize).clamp(1, longest_side.max(1));
-        let drawn = Drawn {
+        let drawn = Drawn::Raster {
             raster: self,
             style,
             opacity: 1.0,

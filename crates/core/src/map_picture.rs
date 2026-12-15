@@ -4,18 +4,27 @@ use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::path::Path;
 
+use crate::basemap::{Basemap, Tiles};
 use crate::error::{Error, Result};
 use crate::new_file::NewFile;
 use crate::picture::Picture;
 use crate::placed::{Area, Drawing, PlacedRaster};
 use crate::style::Style;
 
-/// A raster that is part of the picture.
-pub struct Drawn<'a> {
-    pub raster: &'a PlacedRaster,
-    pub style: &'a Style,
-    /// From 0, which is see-through, to 1.
-    pub opacity: f32,
+/// A layer that is part of the picture. Opacity goes from 0, which is see-through, to 1.
+pub enum Drawn<'a> {
+    Raster {
+        raster: &'a PlacedRaster,
+        style: &'a Style,
+        opacity: f32,
+    },
+    /// The tiles of one level, which must hold all that the picture shows of it.
+    Basemap {
+        basemap: &'a Basemap,
+        level: u8,
+        tiles: &'a Tiles,
+        opacity: f32,
+    },
 }
 
 /// The most pixels drawn at once.
@@ -47,15 +56,35 @@ pub fn draw_map(layers: &[Drawn], area: Area, width: usize, height: usize) -> Re
             ..area
         };
         for layer in layers {
-            let drawing = layer
-                .raster
-                .draw(layer.style, part, width, bottom - top)
-                .map_err(|error| {
-                    let file = &layer.raster.raster().info().path;
-                    error.context(format_args!("cannot draw {}", file.display()))
-                })?;
-            is_rough |= drawing.is_rough;
-            lay_over(strip, &drawing.picture.rgba, layer.opacity);
+            match *layer {
+                Drawn::Raster {
+                    raster,
+                    style,
+                    opacity,
+                } => {
+                    let drawing =
+                        (raster.draw(style, part, width, bottom - top)).map_err(|error| {
+                            let file = &raster.raster().info().path;
+                            error.context(format_args!("cannot draw {}", file.display()))
+                        })?;
+                    is_rough |= drawing.is_rough;
+                    lay_over(strip, &drawing.picture.rgba, opacity);
+                }
+                Drawn::Basemap {
+                    basemap,
+                    level,
+                    tiles,
+                    opacity,
+                } => {
+                    let picture = (basemap.draw(part, width, bottom - top, level, tiles)).map_err(
+                        |error| {
+                            let name = &basemap.service().name;
+                            error.context(format_args!("cannot draw the basemap {name}"))
+                        },
+                    )?;
+                    lay_over(strip, &picture.rgba, opacity);
+                }
+            }
         }
     }
     Ok(Drawing {
@@ -99,11 +128,22 @@ fn system_error(error: png::EncodingError) -> io::Error {
 impl Picture {
     /// Writes the picture as a PNG file. `sources` are the files it shows: it never replaces one of them.
     pub fn save_png(&self, file: &Path, sources: &[&Path], overwrite: bool) -> Result<()> {
+        self.save_png_credited(file, sources, overwrite, &[])
+    }
+
+    /// The same, with the credits of the services whose tiles it shows written into it, as its copyright.
+    pub fn save_png_credited(
+        &self,
+        file: &Path,
+        sources: &[&Path],
+        overwrite: bool,
+        credits: &[String],
+    ) -> Result<()> {
         let save = || {
             let new = NewFile::create(file, sources, overwrite)?;
             let writer =
                 File::create_new(new.path()).map_err(|error| Error::new(error.to_string()))?;
-            self.write_png(writer)
+            self.write_png(writer, credits)
                 .map_err(|error| Error::new(error.to_string()))?;
             new.finish()
         };
@@ -111,7 +151,7 @@ impl Picture {
             .map_err(|error: Error| error.context(format_args!("cannot write {}", file.display())))
     }
 
-    fn write_png(&self, file: impl Write) -> io::Result<()> {
+    fn write_png(&self, file: impl Write, credits: &[String]) -> io::Result<()> {
         let too_large = |_| io::Error::other("the picture is too large");
         let (width, height) = (
             u32::try_from(self.width).map_err(too_large)?,
@@ -121,6 +161,10 @@ impl Picture {
         let mut encoder = png::Encoder::new(&mut file, width, height);
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
+        if !credits.is_empty() {
+            (encoder.add_itxt_chunk("Copyright".into(), credits.join("; ")))
+                .map_err(system_error)?;
+        }
         let mut writer = encoder.write_header().map_err(system_error)?;
         writer.write_image_data(&self.rgba).map_err(system_error)?;
         writer.finish().map_err(system_error)?;
@@ -132,6 +176,35 @@ impl Picture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_of_map_tiles_carries_the_credits_of_their_services() {
+        let picture = Picture {
+            width: 2,
+            height: 1,
+            rgba: vec![255; 8],
+        };
+        let credits = [
+            "© OpenStreetMap contributors".to_owned(),
+            "© mine".to_owned(),
+        ];
+        let mut written = Vec::new();
+        picture.write_png(&mut written, &credits).unwrap();
+        let decoder = png::Decoder::new(io::Cursor::new(&written));
+        let reader = decoder.read_info().unwrap();
+        let texts: Vec<(String, String)> = (reader.info().utf8_text.iter())
+            .map(|chunk| (chunk.keyword.clone(), chunk.get_text().unwrap()))
+            .collect();
+        let expected = (
+            "Copyright".to_owned(),
+            "© OpenStreetMap contributors; © mine".to_owned(),
+        );
+        assert_eq!(texts, [expected]);
+        let mut plain = Vec::new();
+        picture.write_png(&mut plain, &[]).unwrap();
+        let decoder = png::Decoder::new(io::Cursor::new(&plain));
+        assert!(decoder.read_info().unwrap().info().utf8_text.is_empty());
+    }
 
     #[test]
     fn layers_are_mixed_by_their_opacity() {
@@ -180,12 +253,12 @@ mod tests {
             rgba: (0..64 * 64 * 4).map(|_| noise()).collect(),
         };
         let mut whole = Vec::new();
-        picture.write_png(&mut whole).unwrap();
+        picture.write_png(&mut whole, &[]).unwrap();
         assert!(whole.len() > 12_000);
         for room in [0, 10, 5000, whole.len() - 1] {
-            let error = picture.write_png(Full(room)).unwrap_err();
+            let error = picture.write_png(Full(room), &[]).unwrap_err();
             assert_eq!(error.kind(), io::ErrorKind::StorageFull, "{room}");
         }
-        picture.write_png(Full(whole.len())).unwrap();
+        picture.write_png(Full(whole.len()), &[]).unwrap();
     }
 }
