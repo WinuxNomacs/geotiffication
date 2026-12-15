@@ -17,6 +17,7 @@ mod panels;
 mod projects;
 mod reader;
 mod saving;
+mod settings;
 mod sources;
 mod status;
 mod styling;
@@ -63,6 +64,7 @@ pub fn run(file: Option<PathBuf>) -> Result<(), Box<dyn Error>> {
             .with_title("geotiffy")
             .with_inner_size([1200.0, 800.0])
             .with_min_inner_size([480.0, 320.0]),
+        persistence_path: settings::chosen_file(std::env::var_os(settings::FILE_VARIABLE)),
         ..Default::default()
     };
     choose_graphics(&mut options);
@@ -71,6 +73,9 @@ pub fn run(file: Option<PathBuf>) -> Result<(), Box<dyn Error>> {
         options,
         Box::new(|context| {
             let mut app = App::new(&context.egui_ctx);
+            let settings =
+                (context.storage).and_then(|storage| eframe::get_value(storage, settings::KEY));
+            app.use_settings(settings.unwrap_or_default());
             app.waiting.extend(file);
             Ok(Box::new(app))
         }),
@@ -125,6 +130,10 @@ struct App {
     saving_project: Option<projects::Saving>,
     /// A layer whose file is missing, and the file the user chose for it.
     finding_file: Option<(LayerId, Job<Chosen>)>,
+    /// The files and projects opened last, the last one first.
+    recent: Vec<PathBuf>,
+    /// The folder that each file dialog was last left in.
+    folders: open_dialog::Folders,
     reloading: Vec<(LayerId, Job<Result<Opened, String>>)>,
     asking: Option<Job<Result<Vec<PathBuf>, String>>>,
     /// Layers, and whether overviews that they have already are to be replaced.
@@ -261,6 +270,8 @@ impl App {
             project_question: None,
             saving_project: None,
             finding_file: None,
+            recent: Vec::new(),
+            folders: open_dialog::Folders::default(),
             opening: None,
             reloading: Vec::new(),
             asking: None,
@@ -544,13 +555,14 @@ impl App {
         if let Some((file, job)) = self.opening.take() {
             let failed = match job.result() {
                 None => {
-                    self.opening = Some((file, job));
+                    self.opening = Some((file.clone(), job));
                     None
                 }
                 Some(Some(Ok(opened))) => {
                     let added = self.add(opened, context);
-                    if let Some(queued) = self.opening_layer.take() {
-                        self.opened_queued(queued, Some(added));
+                    match self.opening_layer.take() {
+                        Some(queued) => self.opened_queued(queued, Some(added)),
+                        None => self.opened(&file),
                     }
                     None
                 }
@@ -560,7 +572,10 @@ impl App {
             match (failed, self.opening_layer.take()) {
                 // A layer of a project keeps its place.
                 (Some(message), Some(queued)) => self.add_missing(queued, message),
-                (Some(message), None) => self.messages.push(message),
+                (Some(message), None) => {
+                    self.forget(&file);
+                    self.messages.push(message);
+                }
                 (None, queued) => self.opening_layer = queued,
             }
         }
@@ -1065,13 +1080,13 @@ impl App {
         };
         let raster = shown.file.path().to_owned();
         let name = raster.file_stem().unwrap_or_default().to_string_lossy();
-        let dialog = style_dialog(frame)
-            .set_title("Save the style")
-            .set_file_name(format!("{name}{STYLE_SUFFIX}"));
+        let dialog = style_dialog(frame).set_file_name(format!("{name}{STYLE_SUFFIX}"));
         let is_writing = Arc::new(AtomicBool::new(false));
         let writing = is_writing.clone();
+        let folders = self.folders.clone();
         let job = Job::start(context, move || {
-            let Some(chosen) = open_dialog::ask_where_to_save(dialog)? else {
+            let Some(chosen) = open_dialog::ask_where_to_save(dialog, "Save the style", &folders)?
+            else {
                 return Ok(None);
             };
             writing.store(true, Ordering::Relaxed);
@@ -1093,14 +1108,14 @@ impl App {
         frame: Option<&eframe::Frame>,
     ) {
         let mut dialog = rfd::FileDialog::new()
-            .set_title("Save as CSV")
             .set_file_name(saving::possible_name(name))
             .add_filter("CSV tables", &["csv"]);
         if let Some(frame) = frame {
             dialog = dialog.set_parent(frame);
         }
-        self.write_table(table, sources, context, || {
-            open_dialog::ask_where_to_save(dialog)
+        let folders = self.folders.clone();
+        self.write_table(table, sources, context, move || {
+            open_dialog::ask_where_to_save(dialog, "Save as CSV", &folders)
         });
     }
 
@@ -1135,12 +1150,15 @@ impl App {
         context: &egui::Context,
         frame: Option<&eframe::Frame>,
     ) {
-        let dialog = style_dialog(frame).set_title("Load a style");
-        let job = Job::start(context, move || match open_dialog::ask(dialog)?.first() {
-            Some(file) => Style::load(file)
-                .map(Some)
-                .map_err(|error| error.to_string()),
-            None => Ok(None),
+        let dialog = style_dialog(frame);
+        let folders = self.folders.clone();
+        let job = Job::start(context, move || {
+            match open_dialog::ask(dialog, "Load a style", &folders)?.first() {
+                Some(file) => Style::load(file)
+                    .map(Some)
+                    .map_err(|error| error.to_string()),
+                None => Ok(None),
+            }
         });
         self.fetching_styles.push((layer, job));
     }
@@ -1260,7 +1278,6 @@ impl App {
             return;
         };
         let mut dialog = rfd::FileDialog::new()
-            .set_title("Save the map as a picture")
             .set_file_name("map.png")
             .add_filter("PNG pictures", &["png"]);
         if let Some(frame) = frame {
@@ -1268,8 +1285,10 @@ impl App {
         }
         let is_writing = Arc::new(AtomicBool::new(false));
         let writing = is_writing.clone();
+        let folders = self.folders.clone();
         let job = Job::start(context, move || {
-            let Some(chosen) = open_dialog::ask_where_to_save(dialog)? else {
+            let title = "Save the map as a picture";
+            let Some(chosen) = open_dialog::ask_where_to_save(dialog, title, &folders)? else {
                 return Ok(None);
             };
             writing.store(true, Ordering::Relaxed);
@@ -1296,17 +1315,18 @@ impl App {
             return;
         };
         let (kind, endings) = order.kind();
+        let title = match maker {
+            Maker::Export => "Export to a GeoTIFF file",
+            Maker::Analysis => "Write to a file",
+        };
         let mut dialog = rfd::FileDialog::new()
-            .set_title(match maker {
-                Maker::Export => "Export to a GeoTIFF file",
-                Maker::Analysis => "Write to a file",
-            })
             .set_file_name(order.suggested_name())
             .add_filter(kind, endings);
         if let Some(frame) = frame {
             dialog = dialog.set_parent(frame);
         }
-        let ask = || open_dialog::ask_where_to_save(dialog);
+        let folders = self.folders.clone();
+        let ask = move || open_dialog::ask_where_to_save(dialog, title, &folders);
         self.write(maker, order, context, ask);
     }
 
@@ -1350,15 +1370,17 @@ impl App {
             return;
         }
         let mut dialog = rfd::FileDialog::new()
-            .set_title("Choose polygons")
             .add_filter("GeoJSON and Shapefiles", &["geojson", "json", "shp"])
             .add_filter("All files", &["*"]);
         if let Some(frame) = frame {
             dialog = dialog.set_parent(frame);
         }
-        let job = Job::start(context, move || match open_dialog::ask(dialog)?.first() {
-            Some(file) => Polygons::load(file).map(Some),
-            None => Ok(None),
+        let folders = self.folders.clone();
+        let job = Job::start(context, move || {
+            match open_dialog::ask(dialog, "Choose polygons", &folders)?.first() {
+                Some(file) => Polygons::load(file).map(Some),
+                None => Ok(None),
+            }
         });
         self.choosing_polygons = Some((purpose, job));
     }
@@ -1368,13 +1390,15 @@ impl App {
             return;
         }
         let mut dialog = rfd::FileDialog::new()
-            .set_title("Load a table of new values")
             .add_filter("Tables", &["csv", "tsv", "txt"])
             .add_filter("All files", &["*"]);
         if let Some(frame) = frame {
             dialog = dialog.set_parent(frame);
         }
-        self.read_table(context, || open_dialog::ask(dialog));
+        let folders = self.folders.clone();
+        self.read_table(context, move || {
+            open_dialog::ask(dialog, "Load a table of new values", &folders)
+        });
     }
 
     /// `ask` finds out which file, in the thread that reads it.
@@ -1460,13 +1484,15 @@ impl App {
         let mut endings = projects::raster_endings();
         endings.extend([PROJECT_ENDING.to_owned(), PROJECT_ENDING.to_uppercase()]);
         let mut dialog = rfd::FileDialog::new()
-            .set_title("Open files")
             .add_filter("Rasters and projects", &endings)
             .add_filter("All files", &["*"]);
         if let Some(frame) = frame {
             dialog = dialog.set_parent(frame);
         }
-        self.asking = Some(Job::start(context, move || open_dialog::ask(dialog)));
+        let folders = self.folders.clone();
+        self.asking = Some(Job::start(context, move || {
+            open_dialog::ask(dialog, "Open files", &folders)
+        }));
     }
 
     /// Half-built overviews and exports are deleted by the thread that makes them, so it gets the time to do that. Temporary ones are
@@ -1508,6 +1534,10 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         self.show(ui, Some(frame));
+    }
+
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        eframe::set_value(storage, settings::KEY, &self.settings());
     }
 
     fn on_exit(&mut self) {

@@ -8,25 +8,29 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Up next**
 
-1. Projects and settings ([design](#projects-and-settings)). In progress: part 3, settings
+1. Basemap
 
 **Then, up to the first release**
 
-2. Basemap
-3. Python SDK
-4. Packaging and first release (Windows, Linux)
+2. Python SDK
+3. Packaging and first release (Windows, Linux)
 
 **Later**
 
-5. macOS
-6. Vector layers: viewing
-7. Vector layers: editing and analysis
-8. Remote files (cloud-optimized GeoTIFF over HTTP)
-9. The raster features marked "Later"
-10. Background themes
+4. macOS
+5. Vector layers: viewing
+6. Vector layers: editing and analysis
+7. Remote files (cloud-optimized GeoTIFF over HTTP)
+8. The raster features marked "Later"
+9. Background themes
 
 **Done**
 
+- Projects and settings, part 3 (2026-12-15): the window remembers its size and place, the panels, the folder of each file dialog
+  and the files and projects opened last ("Recent" in the menu "File", and "Opened last:" on the empty map). `GEOTIFFY_SETTINGS`
+  names another settings file. Code in `crates/geotiffy/src/app` (`settings.rs`, `open_dialog.rs`, `canvas.rs`), tests in
+  `crates/geotiffy/src/app/tests/settings.rs` and beside `open_dialog.rs`, results [below](#results-of-projects-part-3). With it, the
+  phase is complete.
 - Projects and settings, part 2 (2026-12-14): projects in the window, from a menu "File" that replaces "Open" and "Save picture",
   layers whose file is missing, files on other computers, the questions before changes are lost, the title. Code in
   `crates/geotiffy/src/app` (`projects.rs`, `canvas.rs`, `layers.rs`, `editing/window.rs`) and `crates/core/src/map.rs`, tests in
@@ -181,7 +185,7 @@ UI.
 - Upstream's CI config does not cover 64-bit ARM Linux, so treat it as untested.
 - GEOS is LGPL, and linking it statically affects the program's licence. Leave it out unless a feature needs it.
 
-## Projects and settings
+## Done: projects and settings
 
 In the first plan (2026-12-12): "Layers, order, styles and view in one file; recent files and remembered settings." Planned with
 the user from 2026-12-14.
@@ -234,13 +238,15 @@ On the command line:
 
 Settings, kept by the window itself, with nothing to save:
 
-- The window's size and place, the panels' places and whether they are open, the last folder of each file dialog, and the
-  10 files and projects opened last.
+- The window's size and place, the panels' places, the last folder of each file dialog, and the 10 files and projects opened
+  last. Whether a panel is open is not kept (changed while building): "Layers" and "Results" are always open, and the others open
+  from a layer's menu, for that layer.
 - Through eframe's own `persistence` feature, in the folder it chooses: `%APPDATA%\geotiffy\data` on Windows,
   `~/.local/share/geotiffy` on Linux. It adds one crate, `ron` (checked 2026-12-14 on crates.io and GitHub: 0.12.3 of 2026-10-28,
   three releases in 2026, commits this week, several regular contributors, MIT or Apache-2.0, needs only `serde`, `bitflags`
   and `typeid`). Writing our own JSON file instead would also mean keeping the window's place ourselves, which eframe already
-  does, also when a screen has gone.
+  does, also when a screen has gone (checked in egui-winit 0.38: `clamp_position_to_monitors`). The feature also brings `enumn`
+  0.1.14 (dtolnay, a finished macro crate of 2024-07) for accesskit's serde support; `cargo deny` is clean.
 - A damaged settings file means the first settings, never a failed start. The tests use settings in memory.
 
 ### Decided by the user, 2026-12-14
@@ -273,6 +279,22 @@ Settings, kept by the window itself, with nothing to save:
   are clean.
 - Real window on Windows: the menu, "Save project", "New" and opening the project again, with the same layers, view and the title
   "hills - geotiffy". In WSL the window stays open on Wayland and X11, with the menu "File".
+
+### Results of projects, part 3
+
+- 3 new tests (settings across runs and nonsense in them, recent files, the folders of dialogs). 18 deliberate mistakes, all
+  noticed once two were fixed: one mistake did not build, and one was missed since the test put a project in "Recent" by hand. A
+  saved project now goes first in "Recent" too, as in QGIS.
+- Not testable automatically: that a dialog starts in the remembered folder (rfd cannot say where a dialog will start).
+- eframe saves on its 30-second timer only while it draws, so an idle window saves when it closes. Checked in WSL with
+  `restart-in-wsl.sh` (new in the check-window skill): closed as a window manager asks, the settings held the file, and the next
+  start listed it under "Opened last:".
+- On Windows eframe asks the system for `%APPDATA%`, so the first real-window check there wrote the user's own settings (deleted
+  afterwards, as the user agreed). Hence `GEOTIFFY_SETTINGS`: every script of the check-window skill now keeps its settings in its
+  scratch folder, and a second run there lists under "Opened last:" what the first opened, on Windows as in WSL. After the checks,
+  neither `%APPDATA%\geotiffy` nor `~/.local/share/geotiffy` in WSL exists.
+- A Linux-only test still called the save dialog the old way; only the container build found it.
+- 582 tests pass on Windows, 581 on Linux. clippy, fmt and `cargo deny` are clean.
 
 ### Parts
 
@@ -1384,4 +1406,4 @@ QGIS is GPL-2.0 and this program is MIT or Apache-2.0: follow its behaviour, but
 - 2026-12-14: editing: undo until closing, "Save" replaces the checked file without keeping the old one, JPEG stays JPEG, and filling,
   raising, smoothing and a brush beside setting values ([details](#editing-with-undo)).
 - 2026-12-14: projects: `.geotiffy` files holding layers, order, styles, the map's system and the view; a menu "File"; an empty start with
-  recent files; settings kept by eframe ([details](#projects-and-settings)).
+  recent files; settings kept by eframe ([details](#done-projects-and-settings)).

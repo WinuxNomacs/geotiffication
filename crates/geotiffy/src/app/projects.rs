@@ -62,6 +62,7 @@ impl App {
             match job.result() {
                 None => self.loading_project = Some((file, job)),
                 Some(Some(Ok(project))) => {
+                    self.opened(&file);
                     let computers = project.other_computers(&file);
                     self.next_project = Some(Next {
                         file,
@@ -71,7 +72,10 @@ impl App {
                     });
                     self.leave(Leaving::OpenProject, context);
                 }
-                Some(Some(Err(message))) => self.messages.push(message),
+                Some(Some(Err(message))) => {
+                    self.forget(&file);
+                    self.messages.push(message);
+                }
                 Some(None) => {
                     (self.messages).push(format!("Opening {} stopped unexpectedly", file.display()))
                 }
@@ -82,6 +86,7 @@ impl App {
                 None => self.saving_project = Some(saving),
                 Some(Some(Ok(Some((file, project))))) => {
                     self.messages.push(self.saved_text(&file));
+                    self.opened(&file);
                     self.set_project(
                         Some(Current {
                             file,
@@ -175,14 +180,16 @@ impl App {
         frame: Option<&eframe::Frame>,
     ) {
         let mut dialog = rfd::FileDialog::new()
-            .set_title("Find the file")
             .add_filter("Rasters", &raster_endings())
             .add_filter("All files", &["*"]);
         if let Some(frame) = frame {
             dialog = dialog.set_parent(frame);
         }
+        let folders = self.folders.clone();
         self.find_file_with(layer, context, move || {
-            Ok(open_dialog::ask(dialog)?.into_iter().next())
+            Ok(open_dialog::ask(dialog, "Find the file", &folders)?
+                .into_iter()
+                .next())
         });
     }
 
@@ -296,17 +303,15 @@ impl App {
             None => (self.map.layers().last()).map(|layer| saving::possible_name(&layer.name)),
         };
         let mut dialog = rfd::FileDialog::new()
-            .set_title("Save the project")
             .add_filter("Projects", &[PROJECT_ENDING])
             .set_file_name(name.unwrap_or_else(|| "map".into()));
-        if let Some(folder) = (self.project.as_ref()).and_then(|current| current.file.parent()) {
-            dialog = dialog.set_directory(folder);
-        }
         if let Some(frame) = frame {
             dialog = dialog.set_parent(frame);
         }
+        let folders = self.folders.clone();
         self.save_project_with(then, context, move || {
-            Ok(open_dialog::ask_where_to_save(dialog)?.map(saving::project_name))
+            let chosen = open_dialog::ask_where_to_save(dialog, "Save the project", &folders)?;
+            Ok(chosen.map(saving::project_name))
         });
     }
 

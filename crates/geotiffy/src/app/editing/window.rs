@@ -175,13 +175,16 @@ impl App {
         };
         let name = shown.file.path().file_stem().unwrap_or_default();
         let mut dialog = rfd::FileDialog::new()
-            .set_title("Save the edits as a GeoTIFF file")
             .set_file_name(format!("{}-edited.tif", name.to_string_lossy()))
             .add_filter("GeoTIFF", &["tif", "tiff"]);
         if let Some(frame) = frame {
             dialog = dialog.set_parent(frame);
         }
-        self.save_edits_as(layer, context, || open_dialog::ask_where_to_save(dialog));
+        let folders = self.folders.clone();
+        self.save_edits_as(layer, context, move || {
+            let title = "Save the edits as a GeoTIFF file";
+            open_dialog::ask_where_to_save(dialog, title, &folders)
+        });
     }
 
     /// `ask` finds out where to write, in the thread that does the work.

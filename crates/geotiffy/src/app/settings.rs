@@ -1,0 +1,107 @@
+//! What the window remembers between runs: where its panels are, the files opened last, and the folder that each file
+//! dialog was left in. eframe keeps them with the size and place of the window.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use eframe::egui::pos2;
+use serde::{Deserialize, Serialize};
+
+use super::App;
+use super::open_dialog::Folders;
+use super::panels::Place;
+
+/// Under which eframe keeps them.
+pub const KEY: &str = "geotiffy";
+
+/// The most files and projects in "Recent".
+pub const MOST_RECENT: usize = 10;
+
+/// Names the file the settings are kept in, instead of the usual place: to carry them with the program, or to try the
+/// program without touching them.
+pub const FILE_VARIABLE: &str = "GEOTIFFY_SETTINGS";
+
+/// The file that `GEOTIFFY_SETTINGS` names, if it names one. An empty name cannot be made absolute, so it names none.
+pub fn chosen_file(value: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    std::path::absolute(value?).ok()
+}
+
+#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// By the name of each panel.
+    pub panels: BTreeMap<String, Side>,
+    /// The last one first.
+    pub recent: Vec<PathBuf>,
+    /// By the title of each dialog.
+    pub folders: BTreeMap<String, PathBuf>,
+}
+
+/// Where a panel is.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum Side {
+    Left,
+    Right,
+    Bottom,
+    /// Its top left corner.
+    Floating(f32, f32),
+}
+
+impl App {
+    pub(super) fn settings(&self) -> Settings {
+        let panels = self.panels.iter().map(|panel| {
+            let side = match panel.place {
+                Place::Left => Side::Left,
+                Place::Right => Side::Right,
+                Place::Bottom => Side::Bottom,
+                Place::Floating(corner) => Side::Floating(corner.x, corner.y),
+            };
+            (panel.name().to_owned(), side)
+        });
+        Settings {
+            panels: panels.collect(),
+            recent: self.recent.clone(),
+            folders: self.folders.known(),
+        }
+    }
+
+    /// Takes over what is remembered. What makes no sense is left out: the file may have been changed by hand.
+    pub(super) fn use_settings(&mut self, settings: Settings) {
+        for panel in &mut self.panels {
+            let place = match settings.panels.get(panel.name()) {
+                Some(Side::Left) => Place::Left,
+                Some(Side::Right) => Place::Right,
+                Some(Side::Bottom) => Place::Bottom,
+                Some(Side::Floating(x, y)) if x.is_finite() && y.is_finite() => {
+                    // A screen that was there may be gone, so it is kept within reach.
+                    Place::Floating(pos2(x.clamp(0.0, 10_000.0), y.clamp(0.0, 10_000.0)))
+                }
+                _ => continue,
+            };
+            panel.place = place;
+        }
+        let recent = settings
+            .recent
+            .into_iter()
+            .filter(|file| file.is_absolute());
+        self.recent = recent.take(MOST_RECENT).collect();
+        self.folders = Folders::new(settings.folders);
+    }
+
+    /// Puts a file or project first in "Recent".
+    pub(super) fn opened(&mut self, file: &Path) {
+        let Ok(file) = std::path::absolute(file) else {
+            return;
+        };
+        self.recent.retain(|known| *known != file);
+        self.recent.insert(0, file);
+        self.recent.truncate(MOST_RECENT);
+    }
+
+    /// Takes a file out of "Recent", since it cannot be opened.
+    pub(super) fn forget(&mut self, file: &Path) {
+        if let Ok(file) = std::path::absolute(file) {
+            self.recent.retain(|known| *known != file);
+        }
+    }
+}
