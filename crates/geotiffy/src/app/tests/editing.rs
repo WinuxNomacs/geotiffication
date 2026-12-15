@@ -99,6 +99,8 @@ fn a_clicked_pixel_gets_a_value_which_can_be_taken_back_and_made_again() {
     assert_eq!(colour(&mut window), colour_before);
     press(&mut window, "Redo");
     window.get_by_label("1000.5");
+    press(&mut window, "Change the pixels");
+    window.get_by_label("The pixels were like that already, so nothing has changed.");
 
     for (keys, key, value) in [
         (Modifiers::COMMAND, Key::Z, own(pixel)),
@@ -116,6 +118,12 @@ fn a_clicked_pixel_gets_a_value_which_can_be_taken_back_and_made_again() {
         .get_by_role_and_label(egui::Role::TextInput, "Value:")
         .focus();
     window.step();
+    window.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    window.run_steps(2);
+    wait(&mut window, "nothing", is_quiet);
+    assert!(is_marked(&window));
+    // Nor are they for edits when the panel is closed.
+    click(&mut window, "Close the panel Edit");
     window.key_press_modifiers(Modifiers::COMMAND, Key::Z);
     window.run_steps(2);
     wait(&mut window, "nothing", is_quiet);
@@ -205,6 +213,12 @@ fn bands_get_values_of_their_own_or_stay_as_they_are() {
             click(&mut window, &label);
         }
     }
+    let change = |band| format!("Change {}", band_name(&info(&path), band));
+    click(&mut window, &change(1));
+    click(&mut window, &change(2));
+    window.get_by_label("Choose at least one band.");
+    click(&mut window, &change(1));
+    click(&mut window, &change(2));
     write_in(&mut window, "Value of band 1", "17");
     window.get_by_label("Type the new value.");
     write_in(&mut window, "Value of band 2", "18.4");
@@ -236,28 +250,44 @@ fn an_edit_that_is_not_possible_says_why_and_changes_nothing() {
 
 #[test]
 fn what_the_file_says_can_be_corrected() {
-    let (folder, path) = file(|path| test_files::write(path, "ZSTD"));
+    let hole = (5, 5);
+    let (folder, path) = file(|path| {
+        test_files::write(path, "ZSTD");
+        test_files::make_holes(path, &[hole]);
+    });
     let mut window = open_to_edit(&path);
+    assert!(!is_enabled(&window, "Change what it says"));
+    write_in(&mut window, "Unit:", "yd");
+    assert!(is_enabled(&window, "Change what it says"));
+    click(&mut window, "As before");
     assert!(!is_enabled(&window, "Change what it says"));
     write_in(&mut window, "Unit:", "ft");
     write_in(&mut window, "Scale:", "a lot");
     window.get_by_label("The scale has to be a number");
     assert!(!is_enabled(&window, "Change what it says"));
     write_in(&mut window, "Scale:", "0.5");
-    write_in(&mut window, "Correct it:", "32632");
+    write_in(&mut window, "Correct it:", "EPSG:32632");
     window.get_by_label_contains("This only corrects where the file says it lies.");
     write_in(&mut window, "No data:", "-1");
     window.get_by_label("Also change the pixels that have -9999");
     press(&mut window, "Change what it says");
     window.get_by_label("The file says this from now on.");
+    // The form says what the file says now.
+    assert!(!is_enabled(&window, "Change what it says"));
     window.get_by_label("300 x 200 pixels, 1 band, WGS 84 / UTM zone 32N");
     click(&mut window, "Zoom to all");
     click_map(&mut window, 0.0, 0.0);
     wait(&mut window, "the values", is_quiet);
     window.get_by_label_contains(" ft (stored as ");
 
-    // Values are typed in what they stand for now.
+    // Values are typed in what they stand for now, and outlines are drawn in the system of the map, which is not the file's.
+    choose(&mut window, "Change:", "A drawn rectangle");
+    click_map(&mut window, -5.0, -5.0);
+    click_map(&mut window, 5.0, 5.0);
     write_in(&mut window, "Value:", "1000");
+    press(&mut window, "Change the pixels");
+    window.get_by_label_contains(" pixels set to 1000.");
+    choose(&mut window, "Change:", "The pixel that you click");
     press(&mut window, "Change the pixels");
     press(&mut window, "Save");
     assert_eq!(names(&folder), ["map.tif"]);
@@ -265,14 +295,16 @@ fn what_the_file_says_can_be_corrected() {
     assert_eq!(after.crs.as_ref().unwrap().epsg, Some(32632));
     assert_eq!(after.bands[0].unit.as_deref(), Some("ft"));
     assert_eq!(after.bands[0].nodata, Some(-1.0));
+    assert_eq!(held(&path, hole), -1.0);
     let map = layer(&mut window, 0);
     let identified = app(&mut window).identified.as_ref().unwrap();
     let pixel = identified.pixel(map).unwrap();
     assert_eq!(held(&path, pixel), 2000.0);
 
     // One step back for each change, also after saving.
-    press(&mut window, "Undo");
-    press(&mut window, "Undo");
+    for _ in 0..3 {
+        press(&mut window, "Undo");
+    }
     assert!(is_marked(&window) && !is_enabled(&window, "Undo"));
     press(&mut window, "Save");
     let after = info(&path);
@@ -371,10 +403,15 @@ fn a_file_that_another_program_changed_is_not_replaced_and_the_edits_can_go_else
     assert_eq!(layers(&mut window), ["copy", "map"]);
     assert_eq!(held(&folder.path().join("copy.tif"), pixel), 5.0);
     assert_eq!(held(&path, pixel), own(pixel));
-    // They are safe, so nothing is asked.
+    // They are safe, so nothing would be asked, until they are edited again.
     window.get_by_label("Edited. The edits are saved in another file, not in this one.");
+    let map = layer(&mut window, 1);
+    assert!(!app(&mut window).editing.is_at_risk(map));
+    change_pixel(&mut window, "6");
+    assert!(is_marked(&window));
     click(&mut window, "More for map");
     click(&mut window, "Remove from the map");
+    press(&mut window, "Remove without saving");
     assert_eq!(layers(&mut window), ["copy"]);
 }
 
@@ -384,11 +421,16 @@ fn a_picture_is_saved_as_a_new_file_only() {
     let at = |name: &str| folder.path().join(name);
     test_files::write_codes(&at("codes.tif"), 300, 200);
     test_files::write_as(&at("codes.tif"), "PNG", &[], &at("map.png"));
-    let mut window = open_to_edit(&at("map.png"));
+    let mut window = open(&[&at("map.png"), &at("codes.tif")]);
+    edit(&mut window, "map");
     choose(&mut window, "Change:", "Everything");
     write_in(&mut window, "Value:", "9");
     press(&mut window, "Change the pixels");
     window.get_by_label_contains("Only GeoTIFF files can be changed.");
+    // Another layer has no edits to lose.
+    click(&mut window, "More for codes");
+    click(&mut window, "Remove from the map");
+    assert_eq!(layers(&mut window), ["map"]);
     assert!(is_marked(&window) && !is_enabled(&window, "Save"));
     click(&mut window, "More for map");
     click(&mut window, "Remove from the map");
@@ -443,19 +485,35 @@ fn the_same_file_in_two_layers_is_edited_in_one_and_shown_anew_in_the_other() {
     let lower = layer(&mut window, 1);
     app(&mut window).map.layer_mut(lower).unwrap().name = "lower".into();
     window.step();
+    // The panel looks at the file for this one first.
+    edit(&mut window, "lower");
     edit(&mut window, "map");
     let pixel = change_pixel(&mut window, "5");
+    press(&mut window, "Undo");
+    // An edit that can be made again counts too.
     edit(&mut window, "lower");
     window.get_by_label_contains("The layer map shows the same file and has edits.");
     edit(&mut window, "map");
+    press(&mut window, "Redo");
     press(&mut window, "Save");
     assert_eq!(held(&path, pixel), 5.0);
     click_pixel(&mut window, 0.0, 0.0);
     assert_eq!(window.query_all_by_label("5").count(), 2);
+
+    write_in(&mut window, "Correct it:", "32632");
+    press(&mut window, "Change what it says");
+    press(&mut window, "Save");
+    let described = "300 x 200 pixels, 1 band, WGS 84 / UTM zone 32N";
+    assert_eq!(window.query_all_by_label(described).count(), 2);
     for layer in [0, 1] {
         let layer = layer_problem(&mut window, layer);
         assert_eq!(layer, None);
     }
+    // Alone, the other layer can be edited, and the panel knows what the file says now.
+    click(&mut window, "More for map");
+    click(&mut window, "Remove from the map");
+    edit(&mut window, "lower");
+    window.get_by_label("WGS 84 / UTM zone 32N (EPSG:32632)");
 }
 
 fn layer_problem(window: &mut Window, place: usize) -> Option<String> {
@@ -472,7 +530,12 @@ fn removing_or_reloading_a_layer_asks_before_edits_are_lost() {
     click(&mut window, "More for map");
     click(&mut window, "Remove from the map");
     window.get_by_label(text);
+    // The keys do nothing behind the question.
+    window.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    window.run_steps(2);
+    wait(&mut window, "nothing", is_quiet);
     click(&mut window, "Cancel");
+    assert!(is_marked(&window));
     assert!(window.query_by_label(text).is_none());
     assert_eq!(layers(&mut window), ["map"]);
 
@@ -499,6 +562,7 @@ fn edits_that_cannot_be_saved_keep_their_layer() {
     let mut window = open_to_edit(&path);
     change_pixel(&mut window, "5");
     let opened = fs::File::options().write(true).open(&path).unwrap();
+    let modified = opened.metadata().unwrap().modified().unwrap();
     opened
         .set_modified(SystemTime::now() + Duration::from_secs(60))
         .unwrap();
@@ -511,6 +575,59 @@ fn edits_that_cannot_be_saved_keep_their_layer() {
     assert!(is_marked(&window));
     // The panel opens to say why.
     window.get_by_label_contains("another program has changed the file");
+    // Saved later, the layer stays.
+    let opened = fs::File::options().write(true).open(&path).unwrap();
+    opened.set_modified(modified).unwrap();
+    drop(opened);
+    press(&mut window, "Save");
+    assert!(!is_marked(&window));
+    assert_eq!(layers(&mut window), ["map"]);
+}
+
+#[test]
+fn the_band_that_says_how_opaque_pixels_are_changes_with_the_others() {
+    let (_folder, path) =
+        file(|path| test_files::write_half_hidden(path, test_files::Hiding::Opacity));
+    let mut window = open_to_edit(&path);
+    // One field, for the one band of values.
+    choose(&mut window, "Change:", "Everything");
+    write_in(&mut window, "Value:", "7");
+    press(&mut window, "Change the pixels");
+    press(&mut window, "Save");
+    // A pixel that gets a value can be seen, also where it was hidden.
+    let raster = geotiffy_core::Raster::open(&path).unwrap();
+    let info = raster.info();
+    let whole = geotiffy_core::Window {
+        x: 0,
+        y: 0,
+        width: info.width,
+        height: info.height,
+    };
+    let (width, height) = (info.width, info.height);
+    let values = raster.read(1, whole, width, height).unwrap();
+    let opacity = raster.read(2, whole, width, height).unwrap();
+    assert!(values.iter().all(|value| *value == 7.0));
+    assert!(opacity[0] > 0.0 && opacity.iter().all(|value| *value == opacity[0]));
+}
+
+#[test]
+fn the_panel_says_before_saving_what_a_file_loses_by_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = |name: &str| folder.path().join(name);
+    test_files::write_codes(&at("codes.tif"), 300, 200);
+    let lossy = "The file is a JPEG inside: when it is saved, a little detail is lost close to changed pixels.";
+    let layout = "When it is saved, it is not cloud-optimized any more. Export makes one that is.";
+    for (compression, notes) in [("DEFLATE", [false, false]), ("JPEG", [true, true])] {
+        let path = at(&format!("{compression}.tif"));
+        let options = [format!("COMPRESS={compression}")];
+        let options: Vec<&str> = options.iter().map(String::as_str).collect();
+        test_files::write_as(&at("codes.tif"), "COG", &options, &path);
+        let mut window = open(&[&path]);
+        edit(&mut window, compression);
+        let shown = [lossy, layout].map(|note| window.query_by_label(note).is_some());
+        assert_eq!(shown, notes, "{compression}");
+        drop(window);
+    }
 }
 
 /// Asks the window to close, as the system does. Returns the commands that it gives in that frame.
@@ -541,6 +658,8 @@ fn closing_the_window_asks_before_edits_are_lost() {
     edit(&mut window, "one");
     let pixel = change_pixel(&mut window, "5");
     edit(&mut window, "two");
+    // Each layer has values of its own.
+    window.get_by_label("Type the new value.");
     change_pixel(&mut window, "6");
     assert!(ask_to_close(&mut window).contains(&CancelClose));
     window.run_steps(3);
@@ -611,6 +730,69 @@ fn closing_while_edits_are_made_or_saved_leaves_nothing_behind() {
 }
 
 #[test]
+fn closing_while_a_new_file_is_chosen_does_not_wait_for_the_choice() {
+    let (_folder, path) = file(|path| test_files::write(path, "ZSTD"));
+    let mut window = open_to_edit(&path);
+    change_pixel(&mut window, "5");
+    let (answer, asked) = std::sync::mpsc::channel::<()>();
+    let (context, map) = (window.ctx.clone(), layer(&mut window, 0));
+    app(&mut window).save_edits_as(map, &context, move || {
+        let _ = asked.recv_timeout(Duration::from_secs(60));
+        Ok(None)
+    });
+    window.run_steps(2);
+    let start = Instant::now();
+    app(&mut window).close();
+    assert!(start.elapsed() < Duration::from_secs(5));
+    drop(answer);
+}
+
+#[test]
+fn overviews_kept_elsewhere_are_used_and_made_anew_only_for_a_saved_file() {
+    let (folder, path) = file(test_files::write_survey);
+    // A folder of that name keeps them from lying beside the file, when they are to replace what is there.
+    let in_the_way = folder.path().join("map.tif.ovr");
+    fs::create_dir(&in_the_way).unwrap();
+    let mut window = open(&[&path]);
+    let map = layer(&mut window, 0);
+    app(&mut window).to_build.push_back((map, true));
+    wait(&mut window, "the overviews", is_quiet);
+    fs::remove_dir(&in_the_way).unwrap();
+    let is_temporary = matches!(
+        app(&mut window).shown[&map].overviews,
+        Overviews::Temporary(_)
+    );
+    let opened = |window: &mut Window| app(window).shown[&map].file.open_to_draw().unwrap();
+    assert!(is_temporary && opened(&mut window).info().bands[0].overviews > 0);
+    edit(&mut window, "map");
+    choose(&mut window, "Change:", "Everything");
+    write_in(&mut window, "Value:", "5");
+    press(&mut window, "Change the pixels");
+    click(&mut window, "More for map");
+    click(&mut window, "Reload");
+    click(&mut window, "Reload without saving");
+    // They are still those of the file.
+    assert!(app(&mut window).to_build.is_empty() && app(&mut window).building.is_none());
+    wait(&mut window, "the file", is_quiet);
+
+    wait(&mut window, "the file to be looked at", is_quiet);
+    press(&mut window, "Change the pixels");
+    press(&mut window, "Save");
+    click(&mut window, "More for map");
+    press(&mut window, "Reload");
+    let raster = opened(&mut window);
+    let info = raster.info();
+    let whole = geotiffy_core::Window {
+        x: 0,
+        y: 0,
+        width: info.width,
+        height: info.height,
+    };
+    let small = raster.read(1, whole, 4, 4).unwrap();
+    assert!(small.iter().all(|value| *value == 5.0), "{small:?}");
+}
+
+#[test]
 fn overviews_are_not_built_while_a_file_is_edited_nor_the_other_way_round() {
     let (folder, path) = file(test_files::write_survey);
     let mut window = window();
@@ -664,6 +846,13 @@ fn drawing_for_an_edit_ends_other_tools_and_ends_with_the_panel() {
     write_in(&mut window, "Value:", "3");
     press(&mut window, "Change the pixels");
     window.get_by_label_contains("pixels set to 3.");
+    choose(&mut window, "Change:", "A drawn outline");
+    for (x, y) in [(-20.0, -20.0), (20.0, 20.0), (20.0, -20.0), (-20.0, 20.0)] {
+        click_map(&mut window, x, y);
+    }
+    window.key_press(Key::Enter);
+    window.run_steps(2);
+    window.get_by_label("The outline crosses itself.");
     click(&mut window, "Draw again");
     click(&mut window, "Close the panel Edit");
     click_map(&mut window, 0.0, 0.0);

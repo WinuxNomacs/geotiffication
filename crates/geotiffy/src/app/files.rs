@@ -195,4 +195,17 @@ mod tests {
         file.gate().unless_shut(|| is_done = true);
         assert!(is_done && file.gate().shut(|| true).is_some());
     }
+
+    #[test]
+    fn two_names_of_one_file_are_the_same_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("map.tif");
+        std::fs::write(&path, "").unwrap();
+        std::fs::create_dir(folder.path().join("below")).unwrap();
+        let other = folder.path().join("below").join("..").join("map.tif");
+        let file = LayerFile::new(path);
+        assert!(file.is_same_file(&LayerFile::new(other)));
+        let third = LayerFile::new(folder.path().join("other.tif"));
+        assert!(!file.is_same_file(&third));
+    }
 }

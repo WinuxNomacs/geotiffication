@@ -8,21 +8,13 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Up next**
 
-1. Editing with undo ([plan](#editing-with-undo)): part 1 of three is done
+1. Editing with undo ([plan](#editing-with-undo)): parts 1 and 2 of three are done
 
 **In progress** (2026-12-14, kept current at every step)
 
 - [x] Planned with the user, and the way to save and to show edits tried on a large compressed file
 - [x] Part 1: edits, undo and saving in the engine, the description of a file, and the command `edit`
-- [ ] Part 2: the panel "Edit", with values set inside outlines, undo, saving and unsaved changes (branch `phase-editing-window`)
-  - [x] One way for the map and every tool to open the file of a layer, which unsaved edits can be part of
-  - [x] The panel: pixels, undo and redo
-  - [x] What the file says about itself
-  - [x] Saving, and the questions about unsaved edits
-  - [x] README, the skill `check-window`, the real window on Windows
-  - [x] The tests and the real window on Linux: 549 tests pass, the window opens
-  - [ ] Deliberate mistakes, each noticed by a test: 43 of 79 went unnoticed at first; tests added, being tried again
-  - [ ] Time and memory on a large file, results
+- [x] Part 2: the panel "Edit", with values set inside outlines, undo, saving and unsaved changes
 - [ ] Review of all tests, asked by the user on 2026-12-14 before part 3: is each one useful and does it check what its name
   says, and can the run and its waiting be shorter ([details](#review-of-the-tests))
 - [ ] Part 3: filling, raising, smoothing and the brush
@@ -45,6 +37,9 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Done**
 
+- Editing with undo, part 2 (2026-12-14): the panel "Edit", one way for the map and every tool to open the file of a layer with
+  its unsaved edits, and the questions before edits are lost. Code in `crates/geotiffy/src/app` (`files.rs`, `editing.rs`,
+  `editing/`), tests in `crates/geotiffy/src/app/tests/editing.rs` and beside the code, results [below](#results-of-editing-part-2).
 - Editing with undo, part 1 (2026-12-14): the engine for edits, undo and saving, what a file says about itself, and the command `edit`.
   Code in `crates/core/src` (`edit.rs`, `pieces.rs`, `repaint.rs`, `shrink.rs`, `overlay.rs`, `saving.rs`, `description.rs`,
   `new_file.rs`) and `crates/geotiffy/src/edit.rs`, tests beside them, in `crates/core/tests/editing` and in
@@ -293,6 +288,30 @@ performance improvements to reduce test runtimes and wait times." Done before pa
 - `info` shows names, units, scales and offsets of bands, and with `--json` the metadata.
 - The program is 70.1 MB on Windows (0.8 MB more) and 72.9 MB on Linux, where all tests pass too.
 - Put wrong on purpose in 49 places, the code passed the tests in 10 at first. The tests notice all of them now.
+
+### Results of editing, part 2
+
+2026-12-14:
+
+- The real window on Windows: `check-window` has a script, `edit.ps1`, that gives a pixel a value, takes the data out of a drawn
+  outline, undoes and redoes it, saves with the old file kept and closes with an edit that is not saved, which asks. Only the edited
+  pixels differ from the original afterwards (compared with rasterio), and the old file is the same to the byte. On Linux the window
+  opens and shows the file as on Windows; the panel there is checked by the tests.
+- Time and memory: the panel calls the engine measured in part 1, in a thread of its own, so the window stays responsive. The tests
+  edit and save all 67 million pixels of a synthetic survey in the window.
+- Saving waits until nothing else reads the file (an export, the map's own threads, which are told to let go), since Windows does not
+  replace a file that is open. Closing the window waits for an edit or a save that is under way, but not for a file dialog.
+- 554 tests pass on Windows, 549 of them also in the Linux container before the last 5 were added. The program is 70.3 MB on Windows and
+  73.1 MB on Linux.
+- Put wrong on purpose in 79 places, the code passed the tests in 42 at first; new tests and checks notice 27 of them now. Of the 15
+  left, these change nothing that a test can see: the gate waking readers by a signal rather than by polling, forgetting the edits
+  of another layer (only one layer of a file can have any), using a view after saving when the file alone would do, the text of a
+  question that has no layers left. These need injected faults or exact timing to show: a failure while showing an edit after it
+  was made, the file being opened by a reader in the moment between waiting and replacing it, a save that fails after the file was
+  let go (the other layers are then read anew), a stop while the file dialog is open, a step that is stopped by the user, a step under
+  way that counts as an edit for the other layers of its file, and stopping the step of a layer that is removed. Some small parts of the panel are not checked: the checkbox for pixels with the old
+  nodata value staying as it was when the file changes, "Change what it says" while a step runs, and "Save the edits" in the
+  question when only some of the layers can be saved.
 
 ## Done: analysis
 
