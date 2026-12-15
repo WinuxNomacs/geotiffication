@@ -6,6 +6,7 @@ use test_files::tile_server::{Reply, TileServer, tile_png};
 use super::super::basemaps::mercator;
 use super::super::settings::Settings;
 use super::*;
+use eframe::egui::Shape;
 
 /// Has the listed services get their tiles from the server.
 fn serve(window: &mut Window, server: &TileServer) {
@@ -402,4 +403,36 @@ fn a_project_is_named_after_its_lowest_raster_and_not_after_a_basemap() {
     let layer = state.map.add("OpenStreetMap", data);
     state.map.move_to(layer, 1);
     assert_eq!(state.suggested_project_name(), "map");
+}
+
+#[test]
+fn a_basemap_is_drawn_at_its_place_between_the_rasters() {
+    let (_folder, path) = file(|path| test_files::write(path, "ZSTD"));
+    let server = TileServer::of_tiles();
+    let mut window = open(&[&path]);
+    serve(&mut window, &server);
+    add(&mut window, "OpenStreetMap");
+    // For each picture on the map, from the bottom up, whether it is a basemap.
+    let drawn = |window: &mut Window| {
+        window.run_steps(3);
+        let clip = app(window).canvas;
+        let shapes = window.output().shapes.iter();
+        let mut kinds: Vec<bool> = shapes
+            .filter(|it| it.clip_rect == clip)
+            .filter_map(|it| match &it.shape {
+                Shape::Vec(shapes) => {
+                    (shapes.iter().any(|it| matches!(it, Shape::Mesh(_)))).then_some(true)
+                }
+                Shape::Mesh(_) => Some(false),
+                Shape::Rect(rect) => rect.brush.is_some().then_some(false),
+                _ => None,
+            })
+            .collect();
+        kinds.dedup();
+        kinds
+    };
+    assert_eq!(drawn(&mut window), [true, false]);
+    click(&mut window, "More for OpenStreetMap");
+    click(&mut window, "Move up");
+    assert_eq!(drawn(&mut window), [false, true]);
 }
