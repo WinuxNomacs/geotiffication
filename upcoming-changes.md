@@ -17,7 +17,8 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 - [x] Part 2: the panel "Edit", with values set inside outlines, undo, saving and unsaved changes
 - [x] Review of all tests, asked by the user on 2026-12-14 before part 3: is each one useful and does it check what its name
   says, and can the run and its waiting be shorter ([details](#review-of-the-tests), [results](#results-of-the-review-of-the-tests))
-- [ ] Part 3: filling, raising, smoothing and the brush. Planned with the user (2026-12-14); building the engine next
+- [ ] Part 3: filling, raising, smoothing and the brush. Planned with the user (2026-12-14). Done: the engine (`retouch.rs`, `Spot::Stroke`) and the command `edit`, tested.
+  Next: time and memory on a large file, then the panel and the brush
 
 **Then, up to the first release**
 
