@@ -10,7 +10,9 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use eframe::egui::{self, Ui};
-use geotiffy_core::{Change, Crs, Cut, Edit, Editing, LayerId, RasterInfo, Saving, Spot};
+use geotiffy_core::{
+    Change, Crs, Cut, Edit, Editing, LayerId, RasterInfo, SMOOTHEST, Saving, Spot,
+};
 
 use super::jobs::Opened;
 use super::layers::{Action, PolygonsFor, note, warning};
@@ -30,15 +32,17 @@ enum Where {
     Rectangle,
     Outline,
     Polygons,
+    Brush,
     Everything,
 }
 
 impl Where {
-    const ALL: [Where; 5] = [
+    const ALL: [Where; 6] = [
         Where::Pixel,
         Where::Rectangle,
         Where::Outline,
         Where::Polygons,
+        Where::Brush,
         Where::Everything,
     ];
 
@@ -48,6 +52,7 @@ impl Where {
             Where::Rectangle => "A drawn rectangle",
             Where::Outline => "A drawn outline",
             Where::Polygons => "The polygons of a file",
+            Where::Brush => "A brush",
             Where::Everything => "Everything",
         }
     }
@@ -57,6 +62,83 @@ impl Where {
             Where::Rectangle => Some(Kind::Rectangle),
             Where::Outline => Some(Kind::Area),
             _ => None,
+        }
+    }
+}
+
+/// What the chosen pixels become.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum How {
+    Value,
+    NoData,
+    Fill,
+    Raise,
+    Multiply,
+    Smooth,
+}
+
+impl How {
+    const ALL: [How; 6] = [
+        How::Value,
+        How::NoData,
+        How::Fill,
+        How::Raise,
+        How::Multiply,
+        How::Smooth,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            How::Value => "Set to a value",
+            How::NoData => "Set to no data",
+            How::Fill => "Filled from around them",
+            How::Raise => "Raised or lowered",
+            How::Multiply => "Multiplied",
+            How::Smooth => "Smoothed",
+        }
+    }
+
+    /// The label of the number that each band gets, and what it means.
+    fn number(self) -> Option<(&'static str, &'static str)> {
+        match self {
+            How::Value => Some((
+                "Value:",
+                "As a click on the map shows it, with the scale and the offset of the band",
+            )),
+            How::Raise => Some((
+                "Add:",
+                "Added to what a click on the map shows. Below 0 lowers the pixels",
+            )),
+            How::Multiply => Some((
+                "Multiply by:",
+                "What a click on the map shows is multiplied by it",
+            )),
+            How::NoData | How::Fill | How::Smooth => None,
+        }
+    }
+}
+
+/// What a stroke on the map changes, when the brush is chosen and can paint.
+#[derive(Clone)]
+pub struct Brush {
+    pub layer: LayerId,
+    /// In pixels of the layer's file.
+    pub radius: f64,
+    bands: Vec<usize>,
+    change: Change,
+}
+
+impl Brush {
+    /// The edit of a stroke along `line`, in the coordinates of the map.
+    pub fn edit(&self, line: Vec<(f64, f64)>, map: Option<Crs>) -> Edit {
+        Edit {
+            spot: Spot::Stroke {
+                line,
+                crs: map,
+                radius: self.radius,
+            },
+            bands: self.bands.clone(),
+            change: self.change.clone(),
         }
     }
 }
@@ -113,9 +195,23 @@ pub struct Editor {
     polygons: Option<Polygons>,
     /// The layer that the values are for.
     layer: Option<LayerId>,
-    has_no_data: bool,
-    /// For each band whether it changes, and to what.
+    how: How,
+    /// For each band whether it changes, and the number it gets.
     values: Vec<(bool, String)>,
+    /// For filling: whether only pixels without data change, and how far data may lie.
+    only_gaps: bool,
+    distance: String,
+    /// Of smoothing, in pixels.
+    radius: usize,
+    /// The width of the brush, in pixels of the file.
+    size: f64,
+    brush: Option<Brush>,
+    /// What the brush is painting, in the coordinates of the map.
+    pub stroke: Vec<(f64, f64)>,
+    /// Strokes whose edits are not shown yet.
+    pub painted: Vec<Vec<(f64, f64)>>,
+    /// Steps that wait until the one before them is done, such as strokes painted meanwhile.
+    queued: Vec<(LayerId, Step, Place)>,
     keep_old: bool,
     edits: HashMap<LayerId, Edits>,
 }
@@ -128,8 +224,16 @@ impl Editor {
             drawing: None,
             polygons: None,
             layer: None,
-            has_no_data: false,
+            how: How::Value,
             values: Vec::new(),
+            only_gaps: false,
+            distance: String::new(),
+            radius: 3,
+            size: 10.0,
+            brush: None,
+            stroke: Vec::new(),
+            painted: Vec::new(),
+            queued: Vec::new(),
             keep_old: false,
             edits: HashMap::new(),
         }
@@ -148,16 +252,27 @@ impl Editor {
         self.polygons = Some(polygons);
     }
 
-    /// Whether clicks on the map belong to the drawing.
+    /// Whether clicks on the map belong to the drawing, or to the brush.
     pub fn is_drawing(&self) -> bool {
         (self.drawing.as_ref()).is_some_and(|drawing| !drawing.is_finished())
+            || self.place == Where::Brush
     }
 
-    /// Another tool is used on the map, or the panel is closed.
+    /// Another tool is used on the map, or the panel is closed. The brush is put down too.
     pub fn stop_drawing(&mut self) {
-        if self.is_drawing() {
+        if (self.drawing.as_ref()).is_some_and(|drawing| !drawing.is_finished()) {
             self.drawing = None;
         }
+        if self.place == Where::Brush {
+            self.place = Where::Pixel;
+            (self.brush, self.stroke) = (None, Vec::new());
+            self.painted.clear();
+        }
+    }
+
+    /// What a stroke on the map would change, if the brush is chosen in the panel and can paint.
+    pub fn brush(&self) -> Option<&Brush> {
+        self.brush.as_ref().filter(|_| self.place == Where::Brush)
     }
 
     /// Nothing is known about the layer yet, not even that it cannot be edited.
@@ -207,7 +322,7 @@ impl Editor {
 
     #[cfg(test)]
     pub fn is_idle(&self) -> bool {
-        (self.edits.values()).all(|edits| edits.working.is_none())
+        self.queued.is_empty() && (self.edits.values()).all(|edits| edits.working.is_none())
     }
 
     pub fn saving_step(&self) -> Step {
@@ -243,9 +358,13 @@ impl Editor {
         }
     }
 
-    /// Takes a step, unless another one is being taken.
+    /// Takes a step, unless another one is being taken. A change then waits until that is done.
     pub fn start(&mut self, context: &egui::Context, layer: LayerId, step: Step, place: Place) {
         let edits = self.edits.entry(layer).or_default();
+        if edits.working.is_some() && matches!(step, Step::Change(_)) {
+            self.queued.push((layer, step, place));
+            return;
+        }
         if edits.working.is_some() || edits.editing.is_none() && !matches!(step, Step::Begin) {
             return;
         }
@@ -316,11 +435,27 @@ impl Editor {
             };
             finished.push(result);
         }
+        // Those that waited for these.
+        let queued = std::mem::take(&mut self.queued);
+        for (layer, step, place) in queued {
+            let is_free = (self.edits.get(&layer))
+                .is_some_and(|edits| edits.working.is_none() && edits.editing.is_some());
+            let is_first = !self.queued.iter().any(|(other, ..)| *other == layer);
+            match is_free && is_first {
+                true => self.start(context, layer, step, place),
+                false if self.edits.contains_key(&layer) => self.queued.push((layer, step, place)),
+                false => {}
+            }
+        }
+        if self.edits.values().all(|edits| edits.working.is_none()) {
+            self.painted.clear();
+        }
         finished
     }
 
     /// Stops what is being done, and waits until nothing half-done is left.
     pub fn close(&mut self) {
+        self.queued.clear();
         for edits in self.edits.values() {
             if let Some(working) = &edits.working {
                 working.progress.stop();
@@ -479,16 +614,37 @@ impl Editor {
         }
         ui.strong("Pixels");
         let spot = self.show_spot(ui, clicked, map, actions);
-        let new = match self.has_no_data {
-            true => "No data",
-            false => "A value",
-        };
-        choice(ui, "They get:", new, |ui| {
-            ui.selectable_value(&mut self.has_no_data, false, "A value");
-            ui.selectable_value(&mut self.has_no_data, true, "No data");
+        let before = self.how;
+        choice(ui, "They are:", self.how.name(), |ui| {
+            for how in How::ALL {
+                ui.selectable_value(&mut self.how, how, how.name());
+            }
         });
+        if self.how != before {
+            // A number for one way would mean something else in another.
+            self.values.iter_mut().for_each(|(_, text)| text.clear());
+        }
         self.show_values(ui, raster.info, &bands);
-        let edit = spot.and_then(|spot| Ok((spot, self.change(&bands)?)));
+        self.show_way(ui);
+        let change = self.change(&bands);
+        self.brush = None;
+        if self.place == Where::Brush {
+            match change {
+                Ok((bands, change)) => {
+                    let how = spot.err().unwrap_or_default();
+                    note(ui, how);
+                    self.brush = Some(Brush {
+                        layer,
+                        radius: self.size / 2.0,
+                        bands,
+                        change,
+                    });
+                }
+                Err(missing) => note(ui, missing),
+            }
+            return;
+        }
+        let edit = spot.and_then(|spot| Ok((spot, change?)));
         if let Err(missing) = &edit {
             note(ui, missing);
         }
@@ -506,6 +662,42 @@ impl Editor {
                 };
                 actions.push(Action::Edit(layer, Step::Change(edit)));
             }
+        }
+    }
+
+    /// The settings of filling and smoothing.
+    fn show_way(&mut self, ui: &mut Ui) {
+        match self.how {
+            How::Fill => {
+                let is_everything = self.place == Where::Everything;
+                let mut only_gaps = self.only_gaps || is_everything;
+                let only = egui::Checkbox::new(&mut only_gaps, "Only those without data");
+                ui.add_enabled(!is_everything, only).on_hover_text(
+                    "Leaves the pixels with data as they are. With everything chosen, only gaps can be filled",
+                );
+                if !is_everything {
+                    self.only_gaps = only_gaps;
+                }
+                let empty = match only_gaps {
+                    true => "100 pixels",
+                    false => "far enough to reach their middle",
+                };
+                let hint =
+                    "How far from the pixels the data may lie, from 1 to 1000 pixels of the file";
+                field(ui, "Distance:", &mut self.distance, empty, hint);
+            }
+            How::Smooth => {
+                ui.horizontal(|ui| {
+                    let label = ui.label("Radius:");
+                    let radius = egui::DragValue::new(&mut self.radius)
+                        .range(1..=SMOOTHEST)
+                        .suffix(" pixels");
+                    ui.add(radius).labelled_by(label.id).on_hover_text(
+                        "Each pixel gets the mean of those with data this near, the nearer counting more",
+                    );
+                });
+            }
+            How::Value | How::NoData | How::Raise | How::Multiply => {}
         }
     }
 
@@ -529,6 +721,21 @@ impl Editor {
         }
         match self.place {
             Where::Everything => Ok(Some(Spot::Everywhere)),
+            Where::Brush => {
+                ui.horizontal(|ui| {
+                    let label = ui.label("Size:");
+                    let size = egui::DragValue::new(&mut self.size)
+                        .range(1.0..=1000.0)
+                        .speed(0.5)
+                        .suffix(" pixels");
+                    ui.add(size).labelled_by(label.id).on_hover_text(
+                        "How wide the brush is, in pixels of the file. A brush of 1 paints the pixels that it passes through",
+                    );
+                });
+                Err(
+                    "Drag on the map to paint, or click. Each stroke is one edit. The right or middle button moves the map.",
+                )
+            }
             Where::Pixel => {
                 let (column, row) = clicked.ok_or("Click on a pixel of the layer on the map.")?;
                 note(ui, &format!("Column {column} and row {row}."));
@@ -580,20 +787,21 @@ impl Editor {
         }
     }
 
-    /// What the bands get, and which of them when there are several.
+    /// The numbers that the bands get, and which of them change when there are several.
     fn show_values(&mut self, ui: &mut Ui, info: &RasterInfo, bands: &[usize]) {
-        let hint = "As a click on the map shows it, with the scale and the offset of the band";
+        let number = self.how.number();
         if bands.len() == 1 {
-            if !self.has_no_data {
-                field(ui, "Value:", &mut self.values[0].1, "", hint);
+            if let Some((label, hint)) = number {
+                field(ui, label, &mut self.values[0].1, "", hint);
             }
             return;
         }
+        let hint = number.map_or("", |(_, hint)| hint);
         for (&band, (is_changed, value)) in bands.iter().zip(&mut self.values) {
             ui.horizontal(|ui| {
                 let text = format!("Change {}", band_name(info, band));
                 ui.checkbox(is_changed, text);
-                if !self.has_no_data && *is_changed {
+                if number.is_some() && *is_changed {
                     let edit = egui::TextEdit::singleline(value).desired_width(f32::INFINITY);
                     let edit = ui.add(edit).on_hover_text(hint);
                     name_field(&edit, &format!("Value of band {band}"), value);
@@ -612,16 +820,47 @@ impl Editor {
             return Err("Choose at least one band.");
         }
         let numbers: Vec<usize> = changed.iter().map(|(band, _)| *band).collect();
-        if self.has_no_data {
-            return Ok((numbers, Change::NoData));
-        }
-        if changed.iter().any(|(_, text)| text.is_empty()) {
-            return Err("Type the new value.");
-        }
-        let values = changed.iter().map(|(_, text)| text.parse().ok());
-        let values: Option<Vec<f64>> = values.collect();
-        let values = values.ok_or("The new value has to be a number.")?;
-        Ok((numbers, Change::Values(values)))
+        let change = match self.how {
+            How::NoData => Change::NoData,
+            How::Smooth => Change::Smooth {
+                radius: self.radius,
+            },
+            How::Fill => {
+                let distance = match self.distance.trim() {
+                    "" => None,
+                    text => Some(
+                        (text.parse().ok())
+                            .ok_or("The distance has to be a whole number of pixels.")?,
+                    ),
+                };
+                Change::Fill {
+                    distance,
+                    only_gaps: self.only_gaps,
+                }
+            }
+            How::Value | How::Raise | How::Multiply => {
+                if changed.iter().any(|(_, text)| text.is_empty()) {
+                    return Err(match self.how {
+                        How::Value => "Type the new value.",
+                        How::Raise => "Type what to add.",
+                        _ => "Type what to multiply by.",
+                    });
+                }
+                let values = changed.iter().map(|(_, text)| text.parse().ok());
+                let values: Option<Vec<f64>> = values.collect();
+                let values = values.ok_or(match self.how {
+                    How::Value => "The new value has to be a number.",
+                    How::Raise => "What to add has to be a number.",
+                    _ => "What to multiply by has to be a number.",
+                })?;
+                match self.how {
+                    How::Value => Change::Values(values),
+                    How::Raise => Change::Add(values),
+                    _ => Change::Multiply(values),
+                }
+            }
+        };
+        Ok((numbers, change))
     }
 }
 
