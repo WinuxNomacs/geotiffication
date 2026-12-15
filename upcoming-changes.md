@@ -17,7 +17,7 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 - [x] Part 2: the panel "Edit", with values set inside outlines, undo, saving and unsaved changes
 - [x] Review of all tests, asked by the user on 2026-12-14 before part 3: is each one useful and does it check what its name
   says, and can the run and its waiting be shorter ([details](#review-of-the-tests), [results](#results-of-the-review-of-the-tests))
-- [ ] Part 3: filling, raising, smoothing and the brush
+- [ ] Part 3: filling, raising, smoothing and the brush. Planning: design written below, three questions asked (2026-12-14)
 
 **Then, up to the first release**
 
@@ -220,10 +220,35 @@ original.
 2. The window: the panel, outlines and polygons, undo and redo, saving, and the questions about unsaved changes.
 3. More edits, also in the command: filling (with `gaps.rs`), raising and lowering, smoothing. The brush, in the window only.
 
+**Part 3, proposed on 2026-12-14** (open questions in [Open decisions](#open-decisions)):
+
+- **The panel "Edit", section "Pixels":** "They get" becomes "Change them", with: a value, no data, filled from around them,
+  raised or lowered (a number added), multiplied, smoothed. "Change" (which pixels) gets "A brush".
+- **Fill** uses `gaps.rs`, as the command `fill` does: the mean of the nearest data in each of four quarters, the nearer counting more;
+  classes and palettes take the nearest value. The data comes from outside the chosen pixels, read with a margin, so the result does
+  not depend on where pieces begin. The distance is found by itself (far enough to reach the middle of the chosen pixels, at most
+  1,000), or typed. Pixels with no data near enough stay as they were, and the panel says how many.
+- **Raise, lower, multiply** work on the values a click shows (scale and offset counted in). Pixels without data stay so. Whole numbers
+  are rounded. A result that lands on the nodata value gets the nearest value beside it, as overviews do, and the panel says so.
+- **Smooth:** a weighted mean over a circle of a given radius in pixels (1 to 50), the weights a bell curve, as a blur in an image
+  editor. Pixels without data neither change nor count. Pixels outside the chosen ones count but stay. Classes and palettes are refused:
+  their values cannot be mixed (sieve is for them).
+- **The brush:** a circle on the map that follows the pointer. Dragging paints; on release the stroke is one edit and one step of undo,
+  with whatever "Change them" says. While the brush is chosen, dragging no longer moves the map (the right or middle button does). In the
+  engine the stroke is a new `Spot::Stroke` (a line in pixels of the file and a radius), so pixels are chosen exactly, without buffering
+  polygons (GDAL here has no GEOS).
+- **The command `edit`:** `--fill [--distance N] [--only-gaps]`, `--add X`, `--multiply K`, `--smooth RADIUS`, each with
+  `--polygons`, `--area`, `--pixel`, `--everywhere` and `--bands`, and one of them with `--value` and `--no-data` at a time.
+- **References in the tests:** `GDALFillNodata` without smoothing for fill (as for the command `fill`), numpy for raise, multiply and
+  smooth, and the same pixels through the engine and through a saved file.
+
 **What can go wrong (each gets a test that makes it happen):**
 
 | What | What happens |
 |---|---|
+| Fill finds no data near enough, or smoothing meets only gaps | An error that says so, and nothing changes |
+| A filled or smoothed area is very large (all of a 20,000 x 20,000 file) | Pieces with their margin, progress, stop; memory bounded. Time measured and recorded |
+| A brush stroke leaves the file, or is a single click | Only pixels in the file change; a click paints one circle |
 | Saving fails halfway, the disk is full, or it is stopped | The original is as it was, and the edits are still there |
 | Another program has the file open, or the folder cannot be written | An error that says so. The edits stay, and "Save as" is offered |
 | Another program changed the file since it was opened | "Save" is refused with the reason, and "Save as" is offered |
@@ -1192,6 +1217,8 @@ QGIS is GPL-2.0 and this program is MIT or Apache-2.0: follow its behaviour, but
 
 ## Open decisions
 
+- Editing, part 3 (asked 2026-12-14): what "fill from around" changes in the chosen pixels (all of them, or only those without data);
+  what raising or multiplying does with results the kind of number cannot hold; the unit of the brush's size.
 - What a "project" contains, beyond layers, order, styles and view (projects phase).
 - WebP, LZMA and JPEG XL compression, each of which needs one more library (after the first release: JPEG XL and WebP files
   are marked "Later" in the feature list).
