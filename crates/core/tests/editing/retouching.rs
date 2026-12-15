@@ -91,7 +91,8 @@ fn smoothing_what_is_filled_changes_only_that_also_across_pieces() {
     let mut editing = start(&path);
     let mut filled = |smoothing| {
         let asked = Change::Fill {
-            distance: Some(70),
+            // Just far enough, so that the margin for smoothing is needed too.
+            distance: Some(46),
             only_gaps: false,
             smoothing,
         };

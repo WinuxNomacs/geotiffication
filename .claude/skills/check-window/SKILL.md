@@ -51,7 +51,8 @@ empties the map (`new.png`), opens the project again (`project.png`, the hills a
 `edit.ps1` edits a copy of the hills, `edited.tif`, in the panel "Edit" (`edit.png`): it gives one pixel the value 400 (`edit-pixel.png`), takes
 the data out of a drawn triangle, through which the grid shows (`edit-outline.png`), undoes that (`edit-undone.png`) and does it again, paints a
 light line across the hills with the brush while the map stays where it is (`edit-brush.png`), fills a drawn square from around it (`edit-filled.png`,
-whose fill shows a cross of seams, as GDAL's does without smoothing), saves it with the old file
+whose fill shows a cross of seams, as GDAL's does without smoothing), fills it once more with "Smooth what is filled" (`edit-filled-smooth.png`, the
+seams are soft), saves it with the old file
 kept (`edit-saved.png`), undoes it once more and closes the window, which then asks (`edit-question.png`). Expect "True" in all of its lines.
 
 `basemap.ps1` uses the network: it downloads some dozens of real tiles, as the user allowed for this, and keeps them in `$out\cache`, so keep

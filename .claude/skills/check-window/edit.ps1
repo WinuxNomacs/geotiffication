@@ -15,6 +15,7 @@ try {
   [Shot]::Drag($h,500,350,1300,350); Start-Sleep 2; [Shot]::Save($h,"$Out\edit-brush.png")
   Choose 'Change:' 'A drawn rectangle'; Click 450 500; Click 650 700; Choose 'They are:' 'Filled from around them'
   Press 'Change the pixels'; Start-Sleep 2; [Shot]::Save($h,"$Out\edit-filled.png")
+  Press 'Undo'; Start-Sleep 1; Press 'Smooth what is filled'; Press 'Change the pixels'; Start-Sleep 2; [Shot]::Save($h,"$Out\edit-filled-smooth.png")
   "file untouched before saving: $((& $hash) -eq $before)"
   Press 'Keep the old file'; Press 'Save'; Start-Sleep -Seconds 2; [Shot]::Save($h,"$Out\edit-saved.png")
   "file changed by saving: $((& $hash) -ne $before), old file kept: $(Test-Path "$Out\edited.old.tif")"

@@ -22,6 +22,9 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Done**
 
+- Smoothing what is filled (2026-12-15, asked for by the user): "Smooth what is filled" with a radius in the panels "Edit" and "Export", and
+  `--smooth` for `fill` and `edit --fill`. Off unless asked for. Code in `crates/core/src` (`gaps.rs`, `smooth.rs`), results
+  [below](#results-of-smoothing-what-is-filled).
 - Basemap, part 2 (2026-12-15): basemaps in the window, from "Add a basemap" in the "..." menu of the panel "Layers", with the user's own
   services, the credit on the map, and a question before a project connects to a service. Code in `crates/geotiffy/src/app` (`basemaps.rs`,
   `downloads.rs`) and `crates/core/src/basemap.rs`, tests beside the code and in `crates/geotiffy/src/app/tests/basemaps.rs`, results
@@ -649,6 +652,16 @@ performance improvements to reduce test runtimes and wait times." Done before pa
   way that counts as an edit for the other layers of its file, and stopping the step of a layer that is removed. Some small parts of the panel are not checked: the checkbox for pixels with the old
   nodata value staying as it was when the file changes, "Change what it says" while a step runs, and "Save the edits" in the
   question when only some of the layers can be saved.
+
+### Results of smoothing what is filled
+
+- Filling takes the nearest data in each quarter, as GDAL does, which leaves seams in large gaps. The bell curve of the edit "Smoothed" now
+  can follow, on the filled pixels only: those with data count, and stay exactly as measured. The result does not depend on the pieces in which a
+  file is worked on. Classes are refused.
+- The radius begins at 10 pixels. On synthetic ground with a hole of 400 x 400 pixels, the largest step between neighbours was 7.92 m without
+  smoothing, 0.89 m at radius 5, 0.46 m at 10, 0.23 m at 20 and 0.16 m at 50, where the ground itself has 0.68 m. Wider hardly helps, and
+  from about 20 on it moves small fills (40 x 40) away from the true ground.
+- GDAL's own smoothing (passes of 3 x 3 pixels) was not taken: it takes many passes to reach as far, and one radius is easier to choose.
 
 ## Done: analysis
 
@@ -1501,6 +1514,16 @@ QGIS is GPL-2.0 and this program is MIT or Apache-2.0: follow its behaviour, but
 
 ## Open decisions
 
+- geotiffy in a web browser, such as a plugin for WebODM (asked by the user on 2026-12-15, not important now). Looked into, nothing built:
+  - **Not possible today.** egui runs in browsers, but GDAL and PROJ are C++ and need the target `wasm32-unknown-emscripten`, whose support in
+    wasm-bindgen is marked experimental (its guide, 2026-12-15). gdal3.js shows that GDAL itself can run there; its last release, 2.8.1 with GDAL 3.8.4, is
+    of February 2024.
+  - **What would have to change:** files, threads (14 of our source files start some), file dialogs, the download of tiles, and the size: the
+    program is 75 MB. WebODM serves GeoTIFFs only whole, not in parts (`app/api/tasks.py`), so a browser would first download a file that can be
+    several GB, and send it back after an edit.
+  - **For WebODM the better way** is a plugin that runs geotiffy on the server, beside the files, through the Python SDK: WebODM's plugins can bring Python
+    packages, pages and background jobs. The browser then only shows pictures and sends what was drawn. So the SDK should need no window, draw any part
+    of a map to a picture, and make every edit that the window makes.
 - WebP, LZMA and JPEG XL compression, each of which needs one more library (after the first release: JPEG XL and WebP files
   are marked "Later" in the feature list).
 

@@ -657,8 +657,8 @@ fn the_accuracy_of_the_least_exact_conversion_counts() {
 fn smoothing_what_is_filled_leaves_the_data_and_no_seam_between_parts() {
     let (_folder, at) = folder();
     let path = at("large.tif");
-    let (width, height) = (2100, 300);
-    let is_gap = |x: usize, y: usize| (2000..2090).contains(&x) && (100..190).contains(&y);
+    let (width, height) = (2200, 300);
+    let is_gap = |x: usize, y: usize| (2000..2100).contains(&x) && (100..200).contains(&y);
     // Rough ground, so that the nearest pixels differ a lot from one place in the gap to the next.
     let values: Vec<f32> = (0..width * height)
         .map(|index| (index % width, index / width))
@@ -671,9 +671,11 @@ fn smoothing_what_is_filled_leaves_the_data_and_no_seam_between_parts() {
     test_files::give_position(&path);
     test_files::set_nodata(&path, -9999.0);
 
-    let plain = pixels(&fill(&path, 100).unwrap().1, 1);
+    // Just far enough for every pixel: what smoothing needs from beyond the border needs its own data from farther still.
+    let distance = 50;
+    let plain = pixels(&fill(&path, distance).unwrap().1, 1);
     let radius = 6;
-    let (_result_folder, result) = fill_smoothly(&path, 100, Some(radius)).unwrap();
+    let (_result_folder, result) = fill_smoothly(&path, distance, Some(radius)).unwrap();
     let smooth = pixels(&result, 1);
     let sigma = radius as f64 / 2.0;
     let mut roughness = [0.0_f64; 2];

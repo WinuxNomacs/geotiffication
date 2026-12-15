@@ -12,7 +12,7 @@ geotiffy convert map.tif new.tif [--area ...] [--crs ...] [--numbers ...] [--com
 geotiffy edit map.tif new.tif | --in-place [--keep-old] [--value ... | --no-data | --fill | --add ... | --multiply ... | --smooth ...] [--polygons ...] [--nodata ...] ...
 geotiffy merge below.tif above.tif ... new.tif [the options of convert]
 geotiffy stack red.tif green.tif ... new.tif [the options of convert]
-geotiffy fill map.tif new.tif [--distance ...] [the options of convert]
+geotiffy fill map.tif new.tif [--distance ...] [--smooth ...] [the options of convert]
 geotiffy calculate "A - B" surface.tif ground.tif new.tif [the options of convert]
 geotiffy reclassify map.tif new.tif --row FROM,TO,NEW ... | --table FILE [--others ...] [--band N] [the options of convert]
 geotiffy sieve map.tif new.tif --smallest PIXELS [--corners] [--band N] [the options of convert]
@@ -217,7 +217,7 @@ worked out from the old ones:
 
 | Option | The pixels get |
 |---|---|
-| `--fill` | Values from the data around them, as `fill` gives them: the mean of the nearest in each of four quarters, the nearer counting more, or the nearest value for classes and palettes. All the chosen pixels change, so that an object drawn around is gone; `--only-gaps` fills only those without data, and with `--everywhere` that is always so. `--distance` is how far the data may lie, from 1 to 1000 pixels: by default far enough to reach the middle of the chosen pixels, or 100 for gaps. Pixels with no data near enough stay as they were, and the command says how many |
+| `--fill` | Values from the data around them, as `fill` gives them: the mean of the nearest in each of four quarters, the nearer counting more, or the nearest value for classes and palettes. All the chosen pixels change, so that an object drawn around is gone; `--only-gaps` fills only those without data, and with `--everywhere` that is always so. `--distance` is how far the data may lie, from 1 to 1000 pixels: by default far enough to reach the middle of the chosen pixels, or 100 for gaps. Pixels with no data near enough stay as they were, and the command says how many. With `--smooth PIXELS` beside it, what was filled is then smoothed, and nothing else |
 | `--add VALUE` | What they mean plus this, one value for all bands or one for each (`--add=-0.35`, `--add 10,0,0`) |
 | `--multiply FACTOR` | What they mean times this, in the same way |
 | `--smooth PIXELS` | The mean of the pixels with data at most this many pixels away, from 1 to 50, the nearer counting more (a bell curve whose standard deviation is half that). Pixels around those chosen count but stay. Classes and palettes are refused: sieve is for them |
@@ -287,6 +287,10 @@ Files without a position can be stacked when they have the same size.
 Makes a new file in which pixels without data get a value from those around them: the mean of the nearest in each of four
 quarters, the nearer ones counting more. `--distance` is how far away they may lie, in pixels: 100 by default and at most 1000.
 Gaps that are farther from any data stay. Classes and palettes get the nearest value instead.
+
+In a large gap that leaves seams, where one nearest pixel gives way to the next. `--smooth PIXELS`, from 1 to 50, evens them out: each
+filled pixel gets the mean of those at most that many pixels away, the nearer counting more (a bell curve whose standard deviation is half
+that). Pixels that had data count, but stay exactly as they were. 10 is a good start. Classes and palettes cannot be smoothed.
 
 All options of `convert` work here too. The gaps are filled last, in the pixels of the result.
 
