@@ -8,7 +8,7 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Up next**
 
-1. Basemap ([design](#basemap)). Planning: waiting for the user's answers to the open decisions
+1. Basemap ([design](#basemap)). Planned with the user on 2026-12-15; next: part 1, core and command line
 
 **Then, up to the first release**
 
@@ -256,12 +256,19 @@ program is to be measured. The same library can serve the remote files phase lat
 1. **Core and command line:** `basemap.rs`, `web.rs`, `tile_cache.rs`, `LayerData::Basemap`, `picture --basemap`, projects.
 2. **Window:** the menu, the row in "Layers", the credit, tiles drawn by the reader threads as they arrive, the messages.
 
-### Open decisions
+### Decided by the user, 2026-12-15
 
-1. Which services are listed.
-2. Whether a user can type the URL of another service.
-3. What a project remembers of a basemap, and whether opening one connects without asking.
-4. Whether tests may start a server on 127.0.0.1, and checks may download real tiles (the security rules ask first).
+1. **Services listed:** OpenStreetMap, and Sentinel-2 cloudless (the latest year), marked "non-commercial use only" in the list.
+   OpenTopoMap and USGS are not listed; a user can add them by their URL.
+2. **A user's own service:** yes, in this phase. "Add a basemap", "Another service..." asks for a name, a URL with `{z}`, `{x}` and
+   `{y}`, the largest level and the credit. HTTPS or HTTP, nothing else. Kept in the settings.
+3. **Projects** save a basemap like a layer. Opening a project shows a listed service at once when this computer has shown it
+   before, and otherwise asks once: "This project shows a basemap from <service>, which will see the area you view." (My reading
+   for the user's own services: a project names one by its name and its URL without what follows `?`, so a key typed in a URL never
+   goes into a project that is sent to others. A project whose service is not among this computer's shows the layer as not shown,
+   with "Add this service", the URL filled in; nothing connects before the user adds it.)
+4. **Network in checks:** tests may start an HTTP server on 127.0.0.1 only, for caching, 429 replies, timeouts and bad tiles. The
+   real-window checks may download a few dozen real tiles from the listed services, for the synthetic sample's area.
 
 ## Done: projects and settings
 
