@@ -5,6 +5,7 @@ use gdal::spatial_ref::{AxisMappingStrategy, CoordTransform, SpatialRef};
 
 use crate::engine;
 use crate::error::{Error, Result, printable};
+use crate::placed::Area;
 
 /// A coordinate system.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,6 +80,53 @@ impl Crs {
         let mut reference = SpatialRef::from_definition(self.definition()?)?;
         reference.set_axis_mapping_strategy(AxisMappingStrategy::TraditionalGisOrder);
         Ok(reference)
+    }
+}
+
+impl Crs {
+    /// What the system is made for, in its own coordinates: all that lies between the meridians and parallels that its
+    /// definition names. `None` when it names none.
+    pub fn extent(&self) -> Option<Area> {
+        const ACROSS: i32 = 20;
+        let used = self.reference().ok()?.area_of_use()?;
+        let longitudes = [used.west_lon_degree, used.east_lon_degree];
+        let latitudes = [used.south_lat_degree, used.north_lat_degree];
+        // PROJ says -1000 for what it does not know.
+        let is_known = longitudes.iter().all(|it| it.abs() <= 180.0)
+            && latitudes.iter().all(|it| it.abs() <= 90.0);
+        if !is_known {
+            return None;
+        }
+        // One across the 180th meridian begins in the west with a larger number.
+        let east = match used.east_lon_degree < used.west_lon_degree {
+            true => used.east_lon_degree + 360.0,
+            false => used.east_lon_degree,
+        };
+        let between = |from: f64, to: f64, part: i32| {
+            from + (to - from) * f64::from(part) / f64::from(ACROSS)
+        };
+        let points: Vec<_> = (0..=ACROSS)
+            .flat_map(|down| (0..=ACROSS).map(move |across| (across, down)))
+            .map(|(across, down)| {
+                (
+                    between(used.west_lon_degree, east, across),
+                    between(used.south_lat_degree, used.north_lat_degree, down),
+                )
+            })
+            .collect();
+        let degrees = Crs::from_epsg(4326).ok()?;
+        let placed = convert_points(&degrees, self, &points).ok()?;
+        placed
+            .into_iter()
+            .flatten()
+            .map(|(x, y)| Area {
+                west: x,
+                south: y,
+                east: x,
+                north: y,
+            })
+            .reduce(|all, point| all.with(&point))
+            .filter(|all| all.width() > 0.0 && all.height() > 0.0)
     }
 }
 

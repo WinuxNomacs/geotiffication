@@ -62,7 +62,7 @@ mod within;
 mod zones;
 
 pub use accuracy::{Accuracy, MissingGrid, accuracy};
-pub use basemap::{Basemap, FINEST_LEVEL, MOST_TILES, Service, TileNumber, Tiles};
+pub use basemap::{Basemap, Corner, FINEST_LEVEL, MOST_TILES, Piece, Service, TileNumber, Tiles};
 pub use classes::{Class, Classes, MOST_CLASSES, MOST_VALUES, Split, UniqueValue, UniqueValues};
 pub use contours::{Contours, Levels, MOST_LEVELS, preview_contours, write_contours};
 pub use convert::{
