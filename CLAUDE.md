@@ -22,6 +22,7 @@ cargo nextest run
 cargo clippy --all-targets -- -D warnings
 cargo fmt --all --check
 cargo deny check
+uv run --no-editable --project crates/python pytest crates/python    # builds the Python package, and tests it
 ```
 
 The first build of each profile compiles GDAL and PROJ and takes minutes; later ones take seconds. Run it in the background or
@@ -32,6 +33,7 @@ Linux builds and tests run in a container of the oldest supported system, from P
 ```
 docker build -t geotiffy-build:el9 docker/build-el9
 docker run --rm -v "${PWD}:/src:ro" -v geotiffy-cargo-el9:/cache geotiffy-build:el9 cargo nextest run --release --locked
+docker run --rm -v "${PWD}:/src:ro" -v geotiffy-cargo-el9:/cache geotiffy-build:el9 uv run --locked --no-editable --project crates/python pytest crates/python
 ```
 
 After a change to the app, use the `check-window` skill: the tests draw without a real window and miss driver crashes.
@@ -46,6 +48,7 @@ After a change to the app, use the `check-window` skill: the tests draw without 
   crates.io package of that name. To update one, change its version and checksum in `downloads.rs`. `border.rs` changes two grids and
   PROJ's database: after an update of PROJ the build stops once and prints a new checksum for it. After an update of GDAL, check whether it still needs
   `renew_png`, `repair_readers` and `repair_threads` in `build.rs`.
+- `crates/python`: the Python package, with PyO3 and maturin. It only translates between Python and the engine.
 - `crates/test-files`: writes the synthetic GeoTIFFs the tests use.
 - `crates/xtask`: development commands.
 - `cmake/toolchain.cmake`: settings for every C and C++ library, read through `.cargo/config.toml`.

@@ -23,3 +23,6 @@ Thumbs.db
 # Downloaded sources (`cargo xtask fetch`)
 /third_party/
 ignored/
+# The test environment of the Python package
+/crates/python/.venv/
+__pycache__/
