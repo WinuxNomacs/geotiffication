@@ -1,21 +1,19 @@
 //! The layers that the panels can use, with their files.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
-use std::sync::Arc;
 
 use eframe::egui::Ui;
-use geotiffy_core::{Colours, LayerData, LayerId, Map, RasterInfo, Style, TemporaryOverviews};
+use geotiffy_core::{Colours, LayerData, LayerId, Map, RasterInfo, Style};
 
 use super::Shown;
+use super::files::LayerFile;
 use super::styling::{band_name, choice};
 
 /// The file of a layer, as it is now.
 #[derive(Clone)]
 pub struct Source {
     pub layer: LayerId,
-    pub file: PathBuf,
-    pub overviews: Option<Arc<TemporaryOverviews>>,
+    pub file: LayerFile,
     /// Changes when the file is read again.
     pub version: u64,
 }
@@ -147,7 +145,6 @@ pub fn candidates<'a>(map: &'a Map, shown: &HashMap<LayerId, Shown>) -> Vec<Cand
             source: Source {
                 layer: layer.id(),
                 file: shown.file.clone(),
-                overviews: shown.temporary.clone(),
                 version: shown.version.file,
             },
             name: &layer.name,

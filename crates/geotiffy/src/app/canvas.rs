@@ -9,7 +9,7 @@ use geotiffy_core::LayerId;
 use super::measuring::{Kind, Measuring};
 use super::tiles::{Division, Seen};
 use super::view::View;
-use super::{ANALYSE, App, EXPORT, background, measuring};
+use super::{ANALYSE, App, EDIT, EXPORT, background, measuring};
 
 impl App {
     pub(super) fn show_map(&mut self, ui: &mut Ui, frame: Option<&eframe::Frame>) {
@@ -79,13 +79,17 @@ impl App {
         let drawn = match self.analysing.is_drawing() {
             true => Some(self.analysing.drawing()),
             false => {
-                let makings = [
-                    (EXPORT, &mut self.exporting.making),
-                    (ANALYSE, &mut self.analysing.computing.making),
+                let drawings = [
+                    (EXPORT, &mut self.exporting.making.drawing),
+                    (ANALYSE, &mut self.analysing.computing.making.drawing),
+                    (EDIT, &mut self.editing.drawing),
                 ];
-                (makings.into_iter())
-                    .find(|(panel, making)| self.panels_open[*panel] && making.is_drawing())
-                    .map(|(_, making)| &mut making.drawing)
+                let is_going_on = |drawing: &Option<Measuring>| {
+                    (drawing.as_ref()).is_some_and(|drawing| !drawing.is_finished())
+                };
+                (drawings.into_iter())
+                    .find(|(panel, drawing)| self.panels_open[*panel] && is_going_on(drawing))
+                    .map(|(_, drawing)| drawing)
             }
         };
         if let Some(drawn) = drawn
@@ -127,6 +131,7 @@ impl App {
                 self.panels_open[EXPORT],
             ),
             (self.analysing.area(), self.panels_open[ANALYSE]),
+            (self.editing.drawing.as_ref(), self.panels_open[EDIT]),
             (self.analysing.drawn(), self.is_analysing()),
         ] {
             if let (Some(drawing), Some(ruler), true) = (drawing, ruler, is_open) {
@@ -314,8 +319,7 @@ impl App {
                 .on_hover_text(hint);
             if button.clicked() {
                 self.measuring = (!is_chosen).then(|| Measuring::new(kind));
-                self.exporting.making.stop_drawing();
-                self.analysing.stop_drawing();
+                self.stop_drawing_but(None);
             }
         }
         ui.separator();
@@ -329,6 +333,7 @@ impl App {
             || self.saving.as_ref().is_some_and(is_writing)
             || self.exporting.making.writing.is_some()
             || self.analysing.computing.making.writing.is_some()
+            || self.editing.is_saving()
         {
             ui.spinner();
         }

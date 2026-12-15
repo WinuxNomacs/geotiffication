@@ -3,7 +3,9 @@ mod background;
 mod canvas;
 mod chart;
 mod computing;
+mod editing;
 mod exporting;
+mod files;
 mod identify;
 mod jobs;
 mod layers;
@@ -33,11 +35,13 @@ use std::time::Duration;
 use eframe::egui::{self, Key, Rect, Ui};
 use geotiffy_core::{
     Area, Channel, Crs, LayerData, LayerId, Map, RasterLayer, Reclassification, Row, Ruler,
-    STYLE_SUFFIX, Style, Table, TemporaryOverviews, Within,
+    STYLE_SUFFIX, Style, Table, Within,
 };
 
 use analysing::Analysing;
+use editing::Editor;
 use exporting::Exporting;
+use files::LayerFile;
 use identify::{Asked, Identified};
 use jobs::{Build, Built, Job, Opened, Position, Progress};
 use layers::{Action, CrsChoice, PolygonsFor};
@@ -119,6 +123,13 @@ struct App {
     styling: Styling,
     exporting: Exporting,
     analysing: Analysing,
+    editing: Editor,
+    /// What the user is asked about, since it would lose edits that are not saved.
+    question: Option<Leaving>,
+    /// What to do once they are saved.
+    after_saving: Option<Leaving>,
+    /// The user has said that the window may close.
+    may_close: bool,
     /// The panel to take polygons for.
     choosing_polygons: Option<(PolygonsFor, Job<ChosenPolygons>)>,
     loading_table: Option<Job<LoadedTable>>,
@@ -152,13 +163,22 @@ struct Saving {
     is_writing: Arc<AtomicBool>,
 }
 
-const PANELS: usize = 6;
+const PANELS: usize = 7;
 
 /// The places of some panels among the others.
 const STYLE: usize = 2;
 const EXPORT: usize = 3;
 const ANALYSE: usize = 4;
 const CHART: usize = 5;
+const EDIT: usize = 6;
+
+/// What gives up the edits of layers.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Leaving {
+    Remove(LayerId),
+    Reload(LayerId),
+    Close,
+}
 
 /// `None` when no file was chosen.
 type ChosenPolygons = Result<Option<Polygons>, String>;
@@ -172,9 +192,7 @@ type Fetched = Result<Option<Style>, String>;
 type Moved = (LayerId, Result<Position, String>);
 
 struct Shown {
-    file: PathBuf,
-    /// Overviews that could not be kept beside the file.
-    temporary: Option<Arc<TemporaryOverviews>>,
+    file: LayerFile,
     overviews: Overviews,
     position: Result<Position, String>,
     has_position: bool,
@@ -226,11 +244,16 @@ impl App {
                 Panel::closed("Export"),
                 Panel::closed("Analyse"),
                 Panel::for_chart("Chart"),
+                Panel::closed("Edit"),
             ],
             panels_open: [false; PANELS],
             styling: Styling::default(),
             exporting: Exporting::new(),
             analysing: Analysing::new(),
+            editing: Editor::new(),
+            question: None,
+            after_saving: None,
+            may_close: false,
             choosing_polygons: None,
             loading_table: None,
             finding: None,
@@ -279,6 +302,9 @@ impl App {
         if !self.is_analysing() {
             self.analysing.rest();
         }
+        if !self.panels_open[EDIT] {
+            self.editing.stop_drawing();
+        }
         panels::show_docked(ui, &mut panels, &mut |index, ui| {
             self.show_panel(index, ui, &mut actions);
         });
@@ -298,6 +324,8 @@ impl App {
         {
             self.crs_choice = Some(choice);
         }
+        self.ask_before_leaving(&context);
+        actions.extend(self.editing_key(&context));
         for action in actions {
             self.act(action, &context, frame);
         }
@@ -325,7 +353,7 @@ impl App {
                 let was_drawing = self.exporting.making.is_drawing();
                 self.exporting.show(ui, &rasters, around, actions);
                 if !was_drawing && self.exporting.making.is_drawing() {
-                    self.analysing.stop_drawing();
+                    self.stop_drawing_but(Some(EXPORT));
                 }
                 return;
             }
@@ -338,10 +366,11 @@ impl App {
                 let was_drawing = self.analysing.computing.making.is_drawing();
                 self.analysing.show(ui, &rasters, around, actions);
                 if !was_drawing && self.analysing.computing.making.is_drawing() {
-                    self.exporting.making.stop_drawing();
+                    self.stop_drawing_but(Some(ANALYSE));
                 }
                 return;
             }
+            EDIT => return self.show_editor(ui, actions),
             CHART => {
                 let rasters = candidates(&self.map, &self.shown);
                 return self.analysing.show_chart(ui, &rasters);
@@ -358,6 +387,7 @@ impl App {
             map: &mut self.map,
             shown: &self.shown,
             building: self.building.as_ref(),
+            editing: &self.editing,
             renaming: &mut self.renaming,
             actions,
         }
@@ -440,6 +470,7 @@ impl App {
         self.receive_moved(context);
         self.receive_reloaded(context);
         self.receive_overviews(context);
+        self.receive_edits(context);
         self.receive_styles();
         self.receive_ranges(context);
         self.receive_made(context);
@@ -488,7 +519,9 @@ impl App {
             && let Some(file) = self.waiting.pop_front()
         {
             let (path, map) = (file.clone(), self.map.crs.clone());
-            let job = Job::start(context, move || jobs::open(&path, None, map.as_ref(), None));
+            let job = Job::start(context, move || {
+                jobs::open(&LayerFile::new(path), map.as_ref(), None)
+            });
             self.opening = Some((file, job));
         }
     }
@@ -504,10 +537,7 @@ impl App {
         });
         for (layer, result) in finished {
             match result.unwrap_or_else(|| Err("Opening it stopped unexpectedly".into())) {
-                Ok(opened) => {
-                    let temporary = (self.shown.get(&layer)).and_then(|it| it.temporary.clone());
-                    self.refresh(layer, opened, temporary, context);
-                }
+                Ok(opened) => self.refresh(layer, opened, context),
                 Err(message) => {
                     if let Some(shown) = self.shown.get_mut(&layer) {
                         shown.problem = Some(message);
@@ -521,8 +551,11 @@ impl App {
         if let Some(build) = self.building.take() {
             match build.job.result() {
                 None => self.building = Some(build),
-                Some(Some(Built::Done { overviews, opened })) => {
-                    self.refresh(build.layer, *opened, overviews, context);
+                Some(Some(Built::Done(opened))) => {
+                    for layer in self.with_same_file(build.layer) {
+                        self.editing.forget_unedited(layer);
+                    }
+                    self.refresh(build.layer, *opened, context);
                 }
                 Some(Some(Built::Stopped)) => {
                     self.go_without(build.layer, "building them was stopped".into());
@@ -582,6 +615,9 @@ impl App {
                             drawing.move_to(old, &crs);
                         }
                     }
+                    if let Some(drawing) = &mut self.editing.drawing {
+                        drawing.move_to(old, &crs);
+                    }
                     for drawing in self.analysing.drawings().into_iter().flatten() {
                         drawing.move_to(old, &crs);
                     }
@@ -598,13 +634,17 @@ impl App {
     /// Adds a file that has been opened as a layer.
     fn add(&mut self, opened: Opened, context: &egui::Context) {
         let (info, style) = (opened.info.clone(), opened.style.clone());
-        let file = info.path.clone();
-        let name = file.file_stem().unwrap_or_default().to_string_lossy();
+        let mut file = opened.file.clone();
+        if let Some(other) = (self.shown.values()).find(|it| it.file.is_same_file(&file)) {
+            file.share_gate(&other.file);
+        }
+        let name = info.path.file_stem().unwrap_or_default();
+        let name = name.to_string_lossy().into_owned();
         let data = LayerData::Raster(Box::new(RasterLayer { info, style }));
         let layer = self.map.add(name, data);
+        let opened = Opened { file, ..opened };
         let shown = Shown {
-            file,
-            temporary: None,
+            file: opened.file.clone(),
             overviews: Overviews::Fine,
             position: opened.position.clone(),
             has_position: true,
@@ -618,17 +658,13 @@ impl App {
         if opened.needs_overviews {
             self.to_build.push_back((layer, false));
         }
-        self.refresh(layer, opened, None, context);
+        self.refresh(layer, opened, context);
     }
 
     /// Shows a layer as its file has just been found to be.
-    fn refresh(
-        &mut self,
-        layer: LayerId,
-        opened: Opened,
-        temporary: Option<Arc<TemporaryOverviews>>,
-        context: &egui::Context,
-    ) {
+    fn refresh(&mut self, layer: LayerId, opened: Opened, context: &egui::Context) {
+        // What was asked for before knows less.
+        self.reloading.retain(|(other, _)| *other != layer);
         if let Some(identified) = &mut self.identified {
             identified.forget(layer);
         }
@@ -649,7 +685,7 @@ impl App {
             .map_or(0, |band| band.block_size.0);
         shown.has_wide_blocks = blocks > WIDE;
         shown.problem = None;
-        shown.overviews = match (&temporary, &shown.overviews) {
+        shown.overviews = match (opened.file.overviews(), &shown.overviews) {
             _ if is_asked => Overviews::Asked,
             (Some(temporary), _) => Overviews::Temporary(temporary.reason.to_string()),
             _ if opened.has_old_overviews => Overviews::Old,
@@ -657,7 +693,11 @@ impl App {
             (None, Overviews::Missing(reason)) => Overviews::Missing(reason.clone()),
             _ => Overviews::Missing("the file has none".into()),
         };
-        shown.temporary = temporary;
+        shown.file = opened.file;
+        // As with a first layer. The others have no system either, so they stay where they are.
+        if self.map.crs.is_none() {
+            self.map.crs.clone_from(&opened.info.crs);
+        }
         if let Some(LayerData::Raster(raster)) = self.map.layer_mut(layer).map(|it| &mut it.data) {
             raster.info = opened.info;
             if let Err(error) = raster.style.check(&raster.info) {
@@ -695,12 +735,13 @@ impl App {
         let source = shown.position.is_ok().then(|| Source {
             version: shown.version,
             file: shown.file.clone(),
-            overviews: shown.temporary.clone(),
             style,
             map: self.map.crs.clone(),
             has_wide_blocks: shown.has_wide_blocks,
         });
-        self.reader.set_source(layer, source);
+        // While the file is being replaced it stays closed. Then the layer is read anew.
+        let gate = shown.file.gate().clone();
+        gate.unless_shut(|| self.reader.set_source(layer, source));
     }
 
     fn act(&mut self, action: Action, context: &egui::Context, frame: Option<&eframe::Frame>) {
@@ -712,8 +753,8 @@ impl App {
             }
             Action::ActualSize(layer) => self.show_actual_size(layer, context),
             Action::Move(layer, place) => self.map.move_to(layer, place),
-            Action::Remove(layer) => self.remove(layer),
-            Action::Reload(layer) => self.reload(layer, context),
+            Action::Remove(layer) => self.leave(Leaving::Remove(layer), context),
+            Action::Reload(layer) => self.leave(Leaving::Reload(layer), context),
             Action::BuildAgain(layer) => {
                 if let Some(shown) = self.shown.get_mut(&layer) {
                     let replace = matches!(shown.overviews, Overviews::Old);
@@ -737,6 +778,11 @@ impl App {
                 self.exporting.choose(layer);
                 self.panels[EXPORT].is_open = true;
             }
+            Action::ShowEditor(layer) => {
+                self.show_editor_of(layer);
+            }
+            Action::Edit(layer, step) => self.edit(layer, step, context),
+            Action::SaveEditsAs(layer) => self.ask_where_to_save_edits(layer, context, frame),
             Action::Write(maker) => self.ask_where_to_write(maker, context, frame),
             Action::ShowAnalysis(layer) => {
                 self.analysing.choose(layer);
@@ -746,7 +792,7 @@ impl App {
             Action::ShowChart(is_open) => self.panels[CHART].is_open = is_open,
             Action::Draw => {
                 self.measuring = None;
-                self.exporting.making.stop_drawing();
+                self.stop_drawing_but(Some(ANALYSE));
                 self.analysing.draw();
             }
             Action::SaveTable {
@@ -764,8 +810,8 @@ impl App {
             Action::LoadStyle(layer) => self.load_style(layer, context, frame),
             Action::FirstStyle(layer) => {
                 if let Some(shown) = self.shown.get(&layer) {
-                    let (file, overviews) = (shown.file.clone(), shown.temporary.clone());
-                    let find = move || jobs::first_style(&file, overviews.as_deref()).map(Some);
+                    let file = shown.file.clone();
+                    let find = move || jobs::first_style(&file).map(Some);
                     self.fetching_styles
                         .push((layer, Job::start(context, find)));
                 }
@@ -778,16 +824,17 @@ impl App {
         let Some(shown) = self.shown.get(&layer) else {
             return;
         };
-        let (file, temporary) = (shown.file.clone(), shown.temporary.clone());
+        let file = shown.file.clone();
         let (map, style) = (self.map.crs.clone(), self.style(layer).cloned());
         let job = Job::start(context, move || {
-            jobs::open(&file, temporary.as_deref(), map.as_ref(), style.as_ref())
+            jobs::open(&file, map.as_ref(), style.as_ref())
         });
         self.reloading.retain(|(other, _)| *other != layer);
         self.reloading.push((layer, job));
     }
 
     fn remove(&mut self, layer: LayerId) {
+        self.editing.forget(layer);
         self.map.remove(layer);
         self.shown.remove(&layer);
         self.analysing.forget(layer);
@@ -812,6 +859,7 @@ impl App {
             self.division = None;
             self.history = History::default();
             self.measuring = None;
+            self.editing.drawing = None;
             for drawing in self.analysing.drawings() {
                 *drawing = None;
             }
@@ -825,14 +873,11 @@ impl App {
             return;
         }
         let layers: Vec<_> = (self.shown.iter())
-            .map(|(layer, shown)| (*layer, shown.file.clone(), shown.temporary.clone()))
+            .map(|(layer, shown)| (*layer, shown.file.clone()))
             .collect();
         let map = crs.clone();
         let place =
-            move |(layer, file, overviews): (LayerId, PathBuf, Option<Arc<TemporaryOverviews>>)| {
-                let position = jobs::place(&file, overviews.as_deref(), Some(&map));
-                (layer, position)
-            };
+            move |(layer, file): (LayerId, LayerFile)| (layer, jobs::place(&file, Some(&map)));
         let job = Job::start(context, move || layers.into_iter().map(place).collect());
         self.moving = Some((crs, job));
     }
@@ -923,7 +968,7 @@ impl App {
             return;
         };
         shown.style_problem = None;
-        let raster = shown.file.clone();
+        let raster = shown.file.path().to_owned();
         let job = Job::start(context, move || {
             let file = Style::beside(&raster);
             match style.save(&file, &[&raster], true) {
@@ -950,7 +995,7 @@ impl App {
         else {
             return;
         };
-        let raster = shown.file.clone();
+        let raster = shown.file.path().to_owned();
         let name = raster.file_stem().unwrap_or_default().to_string_lossy();
         let dialog = style_dialog(frame)
             .set_title("Save the style")
@@ -1073,13 +1118,12 @@ impl App {
             else {
                 continue;
             };
-            let (file, overviews) = (shown.file.clone(), shown.temporary.clone());
-            let map = self.map.crs.clone();
+            let (file, map) = (shown.file.clone(), self.map.crs.clone());
             // Without its place on the map, which not every layer has, when that does not matter.
             let is_seen = |channel: &Channel| channel.within == Within::View;
             let view = view.filter(|_| style.channels().iter().any(is_seen));
             let job = Job::start(context, move || {
-                jobs::find_ranges(&file, overviews.as_deref(), map.as_ref(), &style, view)
+                jobs::find_ranges(&file, map.as_ref(), &style, view)
             });
             self.finding = Some((layer, job));
         }
@@ -1110,7 +1154,6 @@ impl App {
         let layers = self.visible().map(|(layer, shown)| Asked {
             layer: layer.id(),
             file: shown.file.clone(),
-            overviews: shown.temporary.clone(),
         });
         let layers = layers.collect();
         let degrees = (self.ruler.as_ref()).and_then(|(_, ruler)| ruler.longitude_latitude(place));
@@ -1129,7 +1172,6 @@ impl App {
             .filter_map(|(layer, shown)| {
                 Some(saving::Part {
                     file: shown.file.clone(),
-                    overviews: shown.temporary.clone(),
                     style: self.style(layer.id())?.clone(),
                     opacity: layer.opacity,
                 })
@@ -1205,7 +1247,7 @@ impl App {
         let mut order = self.making(maker).order()?;
         let layers = self.map.layers().iter().filter_map(|layer| {
             let shown = self.shown.get(&layer.id())?;
-            Some((layer.name.clone(), shown.file.clone()))
+            Some((layer.name.clone(), shown.file.path().to_owned()))
         });
         order.layers = layers.collect();
         Some(order)
@@ -1291,6 +1333,7 @@ impl App {
                         match purpose {
                             PolygonsFor::File(maker) => self.making(maker).use_polygons(polygons),
                             PolygonsFor::Summing => self.analysing.summing.use_polygons(polygons),
+                            PolygonsFor::Editing => self.editing.use_polygons(polygons),
                         }
                     }
                 }
@@ -1368,6 +1411,7 @@ impl App {
         }
         self.exporting.making.stop();
         self.analysing.stop();
+        self.editing.close();
         self.reader.stop(Duration::from_secs(3));
         for saving in self
             .saving
@@ -1411,15 +1455,4 @@ fn style_dialog(frame: Option<&eframe::Frame>) -> rfd::FileDialog {
         Some(frame) => dialog.set_parent(frame),
         None => dialog,
     }
-}
-
-fn open_raster(
-    file: &Path,
-    overviews: Option<&TemporaryOverviews>,
-) -> Result<geotiffy_core::Raster, String> {
-    match overviews {
-        Some(overviews) => geotiffy_core::Raster::open_with(file, overviews),
-        None => geotiffy_core::Raster::open(file),
-    }
-    .map_err(|error| error.to_string())
 }

@@ -29,6 +29,9 @@ use crate::raster::{Raster, Window, check_block_size, read_raw, write_raw};
 /// More than this does not fit into the kind of TIFF that most files are.
 const MOST_IN_CLASSIC: u64 = 4_200_000_000;
 
+/// The part of saving that keeps what is replaced, so that it can still be undone.
+const KEEPING: f64 = 0.2;
+
 /// How saving works for a file, known before it starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Saving {
@@ -120,9 +123,11 @@ impl Editing {
         if about.permissions().readonly() {
             return Err(Error::new("the file is protected against writing"));
         }
-        let originals = self.keep_originals(file)?;
+        let originals = self.keep_originals(file, &mut |part| on_progress(part * KEEPING))?;
         let new = NewFile::create(&self.path, &[], true)?;
-        self.write(&new, on_progress)?;
+        self.write(&new, &mut |part| {
+            on_progress(KEEPING + part * (1.0 - KEEPING))
+        })?;
         let mut held = Held {
             changed: self.changed(),
             about: self.about().clone(),
@@ -163,7 +168,7 @@ impl Editing {
     }
 
     /// Copies what the file holds where saving replaces it for the first time, so that it can be undone afterwards.
-    fn keep_originals(&self, file: Raster) -> Result<Changed> {
+    fn keep_originals(&self, file: Raster, on_progress: OnProgress) -> Result<Changed> {
         let mut places: Vec<Place> = (self.over_file().into_keys())
             .filter(|place| {
                 place.level < self.saved_levels()
@@ -193,7 +198,9 @@ impl Editing {
         let reader = Reader::new(file, &self.pieces, Changed::new());
         let mut originals = Changed::new();
         let mut pixels = Vec::new();
-        for place in places {
+        let all = places.len();
+        for (done, place) in places.into_iter().enumerate() {
+            report(on_progress, done, all)?;
             let window = self.pieces.window(place.level, (place.column, place.row));
             reader.read(place.layer, place.level, window, &mut pixels)?;
             originals.insert(place, writers.write(place, &pixels)?);

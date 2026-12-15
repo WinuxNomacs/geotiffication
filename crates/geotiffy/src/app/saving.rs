@@ -1,12 +1,10 @@
 //! Saving what the map shows as a picture.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
-use geotiffy_core::{
-    Area, Crs, Drawn, LineFile, PlacedRaster, STYLE_SUFFIX, Style, TemporaryOverviews, draw_map,
-};
+use geotiffy_core::{Area, Crs, Drawn, LineFile, PlacedRaster, STYLE_SUFFIX, Style, draw_map};
 
+use super::files::{InUse, LayerFile};
 use super::view::View;
 
 /// What to draw: the map as it was when the user asked.
@@ -20,8 +18,7 @@ pub struct Order {
 }
 
 pub struct Part {
-    pub file: PathBuf,
-    pub overviews: Option<Arc<TemporaryOverviews>>,
+    pub file: LayerFile,
     pub style: Style,
     pub opacity: f32,
 }
@@ -99,15 +96,16 @@ pub fn save(order: &Order, file: &Path, overwrite: bool) -> Result<String, Strin
         .layers
         .iter()
         .map(|part| {
-            let raster = super::open_raster(&part.file, part.overviews.as_deref())?;
-            PlacedRaster::new(raster, order.map.as_ref()).map_err(|error| error.to_string())
+            let (in_use, raster) = part.file.open()?;
+            let raster = PlacedRaster::new(raster, order.map.as_ref());
+            Ok((raster.map_err(|error| error.to_string())?, in_use))
         })
-        .collect::<Result<Vec<_>, String>>()?;
+        .collect::<Result<Vec<(PlacedRaster, InUse)>, String>>()?;
     let layers: Vec<Drawn> = order
         .layers
         .iter()
         .zip(&rasters)
-        .map(|(part, raster)| Drawn {
+        .map(|(part, (raster, _))| Drawn {
             raster,
             style: &part.style,
             opacity: part.opacity,
@@ -115,7 +113,7 @@ pub fn save(order: &Order, file: &Path, overwrite: bool) -> Result<String, Strin
         .collect();
     let drawing = draw_map(&layers, order.area, order.width, order.height)
         .map_err(|error| error.to_string())?;
-    let sources: Vec<&Path> = order.layers.iter().map(|part| &*part.file).collect();
+    let sources: Vec<&Path> = order.layers.iter().map(|part| part.file.path()).collect();
     drawing
         .picture
         .save_png(file, &sources, overwrite)

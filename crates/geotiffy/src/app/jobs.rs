@@ -2,7 +2,7 @@
 //! on its own thread and hands its result over once.
 
 use std::ops::ControlFlow;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
@@ -14,7 +14,7 @@ use geotiffy_core::{
     Area, Crs, LayerId, OnProgress, PlacedRaster, Raster, RasterInfo, Style, TemporaryOverviews,
 };
 
-use super::open_raster;
+use super::files::LayerFile;
 use super::reader::Closer;
 
 pub struct Job<T> {
@@ -78,6 +78,7 @@ impl Position {
 }
 
 pub struct Opened {
+    pub file: LayerFile,
     pub info: RasterInfo,
     /// The one that was given, with its ranges found again, if it suits the file. Otherwise the one kept beside the file, or
     /// else its first one.
@@ -93,13 +94,8 @@ pub struct Opened {
 
 /// Reads what the window needs to know about a file. `map` is the coordinate system of the map. If it has none, the file
 /// sets it. `style` is that of its layer, if there is one already.
-pub fn open(
-    file: &Path,
-    overviews: Option<&TemporaryOverviews>,
-    map: Option<&Crs>,
-    style: Option<&Style>,
-) -> Result<Opened, String> {
-    let raster = open_raster(file, overviews)?;
+pub fn open(file: &LayerFile, map: Option<&Crs>, style: Option<&Style>) -> Result<Opened, String> {
+    let (_in_use, raster) = file.open()?;
     let info = raster.info().clone();
     let mut style_problem = None;
     let style = match style.filter(|style| style.check(&info).is_ok()) {
@@ -113,15 +109,16 @@ pub fn open(
             None => raster.first_style(),
         },
     }
-    .map_err(|error| format!("cannot read {}: {error}", file.display()))?;
+    .map_err(|error| format!("cannot read {}: {error}", file.path().display()))?;
     let needs_overviews = raster.needs_overviews();
-    let has_old_overviews = overviews.is_none() && raster.has_old_overviews();
+    let has_old_overviews = file.overviews().is_none() && raster.has_old_overviews();
     let map = map.or(info.crs.as_ref());
     let (position, has_position) = match PlacedRaster::new(raster, map) {
         Ok(raster) => (Ok(Position::of(&raster)), raster.has_position()),
         Err(error) => (Err(error.to_string()), true),
     };
     Ok(Opened {
+        file: file.clone(),
         info,
         style,
         style_problem,
@@ -134,36 +131,31 @@ pub fn open(
 
 /// Finds the ranges of a style again. `view` is the part of the map that is seen, for those that follow from it.
 pub fn find_ranges(
-    file: &Path,
-    overviews: Option<&TemporaryOverviews>,
+    file: &LayerFile,
     map: Option<&Crs>,
     style: &Style,
     view: Option<Area>,
 ) -> Result<Style, String> {
-    let raster = open_raster(file, overviews)?;
+    let (_in_use, raster) = file.open()?;
     match view {
         None => raster.find_ranges(style),
         Some(view) => {
             PlacedRaster::new(raster, map).and_then(|raster| raster.find_ranges(style, view))
         }
     }
-    .map_err(|error| format!("cannot read {}: {error}", file.display()))
+    .map_err(|error| format!("cannot read {}: {error}", file.path().display()))
 }
 
 /// The style that a file has when nothing has been chosen for it.
-pub fn first_style(file: &Path, overviews: Option<&TemporaryOverviews>) -> Result<Style, String> {
-    open_raster(file, overviews)?
-        .first_style()
-        .map_err(|error| format!("cannot read {}: {error}", file.display()))
+pub fn first_style(file: &LayerFile) -> Result<Style, String> {
+    let (_in_use, raster) = file.open()?;
+    (raster.first_style())
+        .map_err(|error| format!("cannot read {}: {error}", file.path().display()))
 }
 
 /// Finds out where a layer lies on a map with another coordinate system.
-pub fn place(
-    file: &Path,
-    overviews: Option<&TemporaryOverviews>,
-    map: Option<&Crs>,
-) -> Result<Position, String> {
-    let raster = open_raster(file, overviews)?;
+pub fn place(file: &LayerFile, map: Option<&Crs>) -> Result<Position, String> {
+    let (_in_use, raster) = file.open()?;
     PlacedRaster::new(raster, map)
         .map(|raster| Position::of(&raster))
         .map_err(|error| error.to_string())
@@ -207,10 +199,7 @@ pub struct Build {
 }
 
 pub enum Built {
-    Done {
-        overviews: Option<Arc<TemporaryOverviews>>,
-        opened: Box<Opened>,
-    },
+    Done(Box<Opened>),
     Stopped,
     Failed(String),
 }
@@ -219,7 +208,7 @@ impl Build {
     pub fn start(
         context: &egui::Context,
         layer: LayerId,
-        file: PathBuf,
+        file: LayerFile,
         replace: bool,
         map: Option<Crs>,
         style: Option<Style>,
@@ -228,7 +217,7 @@ impl Build {
         let progress = Progress::default();
         let shown = progress.clone();
         let job = Job::start(context, move || {
-            let outcome = build(&file, replace, layer, &closer, &mut |done| {
+            let outcome = build(file.path(), replace, layer, &closer, &mut |done| {
                 shown.report(done)
             });
             let overviews = match outcome {
@@ -237,18 +226,16 @@ impl Build {
                 Err(error) => {
                     // Another window may have been quicker.
                     let has_some =
-                        Raster::open(&file).is_ok_and(|raster| !raster.needs_overviews());
+                        Raster::open(file.path()).is_ok_and(|raster| !raster.needs_overviews());
                     if replace || !has_some {
                         return Built::Failed(error.to_string());
                     }
                     None
                 }
             };
-            match open(&file, overviews.as_deref(), map.as_ref(), style.as_ref()) {
-                Ok(opened) => Built::Done {
-                    overviews,
-                    opened: Box::new(opened),
-                },
+            let file = file.with_overviews(overviews);
+            match open(&file, map.as_ref(), style.as_ref()) {
+                Ok(opened) => Built::Done(Box::new(opened)),
                 Err(message) => Built::Failed(message),
             }
         });

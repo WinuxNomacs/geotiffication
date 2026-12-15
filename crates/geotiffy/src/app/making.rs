@@ -12,6 +12,7 @@ use geotiffy_core::{
     preview_contours, preview_joined, write_contours,
 };
 
+use super::files::{InUse, LayerFile};
 use super::jobs::{Job, Progress};
 use super::layers::{Action, note, warning};
 use super::measuring::Measuring;
@@ -107,7 +108,7 @@ pub enum Made {
 /// What to write, from the moment the user asked for it.
 pub struct Order {
     recipe: Recipe,
-    sources: Vec<PathBuf>,
+    sources: Vec<LayerFile>,
     options: ConvertOptions,
     /// The names of the layers, with their files.
     pub layers: Vec<(String, PathBuf)>,
@@ -122,7 +123,7 @@ impl Order {
     fn doing(&self) -> String {
         let from = match &self.sources[..] {
             [source] => {
-                let name = source.file_name().unwrap_or_default();
+                let name = source.path().file_name().unwrap_or_default();
                 name.to_string_lossy().into_owned()
             }
             several => format!("{} layers", several.len()),
@@ -141,7 +142,7 @@ impl Order {
     }
 
     pub fn suggested_name(&self) -> String {
-        let stem = self.sources[0].file_stem().unwrap_or_default();
+        let stem = self.sources[0].path().file_stem().unwrap_or_default();
         let after = |ending: &str| format!("{}-{ending}.tif", stem.to_string_lossy());
         match &self.recipe {
             Recipe::Convert => after("export"),
@@ -190,21 +191,18 @@ impl Order {
     }
 
     pub fn run(mut self, result: &Path, overwrite: bool, progress: &Progress) -> Made {
-        // Windows would refuse at the very end, and elsewhere the map would show a mix of both files.
-        let same = |file: &Path| match (file.canonicalize(), result.canonicalize()) {
-            (Ok(file), Ok(result)) => file == result,
-            _ => false,
-        };
-        if let Some((layer, _)) = self.layers.iter().find(|(_, file)| same(file)) {
-            return Made::Failed(format!(
-                "{} is shown as the layer {layer}. Choose another name, or remove that layer first.",
-                result.display()
-            ));
+        if let Some(problem) = is_shown(result, &self.layers) {
+            return Made::Failed(problem);
         }
         self.options.overwrite = overwrite;
         let options = &self.options;
         let on_progress = &mut |done| progress.report(done);
-        let outcome = open_all(&self.sources).and_then(|sources| {
+        let outcome = open_all(&self.sources);
+        let (_in_use, sources) = match outcome {
+            Ok(opened) => opened,
+            Err(message) => return Made::Failed(message),
+        };
+        let outcome = (|| {
             match &self.recipe {
                 Recipe::Convert => convert(&sources[0], result, options, on_progress),
                 Recipe::Join(joining) => join(&sources, *joining, result, options, on_progress),
@@ -219,7 +217,7 @@ impl Order {
                 }
             }
             .map(|()| Made::Done(result.to_owned()))
-        });
+        })();
         match outcome {
             Ok(made) => made,
             Err(error) if error.is_cancelled() => Made::Nothing,
@@ -228,8 +226,21 @@ impl Order {
     }
 }
 
-fn open_all(files: &[PathBuf]) -> geotiffy_core::Result<Vec<Raster>> {
-    files.iter().map(Raster::open).collect()
+/// Says why a file cannot be written, when one of these layers shows it. Windows would refuse at the very end, and elsewhere
+/// the map would show a mix of both files.
+pub fn is_shown(result: &Path, layers: &[(String, PathBuf)]) -> Option<String> {
+    let result_file = result.canonicalize().ok()?;
+    let same = |file: &Path| file.canonicalize().is_ok_and(|file| file == result_file);
+    let (layer, _) = layers.iter().find(|(_, file)| same(file))?;
+    Some(format!(
+        "{} is shown as the layer {layer}. Choose another name, or remove that layer first.",
+        result.display()
+    ))
+}
+
+/// What says that they are in use comes first, so that it is dropped last.
+fn open_all(files: &[LayerFile]) -> Result<(Vec<InUse>, Vec<Raster>), String> {
+    files.iter().map(LayerFile::open).collect()
 }
 
 type Foretold = Result<Outlook, String>;
@@ -353,8 +364,8 @@ impl Making {
         let asked = request.clone();
         let job = Job::start(context, move || {
             let options = asked.options()?;
-            let files: Vec<PathBuf> = asked.sources.into_iter().map(|it| it.file).collect();
-            let sources = open_all(&files).map_err(|error| error.to_string())?;
+            let files: Vec<LayerFile> = asked.sources.into_iter().map(|it| it.file).collect();
+            let (_in_use, sources) = open_all(&files)?;
             asked.recipe.preview(&sources, &options)
         });
         self.foretelling = Some((request, job));

@@ -286,6 +286,15 @@ pub fn name(response: &egui::Response, name: &str) {
         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), name));
 }
 
+/// The same for a field with a text to type.
+pub fn name_field(response: &egui::Response, name: &str, text: &str) {
+    response.widget_info(|| {
+        let mut info = egui::WidgetInfo::text_edit(response.enabled(), text, text, "");
+        info.label = Some(name.to_owned());
+        info
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use eframe::egui::pos2;

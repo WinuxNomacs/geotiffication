@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use eframe::egui::{self, Color32, DragAndDrop, Id, RichText, Ui};
 use geotiffy_core::{Crs, LayerData, LayerId, Map, RasterInfo, Style, Table};
 
+use super::editing::{Editor, Step};
 use super::jobs::Build;
 use super::making::Maker;
 use super::panels::name;
@@ -17,6 +18,7 @@ pub enum PolygonsFor {
     /// To keep only what is inside.
     File(Maker),
     Summing,
+    Editing,
 }
 
 /// What the user asked for. Done once the panels are drawn.
@@ -42,6 +44,12 @@ pub enum Action {
     LoadStyle(LayerId),
     /// Gives a layer the style that suits its file, as if nothing had been chosen.
     FirstStyle(LayerId),
+    /// Opens the panel to change a layer in.
+    ShowEditor(LayerId),
+    /// Changes a layer, takes that back or saves it.
+    Edit(LayerId, Step),
+    /// Asks where to write a new file with the edits of a layer.
+    SaveEditsAs(LayerId),
     /// Opens the panel to make a new file from a layer.
     ShowExport(LayerId),
     /// Writes the file that a panel describes.
@@ -73,6 +81,7 @@ pub struct Panel<'a> {
     pub map: &'a mut Map,
     pub shown: &'a HashMap<LayerId, Shown>,
     pub building: Option<&'a Build>,
+    pub editing: &'a Editor,
     /// Names of files: the one being opened, and those that are next.
     pub opening: Vec<String>,
     pub renaming: &'a mut Renaming,
@@ -135,6 +144,7 @@ impl Panel<'_> {
                         ("Actual size", Some(Action::ActualSize(id))),
                         ("Style", Some(Action::ShowStyle(id))),
                         ("Analyse", Some(Action::ShowAnalysis(id))),
+                        ("Edit", Some(Action::ShowEditor(id))),
                         ("Export", Some(Action::ShowExport(id))),
                         ("Move up", up),
                         ("Move down", down),
@@ -178,6 +188,18 @@ impl Panel<'_> {
 
     /// What is unusual about a layer, and what can be done about it.
     fn notes(&mut self, ui: &mut Ui, id: LayerId, shown: &Shown, has_map_crs: bool) {
+        if let Some(mark) = self.editing.mark(id) {
+            note(ui, mark);
+        }
+        // New overviews would change the file that the edits are for.
+        let can_build = !self.editing.has_steps(id);
+        let build = |ui: &mut Ui, text: &str| {
+            ui.add_enabled(can_build, egui::Button::new(text).small())
+                .on_disabled_hover_text(
+                    "Not while its edits can be taken back. Save them, and reload the layer first.",
+                )
+                .clicked()
+        };
         if let Err(reason) = &shown.position {
             warning(ui, &format!("Not shown: {reason}"));
         }
@@ -235,7 +257,7 @@ impl Panel<'_> {
                     ui,
                     &format!("Without overviews it is shown slowly or roughly: {reason}"),
                 );
-                if ui.small_button("Build overviews").clicked() {
+                if build(ui, "Build overviews") {
                     self.actions.push(Action::BuildAgain(id));
                 }
             }
@@ -244,7 +266,7 @@ impl Panel<'_> {
                     ui,
                     "The file has changed since its overviews were built, so they may show what it held before.",
                 );
-                if ui.small_button("Build them again").clicked() {
+                if build(ui, "Build them again") {
                     self.actions.push(Action::BuildAgain(id));
                 }
             }

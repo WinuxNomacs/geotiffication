@@ -66,6 +66,10 @@ and made see-through. Layers in other coordinate systems are placed where they b
 - "Terrain" finds the slope of the ground, the direction in which it falls, light and shadow, and how rough it is. "Contours" draws
   lines of equal height into a GeoJSON file, a Shapefile, or a DXF drawing for CAD. "Colours of the style" writes a layer as it
   looks on the map, in full resolution.
+- "Edit" in the "..." menu of a layer changes the file itself: one pixel, or all inside a drawn outline or the polygons of a file, get
+  a new value or no data. It also corrects what the file says about itself: its coordinate system, the value for no data, the names and
+  units of its bands, and its metadata. The map and every tool show the edits at once, and the file changes only with "Save" (Ctrl+S).
+  "Undo" (Ctrl+Z) takes back any edit until the layer is closed, also after saving. "Keep the old file" leaves the old one beside the new.
 - Old coordinate systems, such as NAD27, OSGB36 or ED50, are converted with the official correction grids of the USA, Canada,
   Britain, France, Spain, Germany, New Zealand and Australia (AGD66), which are part of the program. When a conversion is not
   exact, "Export", `convert` and `info` say how far off places can be, and whether another grid would do better.
@@ -73,7 +77,7 @@ and made see-through. Layers in other coordinate systems are placed where they b
 - The panels can float over the map or dock at its left, right or lower side: drag them by their title, or use their "..." menu.
 - A file of 50 million pixels or more gets smaller copies of itself (overviews) the first time it is opened, so that it
   shows quickly at every size. They are kept beside it, as `map.tif.ovr`, where QGIS and other programs that use GDAL find them
-  too. The file itself is never changed. If the folder cannot be written, they last until the window closes.
+  too. Making them does not change the file itself. If the folder cannot be written, they last until the window closes.
 
 ## Build it
 
