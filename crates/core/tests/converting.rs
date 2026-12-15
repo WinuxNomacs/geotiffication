@@ -208,3 +208,43 @@ fn a_result_in_use_stays_as_it_was() {
     assert_eq!(names(folder.path()), ["a.tif", "sample.tif"]);
     assert_eq!(fs::read(&result).unwrap(), b"old");
 }
+
+/// GDAL compresses for all files on the same threads. A file that is given up halfway still waits for its part of that work.
+/// It could miss the last signal when other files were written at the same time, and then waited forever.
+#[test]
+fn files_given_up_at_the_same_time_all_come_to_an_end() {
+    const THREADS: usize = 16;
+    const ROUNDS: usize = 20;
+    let folder = tempfile::tempdir().unwrap();
+    let source = folder.path().join("source.tif");
+    let corner = (500_000.0, 4_983_000.0);
+    test_files::write_bytes(&source, (600, 1200, 1), corner, 1.0, |x, y, _| {
+        (x / 7 + y / 5) as u8
+    });
+    let (sender, ended) = std::sync::mpsc::channel();
+    // In rounds, since later files would wake those that missed a signal.
+    let start = std::sync::Arc::new(std::sync::Barrier::new(THREADS));
+    // Not scoped: a scope would wait for the threads that hang, and the test could not say so.
+    for thread in 0..THREADS {
+        let (sender, source, start) = (sender.clone(), source.clone(), start.clone());
+        let result = folder.path().join(format!("result{thread}.tif"));
+        std::thread::spawn(move || {
+            for _ in 0..ROUNDS {
+                start.wait();
+                let raster = Raster::open(&source).unwrap();
+                let mut stop = |done: f64| match done > 0.0 {
+                    true => ControlFlow::Break(()),
+                    false => ControlFlow::Continue(()),
+                };
+                let outcome = convert(&raster, &result, &Default::default(), &mut stop);
+                assert!(outcome.is_err());
+                sender.send(()).unwrap();
+            }
+        });
+    }
+    drop(sender);
+    for count in 0..THREADS * ROUNDS {
+        let next = ended.recv_timeout(std::time::Duration::from_secs(15));
+        assert!(next.is_ok(), "only {count} files came to an end");
+    }
+}

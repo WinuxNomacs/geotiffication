@@ -45,7 +45,7 @@ After a change to the app, use the `check-window` skill: the tests draw without 
 - `crates/gdal-src`: builds the official releases of GDAL and PROJ, with datum grids and a newer libpng inside, and replaces the
   crates.io package of that name. To update one, change its version and checksum in `downloads.rs`. `border.rs` changes two grids and
   PROJ's database: after an update of PROJ the build stops once and prints a new checksum for it. After an update of GDAL, check whether it still needs
-  `renew_png` and `repair_readers` in `build.rs`.
+  `renew_png`, `repair_readers` and `repair_threads` in `build.rs`.
 - `crates/test-files`: writes the synthetic GeoTIFFs the tests use.
 - `crates/xtask`: development commands.
 - `cmake/toolchain.cmake`: settings for every C and C++ library, read through `.cargo/config.toml`.
