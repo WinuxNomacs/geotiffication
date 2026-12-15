@@ -89,7 +89,7 @@ pub struct Edit {
 /// What an edit did.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Edited {
-    /// The pixels that were asked for. Some may have had the new value before.
+    /// The pixels that were asked for. Some may have had the new value before. For a fill, those that were to be filled.
     pub pixels: u64,
     /// Whether anything is different now. If not, there is nothing to undo.
     pub is_different: bool,
@@ -527,7 +527,10 @@ impl Editing {
             }));
         }
         let edited = Edited {
-            pixels,
+            pixels: match retouch.how {
+                How::Fill { .. } => counts.targets,
+                _ => pixels,
+            },
             is_different: !changed.is_empty(),
             values: Vec::new(),
             marking: None,

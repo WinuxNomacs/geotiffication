@@ -1214,9 +1214,7 @@ fn edit_fills_raises_multiplies_and_smooths_and_says_what_did_not_fit() {
     let left = 200 * 147;
     assert_eq!(
         printed,
-        format!(
-            "60000 pixels filled\n{left} of them had no data near enough, and stay as they were\n"
-        )
+        format!("600 pixels filled\n{left} had no data near enough, and stay as they were\n")
     );
     assert_eq!(pixel("holes.tif", 146, 5), -9999.0);
     assert!((pixel("holes.tif", 147, 5) - before(150, 5)).abs() < 1.0);

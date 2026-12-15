@@ -346,6 +346,27 @@ performance improvements to reduce test runtimes and wait times." Done before pa
 - The program is 70.1 MB on Windows (0.8 MB more) and 72.9 MB on Linux, where all tests pass too.
 - Put wrong on purpose in 49 places, the code passed the tests in 10 at first. The tests notice all of them now.
 
+### Results of editing, part 3
+
+2026-12-14 (filled in as the part goes on):
+
+- Fill, raise, multiply and smooth read each piece with a margin, so results do not depend on where pieces begin: fills are those of
+  `GDALFillNodata` on the same pixels made gaps, also across pieces, and smoothing is that worked out pixel by pixel. A bug that this
+  found before it was merged: the chosen pixels of a neighbouring piece counted as data for a fill. Put wrong on purpose in 21 places
+  of the engine and the command, the tests noticed all of them in the end; at first 2 went unnoticed (the overviews of smoothed pixels,
+  which the test that compares unsaved edits with saved ones cannot see, and `--only-gaps` alone).
+- Time and memory on Windows, 20 threads, 20,000 x 20,000 heights in Float32 (1.1 GB in Deflate tiles, 300 round gaps, 261 MB of overviews
+  beside them), to a new file, saving included. VS Code, Docker with its WSL stacks, Discord and Brave were running:
+
+  | `edit` | Time | Most memory |
+  |---|---|---|
+  | `--pixel --smooth 5` | 1.8 s | 49 MB |
+  | `--area` of 3,000 x 3,000 pixels `--fill` (1 million in the middle are farther than 1,000 pixels from data, and stay) | 7.3 s | 266 MB |
+  | the same `--smooth 50` | 4.6 s | 211 MB |
+  | `--everywhere --add 1` | 41 s | 628 MB |
+  | `--everywhere --smooth 3` | 44 s | 629 MB |
+  | `--everywhere --fill` (only gaps) | 28 s | 637 MB |
+
 ### Results of editing, part 2
 
 2026-12-14:

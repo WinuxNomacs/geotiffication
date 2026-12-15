@@ -370,14 +370,17 @@ fn about(change: &Change, edited: &Edited) -> String {
     let mut text = match change {
         Change::Values(_) => format!("{count} set to {}\n", list(&edited.values)),
         Change::NoData => format!("{count} without data\n"),
-        Change::Fill { .. } => format!("{count} filled\n"),
+        Change::Fill { .. } => match edited.pixels - edited.out_of_reach {
+            1 => "1 pixel filled\n".to_owned(),
+            count => format!("{count} pixels filled\n"),
+        },
         Change::Add(values) => format!("{count} with {} added\n", list(values)),
         Change::Multiply(values) => format!("{count} multiplied by {}\n", list(values)),
         Change::Smooth { .. } => format!("{count} smoothed\n"),
     };
     if edited.out_of_reach > 0 {
         text += &format!(
-            "{} of them had no data near enough, and stay as they were\n",
+            "{} had no data near enough, and stay as they were\n",
             edited.out_of_reach
         );
     }

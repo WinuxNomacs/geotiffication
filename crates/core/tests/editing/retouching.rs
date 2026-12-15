@@ -108,7 +108,8 @@ fn filling_only_gaps_leaves_the_data_and_everything_can_only_have_its_gaps_fille
     editing.undo();
     let (spot, _) = rectangle(placed, (5, 5), (20, 20));
     let edited = edit(&mut editing, &fill(spot, None, true));
-    assert_eq!(edited.pixels, 225);
+    // Two gaps lie inside.
+    assert_eq!(edited.pixels, 2);
     let now = unsaved(&editing, 1);
     assert!((now[10 * WIDTH + 10] - expected[10 * WIDTH + 10]).abs() < 1e-3);
     assert_eq!(now[100 * WIDTH + 150], NODATA);
