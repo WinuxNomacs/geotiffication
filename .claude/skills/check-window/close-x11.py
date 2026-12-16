@@ -1,4 +1,4 @@
-# Asks the window named geotiffy to close, as a window manager does. Needs only libX11.
+# Asks the window named Geotiffy to close, as a window manager does. Needs only libX11.
 import ctypes as c, sys
 X=c.CDLL("libX11.so.6"); V=c.c_void_p; L=c.c_ulong
 X.XOpenDisplay.restype=V; X.XDefaultRootWindow.argtypes=[V]; X.XDefaultRootWindow.restype=L
@@ -8,7 +8,7 @@ X.XInternAtom.argtypes=[V,c.c_char_p,c.c_int]; X.XInternAtom.restype=L
 d=X.XOpenDisplay(None); root=X.XDefaultRootWindow(d)
 def walk(w):
     n=c.c_char_p(); X.XFetchName(d,w,c.byref(n))
-    if n.value==b"geotiffy": return w
+    if n.value==b"Geotiffy": return w
     r,p,k,m=L(),L(),c.POINTER(L)(),c.c_uint()
     X.XQueryTree(d,w,c.byref(r),c.byref(p),c.byref(k),c.byref(m))
     for i in range(m.value):

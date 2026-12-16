@@ -125,11 +125,11 @@ fn damaged_or_hostile_projects_are_refused_with_the_reason() {
         ("{ \"layers\": ".into(), "it is damaged"),
         (
             r#"{"geotiffy_style": 1}"#.into(),
-            "it is not a project made by geotiffy",
+            "it is not a project made by Geotiffy",
         ),
         (
             changed(&|it| it["geotiffy_project"] = 3.into()),
-            "it was made by a later version of geotiffy",
+            "it was made by a later version of Geotiffy",
         ),
         (
             changed(&|it| it["extra"] = 1.into()),
@@ -157,7 +157,7 @@ fn damaged_or_hostile_projects_are_refused_with_the_reason() {
         ),
         (
             changed(&|it| it["layers"][0]["style"]["geotiffy_style"] = 9.into()),
-            "layer 1 has a style made by a later version of geotiffy",
+            "layer 1 has a style made by a later version of Geotiffy",
         ),
         (
             changed(&|it| it["layers"][0]["style"]["show"]["ramp"]["colours"] = "nothing".into()),
@@ -177,7 +177,7 @@ fn damaged_or_hostile_projects_are_refused_with_the_reason() {
         ),
         (
             changed(&|it| it["layers"][0] = basemap(serde_json::json!({"service": "esri"}))),
-            "layer 1 shows a basemap that cannot be used: this version of geotiffy does not know its service",
+            "layer 1 shows a basemap that cannot be used: this version of Geotiffy does not know its service",
         ),
         (
             changed(&|it| {

@@ -564,7 +564,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         put_texts(folder.path(), "1.2.3", "\r\n").unwrap();
         let text = |name: &str| fs::read_to_string(folder.path().join(name)).unwrap();
-        assert!(text("README.txt").starts_with("geotiffy 1.2.3\r\n"));
+        assert!(text("README.txt").starts_with("Geotiffy 1.2.3\r\n"));
         let notices = fs::read_to_string(root().join("THIRD-PARTY.txt")).unwrap();
         let lines = |text: &str| text.lines().map(str::to_owned).collect::<Vec<_>>();
         assert_eq!(lines(&text("THIRD-PARTY.txt")), lines(&notices));

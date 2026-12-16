@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=geotiffy
+Name=Geotiffy
 GenericName=GeoTIFF viewer
 Comment=View, edit and analyse GeoTIFF files
 Exec=geotiffy %f

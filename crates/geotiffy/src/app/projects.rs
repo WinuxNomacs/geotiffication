@@ -456,9 +456,9 @@ impl App {
         let title = match &project {
             Some(current) => {
                 let name = current.file.file_stem().unwrap_or_default();
-                format!("{} - geotiffy", name.to_string_lossy())
+                format!("{} - Geotiffy", name.to_string_lossy())
             }
-            None => "geotiffy".into(),
+            None => "Geotiffy".into(),
         };
         context.send_viewport_cmd(ViewportCommand::Title(title));
         self.project = project;

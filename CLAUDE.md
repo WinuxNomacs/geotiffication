@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-geotiffy: one cross-platform program to view, edit and analyse GeoTIFF files, as a native desktop app, a CLI
+Geotiffy: one cross-platform program to view, edit and analyse GeoTIFF files, as a native desktop app, a CLI
 and an SDK (Rust and Python). Windows and Linux come first, then macOS.
 
 Stack: Rust, with GDAL and PROJ linked statically, and egui for the app.
@@ -67,6 +67,8 @@ After a change to the app, use the `check-window` skill: the tests draw without 
 
 ## Rules for this repo
 
+- **The name is Geotiffy, with a capital G,** wherever people read it as a name: window, menus, messages, installer, shortcuts, documents.
+  Code keeps its own conventions, which is `geotiffy`: the command and its `--version`, packages, files, folders, identifiers, project files.
 - **One engine.** Raster logic lives in the core library. The app, CLI and SDK call it and hold no raster logic of
   their own, so a feature in one is reachable from the others.
 - **One file to run.** A dependency that makes the user install something, or ship a file beside the program, needs

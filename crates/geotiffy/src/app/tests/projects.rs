@@ -310,7 +310,7 @@ fn the_title_names_the_project_and_closing_asks_before_its_changes_are_lost() {
         thread::sleep(Duration::from_millis(5));
     }
     assert!(
-        given.contains(&Title("survey - geotiffy".into())),
+        given.contains(&Title("survey - Geotiffy".into())),
         "{given:?}"
     );
     let state = app(&mut window);

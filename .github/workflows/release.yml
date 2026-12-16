@@ -1,4 +1,4 @@
-# Builds, tests and packages geotiffy. A version tag also makes a draft of the release, which a person looks at and publishes.
+# Builds, tests and packages Geotiffy. A version tag also makes a draft of the release, which a person looks at and publishes.
 # Started by hand, it publishes nothing.
 name: Release
 
@@ -229,6 +229,6 @@ jobs:
         with:
           subject-path: dist/*
       - name: Make the draft
-        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "geotiffy ${GITHUB_REF_NAME#v}"
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "Geotiffy ${GITHUB_REF_NAME#v}"
         env:
           GH_TOKEN: ${{ github.token }}

@@ -189,8 +189,8 @@ fn collect() -> Result<String, String> {
     )?;
 
     let mut text = String::from(
-        "geotiffy contains the work of many others. These are their names and the terms they give it under.\n\
-         geotiffy itself is under the MIT licence or the Apache License 2.0: see https://github.com/WinuxNomacs/geotiffy\n",
+        "Geotiffy contains the work of many others. These are their names and the terms they give it under.\n\
+         Geotiffy itself is under the MIT licence or the Apache License 2.0: see https://github.com/WinuxNomacs/geotiffy\n",
     );
     for (name, notices) in NATIVE {
         heading(&mut text, name);

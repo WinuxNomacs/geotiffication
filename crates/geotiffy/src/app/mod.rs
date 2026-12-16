@@ -70,7 +70,7 @@ pub fn run(file: Option<PathBuf>) -> Result<(), Box<dyn Error>> {
     let problem = settings_file.as_deref().and_then(settings::problem_with);
     let mut options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("geotiffy")
+            .with_title("Geotiffy")
             .with_icon(icon())
             .with_inner_size([1200.0, 800.0])
             .with_min_inner_size([480.0, 320.0]),

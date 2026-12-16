@@ -2,7 +2,7 @@
 # Takes the place of the crates.io package of the same name, through [patch.crates-io] in the workspace: the `gdal-sys`
 # crate asks for `gdal-src` 0.3 when its "bundled" feature is on.
 name = "gdal-src"
-description = "Builds the official releases of GDAL and PROJ statically, with only what geotiffy needs"
+description = "Builds the official releases of GDAL and PROJ statically, with only what Geotiffy needs"
 version = "0.3.100"
 edition.workspace = true
 rust-version.workspace = true

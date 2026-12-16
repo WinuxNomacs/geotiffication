@@ -253,7 +253,7 @@ PyPI gets one wheel each for Windows and Linux.
 
 - **Only for me** (first choice, no administrator prompt) **or for everyone,** chosen in the installer.
 - **Shortcuts:** Start menu always, desktop if ticked. `geotiffy` also works in a terminal (`PATH`), unless unticked.
-- **File types:** `.geotiffy` projects get the icon and open with a double-click. For `.tif` and `.tiff`, geotiffy appears under "Open
+- **File types:** `.geotiffy` projects get the icon and open with a double-click. For `.tif` and `.tiff`, Geotiffy appears under "Open
   with" and in Windows' "Default apps". Windows lets only the user make it the default, so the README shows how.
 - **A new version replaces the old one.** Uninstalling removes the program, shortcuts and associations, and leaves settings and projects.
 
@@ -272,7 +272,7 @@ Each part is a branch, merged when tested, with `README.md` and `upcoming-change
 - **Notices:** `cargo-about` 0.9.3 (2026-10-26, MIT or Apache-2.0) collects those of the Rust libraries. Those of GDAL, PROJ and the C
   libraries inside them, the fonts, the colour ramps, the EPSG data and the Independent JPEG Group's sentence are listed by hand, checked
   against what `crates/gdal-src/build.rs` builds. A check fails when a library is missing.
-- **"About geotiffy"** in the menu "File" (version, GDAL and PROJ, licences), and a command `geotiffy licences`: the program
+- **"About Geotiffy"** in the menu "File" (version, GDAL and PROJ, licences), and a command `geotiffy licences`: the program
   file alone must carry its notices too. The wheel gets the same text.
 - **Settings beside the program:** `settings.rs` in the app and `usual_cache` in `crates/core/src/web.rs` use one shared rule.
   `GEOTIFFY_SETTINGS` still wins.
@@ -300,7 +300,7 @@ Each part is a branch, merged when tested, with `README.md` and `upcoming-change
    Also of personal data in the files and in the whole history.
 2. `CHANGELOG.md`, a section "Install" in the README (Windows' warning, checking a download), version and date.
 3. A full trial run of the release. **The user** tries the MSI and the zip on Windows, with a short list.
-4. PyPI: done by the user, 2026-12-16. geotiffy is a "pending publisher" on PyPI and on TestPyPI. So the upload can be rehearsed on
+4. PyPI: done by the user, 2026-12-16. Geotiffy is a "pending publisher" on PyPI and on TestPyPI. So the upload can be rehearsed on
    TestPyPI first, with a trial version. `pypi.yml` cannot do that yet.
 5. After the user's yes the tag is pushed. **The user** looks at the draft and publishes it. Then every download is checked, and `pip install geotiffy`.
 6. **The user** applies to SignPath. Signing becomes a small phase of its own once they accept.
@@ -338,10 +338,10 @@ replaces a published package, so the engine cannot go there as it is).
 
 - **Icon:** three stacked layers, the upper one with pixels, chosen by the user out of three. `assets/icon.svg`, and `.ico` and `.png` made from
   it by `assets/make_icons.py`. In the window, in the Windows file with its version details (`winresource`, in `crates/geotiffy/build.rs`),
-  and in "About geotiffy".
+  and in "About Geotiffy".
 - **Notices:** `cargo xtask notices` writes `THIRD-PARTY.txt` (8,000 lines) with `cargo-about` 0.9.3 for the Rust libraries and a list of our own
   for the others (`crates/xtask/src/notices.rs`). It fails when the archives of GDAL, PROJ or libpng hold a licence that is on neither
-  of its lists, and a test fails when a Rust library or its version is missing. The program carries the text: "About geotiffy" in the menu
+  of its lists, and a test fails when a Rust library or its version is missing. The program carries the text: "About Geotiffy" in the menu
   "File", the command `licences`, and `geotiffy.licences()` in Python (`crates/core/src/licences.rs`).
 - **Settings beside the program:** in a folder `geotiffy-settings`, if there is one, with the downloaded tiles (`crates/core/src/settings_place.rs`).
   When they cannot be written there, the window says so.
@@ -409,7 +409,7 @@ Planned with the user on 2026-12-15.
 
 - **Style:** a script opens a file and uses its tools (`dsm = geotiffy.open("dsm.tif")`, `dsm.convert(...)`). Tools that take several files,
   such as `calculate` and `merge`, are functions of the module.
-- **Own arrays:** scripts read pixels as numpy arrays, and can save their own as a GeoTIFF. numpy is installed along with geotiffy.
+- **Own arrays:** scripts read pixels as numpy arrays, and can save their own as a GeoTIFF. numpy is installed along with Geotiffy.
 - **Package:** `pip install geotiffy` brings only the library. The window and the commands stay in the one program file.
 
 ### Proposed design
@@ -470,8 +470,8 @@ with dsm.edit() as edit:
 
 ### Results of the Python SDK, part 1
 
-- **No clash.** geotiffy (GDAL 3.13.4, PROJ 9.9.0) and rasterio 1.5.2 (GDAL 3.12.2) read, write and convert in one process, in three orders of
-  `import`, in turn and in 8 threads, on Windows and Linux, with Python 3.12 and 3.14. Settings given to rasterio do not reach geotiffy. On
+- **No clash.** Geotiffy (GDAL 3.13.4, PROJ 9.9.0) and rasterio 1.5.2 (GDAL 3.12.2) read, write and convert in one process, in three orders of
+  `import`, in turn and in 8 threads, on Windows and Linux, with Python 3.12 and 3.14. Settings given to rasterio do not reach Geotiffy. On
   Linux the library exports one name, `PyInit__engine`, and needs only libc, libm and libgcc_s.
 - **The package** has 26 MB on Windows and 27 MB on Linux (PyPI allows 100), and is one for all versions of Python from 3.11. rasterio needs 3.12, so on
   3.11 the tests beside it are skipped: there, opening, reading and converting were tried by hand, on both systems. The tests of part 2
@@ -479,7 +479,7 @@ with dsm.edit() as edit:
 - **Tests:** `crates/python/tests`, run with `uv run` (see `CLAUDE.md`), which builds the package first. Without the two repairs for forks,
   both tests for them fail.
 - **Other programs' settings:** `PROJ_DATA`, `PROJ_LIB`, `GDAL_DATA`, `GDAL_DRIVER_PATH` and `PROJ_NETWORK` change nothing. `GDAL_SKIP=GTiff` in the
-  environment does stop geotiffy from opening GeoTIFFs, in the program too.
+  environment does stop Geotiffy from opening GeoTIFFs, in the program too.
 - **Forked processes hung, repaired.** Python's `multiprocessing` forks on Linux up to 3.13. GDAL's shared threads do not exist in the copy, and it
   waited for them forever: 24 of 24 copies, and rasterio with several threads hangs as well. In our build a copy makes its own threads
   (`repair_threads` in `crates/gdal-src/build.rs`): 0 of 32 hang. It only holds when no other thread is at work in the moment of the fork,
@@ -683,7 +683,7 @@ program is to be measured. The same library can serve the remote files phase lat
   credited. It now says "no CA certificates were found on this system".
 - The network library and the rest of this part make the program 3.1 MB larger on Windows (71.9 to 75.0 MB). It is
   79.0 MB on Linux, where it still needs only libc, libm and libgcc_s.
-- `cargo deny` now looks only at the systems geotiffy is built for, since a crate used only in browsers has a licence that is not on the
+- `cargo deny` now looks only at the systems Geotiffy is built for, since a crate used only in browsers has a licence that is not on the
   list.
 - Tiles are in `%LOCALAPPDATA%\geotiffy\tiles` and `~/.cache/geotiffy/tiles`, not in `cache` as planned. PNG tiles are decoded by the
   `png` crate, JPEG tiles by GDAL.
@@ -798,7 +798,7 @@ Settings, kept by the window itself, with nothing to save:
 - 578 tests pass on Windows (25 s), 577 in the Linux container (13 s; the test of other computers is for Windows only). clippy and fmt
   are clean.
 - Real window on Windows: the menu, "Save project", "New" and opening the project again, with the same layers, view and the title
-  "hills - geotiffy". In WSL the window stays open on Wayland and X11, with the menu "File".
+  "hills - Geotiffy". In WSL the window stays open on Wayland and X11, with the menu "File".
 
 ### Results of projects, part 3
 
@@ -1891,7 +1891,7 @@ On 2026-12-13, with rasterio 1.5.2 on 20 threads, on a generated 40,000 x 40,000
 ## macOS: for the session on the user's Mac
 
 After the first release (the user's decision, 2026-12-16): full support for macOS, with testing and a search for faults, in a session on
-the user's Mac. geotiffy has never been built or run on macOS.
+the user's Mac. Geotiffy has never been built or run on macOS.
 
 **To begin:** check the repository out, install Xcode's command line tools, CMake and Rust, and follow "Environment" in `CLAUDE.md`. Ask first
 whether the Mac has Apple silicon or an Intel processor: an Intel one needs its own build.
@@ -1930,7 +1930,7 @@ QGIS is GPL-2.0 and this program is MIT or Apache-2.0: follow its behaviour, but
 
 ## Open decisions
 
-- geotiffy in a web browser, such as a plugin for WebODM (asked by the user on 2026-12-15, not important now). Looked into, nothing built:
+- Geotiffy in a web browser, such as a plugin for WebODM (asked by the user on 2026-12-15, not important now). Looked into, nothing built:
   - **The whole window in a browser: very large, and unproven.** egui runs in browsers, but GDAL and PROJ are C++ and need the target
     `wasm32-unknown-emscripten`, for which wasm-bindgen's support is experimental (its guide, 2026-12-15). A way around that, not tried: two
     programs, the window and the engine, that send each other messages. 29 source files of the window use the engine directly. gdal3.js shows
@@ -1941,7 +1941,7 @@ QGIS is GPL-2.0 and this program is MIT or Apache-2.0: follow its behaviour, but
     send it back after an edit.
   - **If it is ever wanted,** begin with a trial: the engine opens one GeoTIFF in a browser and draws a piece of it.
   - **Viewing alone** would bring WebODM little: it draws maps on its server already, with colours, hillshade and formulas (`app/api/tiler.py`).
-  - **For WebODM the better way** is a plugin that runs geotiffy on the server, beside the files, through the Python SDK: WebODM's plugins can bring Python
+  - **For WebODM the better way** is a plugin that runs Geotiffy on the server, beside the files, through the Python SDK: WebODM's plugins can bring Python
     packages, pages and background jobs. The browser then only shows pictures and sends what was drawn. So the SDK should need no window, draw any part
     of a map to a picture, and make every edit that the window makes.
 - WebP, LZMA and JPEG XL compression, each of which needs one more library (after the first release: JPEG XL and WebP files
@@ -1963,7 +1963,7 @@ QGIS is GPL-2.0 and this program is MIT or Apache-2.0: follow its behaviour, but
   only when the user saves it ([details](#done-styling)).
 - 2026-12-13: converting: one Export form on the right, the common datum grids built in, and JPEG and rounded heights offered
   beside exact compression ([details](#done-convert-and-process-files)).
-- 2026-12-14: the program is called geotiffy, formerly geotiffication ([details](#done-a-new-name)).
+- 2026-12-14: the program is called Geotiffy, formerly geotiffication ([details](#done-a-new-name)).
 - 2026-12-14: analysis: charts in a panel below the map, missing values stay missing in formulas, volumes against a level, an outline or
   a second raster, and contours as GeoJSON, Shapefile and DXF ([details](#done-analysis)).
 - 2026-12-14: editing: undo until closing, "Save" replaces the checked file without keeping the old one, JPEG stays JPEG, and filling,

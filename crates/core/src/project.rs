@@ -460,9 +460,9 @@ fn parse(text: &[u8], folder: &Path) -> Result<Project> {
     };
     let header: Header = serde_json::from_slice(text).map_err(damaged)?;
     match header.geotiffy_project {
-        None => return Err(Error::new("it is not a project made by geotiffy")),
+        None => return Err(Error::new("it is not a project made by Geotiffy")),
         Some(version) if version > VERSION => {
-            return Err(Error::new("it was made by a later version of geotiffy"));
+            return Err(Error::new("it was made by a later version of Geotiffy"));
         }
         Some(_) => {}
     }
@@ -507,7 +507,7 @@ fn parse(text: &[u8], folder: &Path) -> Result<Project> {
             let content = match (entry.file, entry.style, entry.basemap) {
                 (Some(file), Some(style), None) => {
                     if !style.is_known() {
-                        return Err(wrong("has a style made by a later version of geotiffy"));
+                        return Err(wrong("has a style made by a later version of Geotiffy"));
                     }
                     LayerContent::File {
                         style: style
@@ -733,7 +733,7 @@ impl BasemapEntry {
                 finest_level: None,
                 credit: None,
             } => Service::find(&key)
-                .ok_or_else(|| Error::new("this version of geotiffy does not know its service")),
+                .ok_or_else(|| Error::new("this version of Geotiffy does not know its service")),
             BasemapEntry {
                 service: None,
                 name: Some(name),

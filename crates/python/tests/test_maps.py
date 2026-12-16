@@ -83,7 +83,7 @@ def test_a_style_that_cannot_be_used_is_refused(hills, tmp_path):
     style["show"]["ramp"]["band"]["number"] = 4
     for wrong, error, message in [
         (style, geotiffy.Error, r"cannot use the style for .*hills\.tif: "),
-        ({}, geotiffy.Error, "cannot use the style: it is not a style made by geotiffy"),
+        ({}, geotiffy.Error, "cannot use the style: it is not a style made by Geotiffy"),
         ({"geotiffy_style": 1, "show": "nothing"}, geotiffy.Error, "cannot use the style: it is damaged"),
         ({"geotiffy_style": float("nan")}, ValueError, "JSON"),
         ({"geotiffy_style": raster}, TypeError, "a style has no Raster"),

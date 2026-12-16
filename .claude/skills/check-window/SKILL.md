@@ -1,6 +1,6 @@
 ---
 name: check-window
-description: Open the real geotiffy window on Windows and in WSL, capture it and look at it. Use after any change to the app, its graphics or its dependencies, since the automated tests draw without a real window and miss driver crashes.
+description: Open the real Geotiffy window on Windows and in WSL, capture it and look at it. Use after any change to the app, its graphics or its dependencies, since the automated tests draw without a real window and miss driver crashes.
 ---
 
 # Check the real window
@@ -43,7 +43,7 @@ grey on top (`calculated.png`), shows the tools for a table of new values (`recl
 says that only whole numbers form them), shows the tool for colours (`colours.png`), draws contours into a DXF file and says how
 many (`contours.png`, `drawn.png`), makes a hillshade (`terrain.png`) that becomes a layer on top (`shade.png`), measures an area (`area.png`),
 saves a picture from the menu "File" (`file-menu.png`, `saved.png`, see-through around the hills), saves the map as a project,
-empties the map (`new.png`), opens the project again (`project.png`, the hills as they were), shows "About geotiffy" with the icon (`about.png`, `licences.png`) and opens the file dialog. Expect "style file exists: True", "roots.tif exists: True",
+empties the map (`new.png`), opens the project again (`project.png`, the hills as they were), shows "About Geotiffy" with the icon (`about.png`, `licences.png`) and opens the file dialog. Expect "style file exists: True", "roots.tif exists: True",
 "lines.dxf exists: True", "shade.tif exists: True",
 "style saved elsewhere: True", "exported.tif exists: True", "saved.png exists: True", "hills.geotiffy exists: True" and
 "dialog: Open files", and "Results" floating at the end (`after.png`).

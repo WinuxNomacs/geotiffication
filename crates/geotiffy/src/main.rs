@@ -92,7 +92,7 @@ enum Command {
     Picture(picture::Arguments),
     /// Open a file or a project in the window
     View { file: PathBuf },
-    /// Print the licences of geotiffy and of everything built into it
+    /// Print the licences of Geotiffy and of everything built into it
     Licences,
 }
 

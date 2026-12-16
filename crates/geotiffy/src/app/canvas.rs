@@ -357,7 +357,7 @@ impl App {
         }
         ui.separator();
         let hint = "Which version this is, and the licences of everything inside";
-        if item(ui, "About geotiffy", true, hint) {
+        if item(ui, "About Geotiffy", true, hint) {
             self.about = Some(About::new(&context));
         }
     }

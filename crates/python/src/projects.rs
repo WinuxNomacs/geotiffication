@@ -167,7 +167,7 @@ pub fn basemap(name: &str, url: &str, finest_level: u8, credit: &str) -> PyResul
     Ok(Service::of(service, false))
 }
 
-/// Those that geotiffy knows.
+/// Those that Geotiffy knows.
 #[pyfunction]
 pub fn basemaps() -> Vec<Service> {
     let listed = geotiffy_core::Service::listed().into_iter();

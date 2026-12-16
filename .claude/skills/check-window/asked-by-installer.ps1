@@ -1,5 +1,5 @@
 # Asks the window to close in the way of an installer that replaces the program (Restart Manager), while it has edits that are
-# not saved. Nothing is installed. Uses a copy of the program and of the file in $Out, so that no other geotiffy is asked. Run
+# not saved. Nothing is installed. Uses a copy of the program and of the file in $Out, so that no other Geotiffy is asked. Run
 # from the repository root.
 param([Parameter(Mandatory)][string]$Out, [Parameter(Mandatory)][string]$File)
 $drive=Join-Path $PSScriptRoot 'drive-window.ps1'

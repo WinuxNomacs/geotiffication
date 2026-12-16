@@ -44,7 +44,7 @@ class Basemap:
     """From 0 to 22. Finer pictures enlarge its tiles."""
     credit: str = ""
     key: str | None = field(default=None, init=False)
-    """The word for a service that geotiffy knows, such as "openstreetmap"."""
+    """The word for a service that Geotiffy knows, such as "openstreetmap"."""
     link: str | None = field(default=None, init=False, repr=False)
     """A page about such a service."""
     terms: str | None = field(default=None, init=False)
@@ -71,7 +71,7 @@ class Basemap:
 
 
 def basemaps() -> list[Basemap]:
-    """The services that geotiffy knows, with their credits and terms."""
+    """The services that Geotiffy knows, with their credits and terms."""
     return [Basemap._of(about) for about in _engine.basemaps()]
 
 

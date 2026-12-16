@@ -121,9 +121,9 @@ fn parse(text: &[u8]) -> Result<Style> {
     };
     let header: Header = serde_json::from_slice(text).map_err(damaged)?;
     match header.geotiffy_style {
-        None => return Err(Error::new("it is not a style made by geotiffy")),
+        None => return Err(Error::new("it is not a style made by Geotiffy")),
         Some(version) if version > VERSION => {
-            return Err(Error::new("it was made by a later version of geotiffy"));
+            return Err(Error::new("it was made by a later version of Geotiffy"));
         }
         Some(_) => {}
     }
