@@ -260,7 +260,8 @@ PyPI gets one wheel each for Windows and Linux.
 ### Parts
 
 **Where the work stands (2026-12-16):** parts 1 to 3 are done and merged (results of [part 1](#results-of-packaging-part-1),
-[part 2](#results-of-packaging-part-2) and [part 3](#results-of-packaging-part-3)). Part 4 is next.
+[part 2](#results-of-packaging-part-2) and [part 3](#results-of-packaging-part-3)). Of part 4, the [review](#results-of-the-release-part-41-the-review) is done and
+merged, and the documents are next.
 
 Each part is a branch, merged when tested, with `README.md` and `upcoming-changes.md` kept current.
 
@@ -335,7 +336,9 @@ replaces a published package, so the engine cannot go there as it is).
 ### Results of the release, part 4.1: the review
 
 2026-12-16. Five reviewers, each with a part of the code, and Claude for the packaging and the workflows. Each finding is checked in the code
-and gets a test that fails without its correction. Open ones are marked `[ ]`.
+and gets a test that fails without its correction. Open ones are marked `[ ]`. All are corrected but D12, which comes with the release's
+documents. Afterwards 700 tests pass on Windows, 696 on Linux, 149 and 154 of the Python package, and the real window was looked at on
+Windows, with edits, every button and the installer's question to close.
 
 **Secrets and personal data:** all 216 commits, 1,472 versions of files and all pictures looked through. No keys, tokens, logins, addresses of
 people, names in folders or metadata. Coordinates are those of cities, and of the public Aukerman pieces.
