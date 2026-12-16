@@ -1,5 +1,6 @@
 //! Saving what the map shows as a picture.
 
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use geotiffy_core::{
@@ -139,7 +140,9 @@ pub fn save(order: &Order, file: &Path, overwrite: bool) -> Result<String, Strin
                 let basemap = Basemap::new(service.clone(), map);
                 let basemap = basemap.map_err(|error| error.to_string())?;
                 let needed = basemap.needed(order.area, order.width, order.height, *level);
-                let (tiles, errors) = order.web.get().tiles(service, &needed);
+                let found =
+                    (order.web.get()).tiles(service, &needed, &mut |_| ControlFlow::Continue(()));
+                let (tiles, errors) = found.map_err(|error| error.to_string())?;
                 if let Some(first) = errors.first() {
                     let (lost, all, name) = (errors.len(), needed.len(), &service.name);
                     missing +=

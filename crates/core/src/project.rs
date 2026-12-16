@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::basemap::{Basemap, Service, Tiles};
 use crate::crs::Crs;
 use crate::error::{Error, Result, printable};
+use crate::job::OnProgress;
 use crate::map_picture::{Drawn, draw_map};
 use crate::new_file::NewFile;
 use crate::placed::{Area, Drawing, PlacedRaster};
@@ -166,12 +167,13 @@ impl Project {
     /// through `web`; tiles that cannot be are left out, and said so in the notes. A service that a user added is drawn only
     /// when it is among `own`, the services this computer knows by the same name and address: a project alone never makes
     /// the program connect to an address it names. Without a coordinate system, the map has that of its lowest raster that
-    /// has one.
+    /// has one. The progress is that of the tiles: for each basemap it goes from 0 to 1.
     pub fn draw(
         &self,
         size: impl Into<PictureSize>,
         web: &Web,
         own: &[Service],
+        on_progress: OnProgress,
     ) -> Result<MapPicture> {
         enum Shown {
             Raster(Style, f32, Box<PlacedRaster>),
@@ -240,7 +242,7 @@ impl Project {
                 Shown::Basemap(basemap, opacity) => Placed::Basemap(basemap, *opacity),
             })
             .collect();
-        let mut drawn = draw_placed(&placed, self.view, size.into(), web)?;
+        let mut drawn = draw_placed(&placed, self.view, size.into(), web, on_progress)?;
         notes.append(&mut drawn.notes);
         Ok(MapPicture { notes, ..drawn })
     }
@@ -295,6 +297,7 @@ impl Project {
 impl PlacedRaster {
     /// Draws a part of a map with a basemap under this raster, whose tiles are downloaded as by [`Project::draw`]. `map` is
     /// what the raster was placed on.
+    #[allow(clippy::too_many_arguments)]
     pub fn draw_over(
         &self,
         service: &Service,
@@ -303,6 +306,7 @@ impl PlacedRaster {
         area: Area,
         (width, height): (usize, usize),
         web: &Web,
+        on_progress: OnProgress,
     ) -> Result<MapPicture> {
         let info = self.raster().info();
         let own = info.crs.as_ref().ok_or_else(|| {
@@ -321,6 +325,7 @@ impl PlacedRaster {
             Some(area),
             PictureSize::Exactly(width, height),
             web,
+            on_progress,
         )
     }
 }
@@ -337,6 +342,7 @@ fn draw_placed(
     area: Option<Area>,
     size: PictureSize,
     web: &Web,
+    on_progress: OnProgress,
 ) -> Result<MapPicture> {
     let rasters = || {
         layers.iter().filter_map(|layer| match layer {
@@ -375,7 +381,7 @@ fn draw_placed(
                     return Ok((None, None));
                 };
                 let needed = basemap.needed(area, width, height, level);
-                let (tiles, errors) = web.tiles(service, &needed);
+                let (tiles, errors) = web.tiles(service, &needed, on_progress)?;
                 let is_new = !service.credit.is_empty() && !credits.contains(&service.credit);
                 if is_new && !tiles.is_empty() {
                     credits.push(service.credit.clone());

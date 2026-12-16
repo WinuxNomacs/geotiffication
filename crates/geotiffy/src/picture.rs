@@ -1,4 +1,5 @@
 use std::error::Error;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use clap::Args;
@@ -49,7 +50,7 @@ pub fn run(arguments: &Arguments) -> Result<(), Box<dyn Error>> {
         }
         let mut project = Project::load(&arguments.file)?;
         project.layers.extend(basemap.map(below));
-        let picture = project.draw(size, &web(), &own)?;
+        let picture = project.draw(size, &web(), &own, &mut |_| ControlFlow::Continue(()))?;
         let files = project.layers.iter().filter_map(ProjectLayer::file);
         (picture, files.map(Path::to_path_buf).collect())
     } else {
@@ -88,7 +89,8 @@ pub fn run(arguments: &Arguments) -> Result<(), Box<dyn Error>> {
                     view: None,
                     layers: vec![file, below(service)],
                 };
-                (project.draw(size, &web(), &own)?, Vec::new())
+                let go_on = &mut |_| ControlFlow::Continue(());
+                (project.draw(size, &web(), &own, go_on)?, Vec::new())
             }
         }
     };

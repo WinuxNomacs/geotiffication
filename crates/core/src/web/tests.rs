@@ -1,5 +1,6 @@
 //! Downloads from a server on 127.0.0.1 that answers as each test needs.
 
+use std::ops::ControlFlow;
 use std::time::Duration;
 
 use test_files::tile_server::{Reply, TileServer, png_of_size, tile_colour, tile_jpeg, tile_png};
@@ -148,7 +149,15 @@ fn each_computer_is_asked_for_at_most_two_tiles_at_once() {
         Reply::new(200, tile_png(level, x, y)).after(Duration::from_millis(150))
     });
     let tiles: Vec<TileNumber> = (0..8).map(|x| TileNumber { x, ..TILE }).collect();
-    let (found, errors) = web(&tempfile::tempdir().unwrap()).tiles(&service(&server), &tiles);
+    let mut told = Vec::new();
+    let (found, errors) = web(&tempfile::tempdir().unwrap())
+        .tiles(&service(&server), &tiles, &mut |done| {
+            told.push(done);
+            ControlFlow::Continue(())
+        })
+        .unwrap();
+    assert_eq!((told[0], told.last()), (0.0, Some(&1.0)));
+    assert!(told.is_sorted());
     assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(found.len(), 8);
     assert_eq!(server.most_at_once(), 2);
@@ -164,6 +173,67 @@ fn a_service_that_takes_too_long_is_given_up() {
         error.ends_with("the service took too long to answer"),
         "{error}"
     );
+}
+
+#[test]
+fn getting_tiles_can_be_stopped_while_a_service_does_not_answer() {
+    let server =
+        TileServer::start(|_| Reply::new(200, tile_png(3, 4, 5)).after(Duration::from_secs(5)));
+    let tiles: Vec<TileNumber> = (0..8).map(|x| TileNumber { x, ..TILE }).collect();
+    let web = Web::with_timeout(None, Duration::from_secs(5));
+    let start = Instant::now();
+    let stopped = web.tiles(&service(&server), &tiles, &mut |_| match start.elapsed()
+        < Duration::from_millis(300)
+    {
+        true => ControlFlow::Continue(()),
+        false => ControlFlow::Break(()),
+    });
+    assert!(stopped.unwrap_err().is_cancelled());
+    assert!(start.elapsed() < Duration::from_secs(3));
+    assert_eq!(server.requests().len(), 2);
+}
+
+#[test]
+fn a_computer_that_does_not_answer_again_and_again_is_left_alone_for_a_while() {
+    let is_down = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let down = is_down.clone();
+    let server = TileServer::start(move |_| {
+        let delay = Duration::from_secs(if down.load(Ordering::SeqCst) { 2 } else { 0 });
+        Reply::new(200, tile_png(3, 4, 5)).after(delay)
+    });
+    let web = Web::with_timeout(None, Duration::from_millis(100));
+    let get = |x| {
+        let tile = TileNumber { x, ..TILE };
+        web.tile(&service(&server), tile)
+            .map_err(|error| error.to_string())
+    };
+    for _ in 0..2 {
+        // An answer between the failures makes good for them.
+        is_down.store(true, Ordering::SeqCst);
+        for x in 0..7 {
+            assert!(get(x).unwrap_err().ends_with("took too long to answer"));
+        }
+        is_down.store(false, Ordering::SeqCst);
+        assert!(get(7).is_ok());
+    }
+    is_down.store(true, Ordering::SeqCst);
+    let tiles: Vec<TileNumber> = (0..100).map(|x| TileNumber { x, ..TILE }).collect();
+    let asked = server.requests().len();
+    let (found, errors) = web
+        .tiles(
+            &service(&server),
+            &tiles,
+            &mut |_| ControlFlow::Continue(()),
+        )
+        .unwrap();
+    assert_eq!((found.len(), errors.len()), (0, 100));
+    let expected = "127.0.0.1 did not answer 8 times in a row, and is not asked again for";
+    let not_asked = errors
+        .iter()
+        .filter(|error| error.to_string().contains(expected));
+    assert!(not_asked.count() >= 91, "{errors:?}");
+    // Two are under way at once, so one more can have begun.
+    assert!((8..=9).contains(&(server.requests().len() - asked)));
 }
 
 #[test]

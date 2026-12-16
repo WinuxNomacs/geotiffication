@@ -347,12 +347,12 @@ impl Document {
         }
     }
 
-    /// `None` when something in it makes no sense.
     /// Whether this version of the program knows what it says.
     pub(crate) fn is_known(&self) -> bool {
         self.geotiffy_style <= VERSION
     }
 
+    /// `None` when something in it makes no sense.
     pub(crate) fn style(self) -> Option<Style> {
         let colours = match self.show {
             Show::Bands { red, green, blue } => {
