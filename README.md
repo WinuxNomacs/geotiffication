@@ -1,3 +1,5 @@
+![geotiffy: view, edit and analyse GeoTIFF files in a desktop app, on the command line, and from Rust and Python](assets/splash.jpg)
+
 # geotiffy
 
 View, edit and analyse GeoTIFF files, and read PNG, JPEG, ERDAS Imagine and ASCII grid files, from one self-contained program: a native desktop app, a command line for
