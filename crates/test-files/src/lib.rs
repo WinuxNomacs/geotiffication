@@ -205,6 +205,11 @@ pub fn write_survey(path: &Path) {
 
 /// Writes a raster that claims a million million pixels and holds none of them.
 pub fn write_empty_giant(path: &Path) {
+    write_empty(path, (1_000_000, 1_000_000));
+}
+
+/// Writes a small file that claims this size and holds no pixels.
+pub fn write_empty(path: &Path, (width, height): (usize, usize)) {
     let options = RasterCreationOptions::from_iter([
         "TILED=YES",
         "BLOCKXSIZE=8192",
@@ -214,7 +219,7 @@ pub fn write_empty_giant(path: &Path) {
     ]);
     let driver = DriverManager::get_driver_by_name("GTiff").unwrap();
     driver
-        .create_with_band_type_with_options::<u8, _>(path, 1_000_000, 1_000_000, 1, &options)
+        .create_with_band_type_with_options::<u8, _>(path, width, height, 1, &options)
         .unwrap()
         .close()
         .unwrap();
@@ -503,6 +508,11 @@ pub fn write_hills(path: &Path, epsg: u32, corner: (f64, f64), pixel: (f64, f64)
 
 /// Has the first band say that its values are feet.
 pub fn measure_in_feet(path: &Path) {
+    measure_in(path, "ft");
+}
+
+/// Says that the values of the first band are in this unit.
+pub fn measure_in(path: &Path, unit: &str) {
     let dataset = Dataset::open_ex(
         path,
         DatasetOptions {
@@ -512,8 +522,9 @@ pub fn measure_in_feet(path: &Path) {
     )
     .unwrap();
     let band = dataset.rasterband(1).unwrap();
+    let unit = std::ffi::CString::new(unit).unwrap();
     // SAFETY: the handle belongs to `band`, and the name is copied.
-    unsafe { gdal_sys::GDALSetRasterUnitType(band.c_rasterband(), c"ft".as_ptr()) };
+    unsafe { gdal_sys::GDALSetRasterUnitType(band.c_rasterband(), unit.as_ptr()) };
     dataset.close().unwrap();
 }
 
@@ -934,6 +945,21 @@ pub fn describe(path: &Path, entries: &[(&str, &str)]) {
     for (key, value) in entries {
         dataset.set_metadata_item(key, value, "").unwrap();
     }
+    dataset.close().unwrap();
+}
+
+/// Has a GeoTIFF file say that its overviews are in some other file.
+pub fn name_overviews(path: &Path, other: &Path) {
+    let mut dataset = Dataset::open_ex(
+        path,
+        DatasetOptions {
+            open_flags: GdalOpenFlags::GDAL_OF_UPDATE,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let other = other.to_str().unwrap();
+    (dataset.set_metadata_item("OVERVIEW_FILE", other, "OVERVIEWS")).unwrap();
     dataset.close().unwrap();
 }
 

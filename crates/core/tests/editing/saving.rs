@@ -534,6 +534,102 @@ fn a_file_that_is_protected_against_writing_is_not_replaced() {
 }
 
 #[test]
+fn files_beside_a_raster_that_are_protected_against_writing_are_not_replaced() {
+    let (folder, path) = heights();
+    test_files::build_overviews(&path, "AVERAGE", &[2], true);
+    let mut editing = start(&path);
+    edit(&mut editing, &set(placed(&SQUARE), &[1.0]));
+    let overviews = folder.path().join("sample.tif.ovr");
+    protect(&overviews, true);
+    let error = save_failure(&editing);
+    protect(&overviews, false);
+    assert!(
+        error.contains("sample.tif.ovr, which belongs to it, is protected"),
+        "{error}"
+    );
+    assert_eq!(names(folder.path()), ["sample.tif", "sample.tif.ovr"]);
+    save(&mut editing);
+}
+
+#[test]
+fn a_file_that_is_protected_against_writing_can_be_saved_under_another_name() {
+    let (folder, path) = folder_with(|path| write_colours(path, "GTiff", &["TILED=YES"]));
+    protect(&path, true);
+    let mut editing = start(&path);
+    edit(&mut editing, &set(placed(&SQUARE), &[1.0]));
+    let expected = unsaved(&editing, 1);
+    let result = folder.path().join("new.tif");
+    let outcome = editing.save_as(&result, false, &mut go_on);
+    protect(&path, false);
+    outcome.unwrap();
+    assert!(saved(&result, 1) == expected);
+    assert!(!fs::metadata(&result).unwrap().permissions().readonly());
+}
+
+#[test]
+fn what_other_programs_measure_while_a_file_is_edited_does_not_stop_saving() {
+    let (folder, path) = folder_with(|path| write_colours(path, "GTiff", &["TILED=YES"]));
+    let mut editing = start(&path);
+    edit(&mut editing, &set(placed(&SQUARE), &[1.0]));
+    let measured = "<PAMDataset><PAMRasterBand band=\"1\"><Metadata><MDI key=\"STATISTICS_MAXIMUM\">9</MDI></Metadata>\
+        </PAMRasterBand></PAMDataset>";
+    let about = folder.path().join("sample.tif.aux.xml");
+    fs::write(&about, measured).unwrap();
+    assert!(!editing.has_changed_outside());
+    let expected = unsaved(&editing, 1);
+    let result = folder.path().join("new.tif");
+    editing.save_as(&result, false, &mut go_on).unwrap();
+    save(&mut editing);
+    for file in [&path, &result] {
+        assert!(saved(file, 1) == expected);
+        assert!(test_files::kept_statistics(file).is_empty());
+    }
+}
+
+#[test]
+fn a_file_whose_bands_mark_missing_pixels_differently_is_not_edited() {
+    let (folder, path) = folder_with(|path| {
+        test_files::write_bytes(path, (20, 10, 3), (0.0, 0.0), 1.0, |x, y, _| (x + y) as u8);
+    });
+    let about = folder.path().join("sample.tif.aux.xml");
+    let mark = |last: f64| {
+        let band = |(index, value)| {
+            format!(
+                "<PAMRasterBand band=\"{index}\"><NoDataValue>{value}</NoDataValue></PAMRasterBand>"
+            )
+        };
+        let bands = [(1, 5.0), (3, last)].map(band).concat();
+        fs::write(&about, format!("<PAMDataset>{bands}</PAMDataset>")).unwrap();
+        Editing::new(&Raster::open(&path).unwrap())
+    };
+    let error = mark(7.0).err().unwrap().to_string();
+    assert!(error.contains("different values, 5 and 7"), "{error}");
+    assert!(mark(5.0).is_ok());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_to_a_file_with_others_beside_it_is_not_replaced() {
+    let (folder, path) = heights();
+    let link = folder.path().join("link.tif");
+    std::os::unix::fs::symlink(&path, &link).unwrap();
+    let mut editing = start(&link);
+    edit(&mut editing, &set(placed(&SQUARE), &[1.0]));
+    test_files::build_overviews(&path, "AVERAGE", &[2], true);
+    let error = save_failure(&editing);
+    assert!(error.contains("sample.tif.ovr beside it"), "{error}");
+    fs::remove_file(folder.path().join("sample.tif.ovr")).unwrap();
+    save(&mut editing);
+    assert_eq!(saved(&path, 1)[40 * WIDTH + 50], 1.0);
+}
+
+fn protect(file: &Path, is_protected: bool) {
+    let mut permissions = fs::metadata(file).unwrap().permissions();
+    permissions.set_readonly(is_protected);
+    fs::set_permissions(file, permissions).unwrap();
+}
+
+#[test]
 fn the_other_images_in_a_file_stay() {
     let (folder, path) = folder_with(|path| write_colours(path, "GTiff", &["TILED=YES"]));
     let other = folder.path().join("other.tif");
@@ -621,4 +717,24 @@ fn a_file_that_another_program_holds_open_stays_and_so_do_the_edits() {
     }
     save(&mut editing);
     assert_eq!(saved(&path, 1)[40 * WIDTH + 50], 1.0);
+}
+
+#[test]
+fn a_raster_that_names_another_one_as_its_overviews_never_changes_that_one() {
+    let (folder, path) = heights();
+    let (width, height) = (WIDTH / 2, HEIGHT / 2);
+    let other = folder.path().join("other.tif");
+    test_files::write_numbers(&other, (width, height), &vec![77_f32; width * height]);
+    test_files::name_overviews(&path, &other);
+    let before = fs::read(&other).unwrap();
+    let mut editing = start(&path);
+    edit(&mut editing, &set(Spot::Everywhere, &[5.0]));
+    let new = folder.path().join("new.tif");
+    editing.save_as(&new, false, &mut go_on).unwrap();
+    save(&mut editing);
+    assert_eq!((saved(&path, 1)[0], saved(&new, 1)[0]), (5.0, 5.0));
+    assert!(
+        fs::read(&other).unwrap() == before,
+        "the other file has changed"
+    );
 }

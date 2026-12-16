@@ -201,3 +201,53 @@ fn in_a_folder_that_cannot_be_written_they_are_kept_elsewhere_for_a_while() {
     assert_eq!(names(folder.path()), ["map.tif"]);
     drop(read_only);
 }
+
+/// Says in the description beside a raster that its overviews are in some other file.
+fn name_overviews(path: &Path, others: &str) {
+    let others = others.replace('&', "&amp;").replace('<', "&lt;");
+    let text = format!(
+        "<PAMDataset><Metadata domain=\"OVERVIEWS\"><MDI key=\"OVERVIEW_FILE\">{others}</MDI></Metadata></PAMDataset>"
+    );
+    fs::write(path.with_file_name("map.tif.aux.xml"), text).unwrap();
+}
+
+#[test]
+fn a_raster_never_opens_files_that_it_names() {
+    let (folder, path) = folder_with(|path| test_files::write(path, "NONE"));
+    let (width, height) = (test_files::WIDTH / 2, test_files::HEIGHT / 2);
+    let other = folder.path().join("other.tif");
+    test_files::write_numbers(&other, (width, height), &vec![77_f32; width * height]);
+    // What GDAL reads as a raster that shows another one.
+    let showing = |width: usize, height: usize| {
+        format!(
+            "<VRTDataset rasterXSize=\"{width}\" rasterYSize=\"{height}\"><VRTRasterBand dataType=\"Float32\" band=\"1\">\
+             <SimpleSource><SourceFilename>{}</SourceFilename><SourceBand>1</SourceBand></SimpleSource></VRTRasterBand></VRTDataset>",
+            other.display()
+        )
+    };
+    let opens = |what: &str| {
+        let info = Raster::open(&path).unwrap().info().clone();
+        assert_eq!(
+            (info.bands[0].overviews, info.has_mask),
+            (0, false),
+            "{what}"
+        );
+    };
+    opens("nothing named");
+    name_overviews(&path, &other.display().to_string());
+    opens("a file");
+    name_overviews(&path, ":::BASE:::other.tif");
+    opens("a file beside it");
+    name_overviews(&path, &showing(width, height));
+    opens("a description of a raster");
+    fs::remove_file(folder.path().join("map.tif.aux.xml")).unwrap();
+    for (ending, size) in [
+        ("ovr", (width, height)),
+        ("msk", (test_files::WIDTH, test_files::HEIGHT)),
+    ] {
+        let beside = folder.path().join(format!("map.tif.{ending}"));
+        fs::write(&beside, showing(size.0, size.1)).unwrap();
+        opens(ending);
+        fs::remove_file(beside).unwrap();
+    }
+}

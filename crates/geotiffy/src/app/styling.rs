@@ -10,6 +10,8 @@ use geotiffy_core::{
 use super::layers::{Action, note, warning};
 use super::legend::{class_names, class_spread, number, show_ramp, texts, value_name};
 use super::panels;
+use super::sources::conversion;
+use super::status::number_text;
 
 #[derive(Default)]
 pub struct Styling {
@@ -27,6 +29,8 @@ struct Typed {
     layer: LayerId,
     /// Counted from 0, in the style.
     channel: usize,
+    /// What the fields were about when typing began. Something else chosen since takes their place.
+    of: (usize, Rule, Option<Range>),
     texts: [String; 2],
     problem: Option<&'static str>,
 }
@@ -150,6 +154,7 @@ impl Styling {
                 choose_band(ui, "Band:", &raster.info, band, has_palette);
             }
         }
+        show_conversion(ui, &raster.info, &style);
         let is_finding = finding.contains(&&id);
         let has_range = match &style.colours {
             Colours::Classes(classes) => classes.split == Split::EqualSteps,
@@ -475,9 +480,12 @@ impl Styling {
     /// Two fields for the ends of a range. What is typed counts once it makes sense, and until then the old range stays.
     fn show_range(&mut self, ui: &mut Ui, layer: LayerId, index: usize, channel: &mut Channel) {
         let is_here = |typed: &Typed| (typed.layer, typed.channel) == (layer, index);
+        // One that follows from the pixels may just have been found.
+        let range = channel.range.filter(|_| channel.rule == Rule::Typed);
+        let of = (channel.band, channel.rule, range);
         let shown = channel.range.as_ref().map(texts).unwrap_or_default();
         let typed = self.typed.take_if(|typed| is_here(typed));
-        let (mut ends, mut problem) = match typed {
+        let (mut ends, mut problem) = match typed.filter(|typed| typed.of == of) {
             Some(typed) => (typed.texts, typed.problem),
             None => (shown.clone(), None),
         };
@@ -528,6 +536,7 @@ impl Styling {
         self.typed = Some(Typed {
             layer,
             channel: index,
+            of,
             texts: ends,
             problem,
         });
@@ -556,6 +565,28 @@ fn hidden_values(text: &str) -> Option<Vec<Range>> {
     };
     let hidden: Vec<Range> = parts.map(range).collect::<Option<_>>()?;
     (hidden.len() <= MOST_HIDDEN).then_some(hidden)
+}
+
+/// A style is about the numbers in the file, and all else in the window shows what they stand for.
+fn show_conversion(ui: &mut Ui, info: &RasterInfo, style: &Style) {
+    let is_about_numbers = !matches!(
+        style.colours,
+        Colours::Relief { .. } | Colours::Palette { .. }
+    );
+    let band = style.bands().first().copied().unwrap_or(1);
+    let (scale, offset) = conversion(info, band);
+    if is_about_numbers && (scale, offset) != (1.0, 0.0) {
+        let offset = match offset {
+            0.0 => String::new(),
+            offset if offset < 0.0 => format!(" - {}", number_text(-offset)),
+            offset => format!(" + {}", number_text(offset)),
+        };
+        let text = format!(
+            "The numbers here are those stored in the file. They stand for themselves × {}{offset}.",
+            number_text(scale)
+        );
+        note(ui, &text);
+    }
 }
 
 /// What colours the pixels of a style, and what it could not find.
@@ -686,20 +717,18 @@ fn choose_split(ui: &mut Ui, classes: &mut Classes) {
 
 /// The colour, the lower end and the name of each class.
 fn show_classes(ui: &mut Ui, classes: &mut Classes) {
-    let (texts, spread) = (class_names(classes), class_spread(classes));
+    let (texts, spread) = (class_names(classes, (1.0, 0.0)), class_spread(classes));
     for (index, text) in texts.iter().enumerate() {
-        ui.push_id(index, |ui| {
-            ui.horizontal(|ui| {
-                choose_colour(ui, &mut classes.classes_mut()[index].colour, text);
-                let size = vec2(72.0, ui.spacing().interact_size.y);
-                if index == 0 {
-                    ui.add_sized(size, egui::Label::new(RichText::new("lowest").weak()));
-                } else {
-                    show_limit(ui, classes, index - 1, spread, size);
-                }
-                let name = &mut classes.classes_mut()[index].name;
-                choose_name(ui, name, text);
-            });
+        steady(ui, ("class", index), |ui| {
+            choose_colour(ui, &mut classes.classes_mut()[index].colour, text);
+            let size = vec2(72.0, ui.spacing().interact_size.y);
+            if index == 0 {
+                ui.add_sized(size, egui::Label::new(RichText::new("lowest").weak()));
+            } else {
+                show_limit(ui, classes, index - 1, spread, size);
+            }
+            let name = &mut classes.classes_mut()[index].name;
+            choose_name(ui, name, text);
         });
     }
 }
@@ -719,7 +748,8 @@ fn show_limit(ui: &mut Ui, classes: &mut Classes, index: usize, spread: f64, siz
     ui.add_sized(size, field)
         .on_hover_text("Where the class begins");
     // Leaving the field without a change must not round the limit to what is shown.
-    if number(limit, spread) != number(before, spread) {
+    let shown = number(before, spread).parse();
+    if limit != before && shown != Ok(limit) {
         classes.set_limit(index, limit);
     }
 }
@@ -760,9 +790,16 @@ fn choose_value_colours(ui: &mut Ui, values: &mut UniqueValues, palette: Option<
     }
 }
 
+/// A row whose fields keep what is being typed when something appears or goes above it: egui tells fields apart by counting
+/// what comes before them. `name` has to be the only one of its kind beside the others.
+pub fn steady(ui: &mut Ui, name: impl egui::AsIdSalt, show: impl FnOnce(&mut Ui)) {
+    let id = ui.scope_id().with("steady").with(name);
+    ui.horizontal(|ui| ui.scope_builder(egui::UiBuilder::new().scope_id(id), show));
+}
+
 /// Something to choose, with what it is for in front of it.
 pub fn labelled(ui: &mut Ui, label: &str, show: impl FnOnce(&mut Ui, egui::Id)) {
-    ui.horizontal(|ui| {
+    steady(ui, label, |ui| {
         // All begin in line.
         let start = ui.cursor().left() + 80.0;
         let label = ui.label(label);

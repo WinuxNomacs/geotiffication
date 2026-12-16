@@ -20,13 +20,24 @@ pub struct Zoning {
     #[arg(long, value_name = "FILE", required_unless_present = "zones")]
     polygons: Option<PathBuf>,
     /// The column of that file that names the zones. Without it they have numbers
-    #[arg(long, value_name = "COLUMN", requires = "polygons")]
+    #[arg(
+        long,
+        value_name = "COLUMN",
+        requires = "polygons",
+        conflicts_with = "zones"
+    )]
     name: Option<String>,
     /// A file in which the pixels of a zone have the same value
     #[arg(long, value_name = "FILE", conflicts_with = "polygons")]
     zones: Option<PathBuf>,
     /// The band of that file, counted from 1
-    #[arg(long, value_name = "BAND", default_value_t = 1, requires = "zones")]
+    #[arg(
+        long,
+        value_name = "BAND",
+        default_value_t = 1,
+        requires = "zones",
+        conflicts_with = "polygons"
+    )]
     zones_band: usize,
     /// The band to sum up, counted from 1
     #[arg(long, default_value_t = 1)]
@@ -60,13 +71,24 @@ pub struct Measuring {
     #[arg(long, value_name = "FILE")]
     against: Option<PathBuf>,
     /// The band of that file, counted from 1
-    #[arg(long, value_name = "BAND", default_value_t = 1, requires = "against")]
+    #[arg(
+        long,
+        value_name = "BAND",
+        default_value_t = 1,
+        requires = "against",
+        conflicts_with_all = ["level", "base"]
+    )]
     against_band: usize,
     /// Only inside the polygons of a GeoJSON file or a Shapefile, each on its own
     #[arg(long, value_name = "FILE")]
     polygons: Option<PathBuf>,
     /// The column of that file that names the polygons. Without it they have numbers
-    #[arg(long, value_name = "COLUMN", requires = "polygons")]
+    #[arg(
+        long,
+        value_name = "COLUMN",
+        requires = "polygons",
+        conflicts_with = "outline"
+    )]
     name: Option<String>,
     /// Only inside this outline: its corners, each as easting and northing, or longitude and latitude
     #[arg(
@@ -77,7 +99,13 @@ pub struct Measuring {
     )]
     outline: Option<Corners>,
     /// The EPSG code of the coordinate system that the outline is given in, if it is another than that of the file
-    #[arg(long, value_name = "EPSG", value_parser = epsg, requires = "outline")]
+    #[arg(
+        long,
+        value_name = "EPSG",
+        value_parser = epsg,
+        requires = "outline",
+        conflicts_with = "polygons"
+    )]
     outline_crs: Option<u32>,
     /// The band of the surface, counted from 1
     #[arg(long, default_value_t = 1)]

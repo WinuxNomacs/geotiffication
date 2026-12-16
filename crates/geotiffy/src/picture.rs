@@ -7,6 +7,8 @@ use geotiffy_core::{
     LayerContent, MapPicture, PlacedRaster, Project, ProjectLayer, Raster, Service, Web,
 };
 
+use crate::output;
+
 #[derive(Args)]
 pub struct Arguments {
     /// The file or the project to draw. It is only read
@@ -121,17 +123,17 @@ pub fn run(arguments: &Arguments) -> Result<(), Box<dyn Error>> {
         &picture.credits,
     )?;
     for note in &picture.notes {
-        eprintln!("note: {note}");
+        output::note(note);
     }
     if !picture.credits.is_empty() {
-        eprintln!(
-            "note: the picture shows map tiles: credit \"{}\" wherever it is shown",
+        output::note(format_args!(
+            "the picture shows map tiles: credit \"{}\" wherever it is shown",
             picture.credits.join("; ")
-        );
+        ));
     }
     if drawing.is_rough {
-        eprintln!(
-            "note: drawn roughly, from samples, since a file is large and has no overviews. The window builds them"
+        output::note(
+            "drawn roughly, from samples, since a file is large and has no overviews. The window builds them",
         );
     }
     Ok(())

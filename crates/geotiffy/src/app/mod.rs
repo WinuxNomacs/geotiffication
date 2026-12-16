@@ -23,6 +23,8 @@ mod projects;
 mod reader;
 mod saving;
 mod settings;
+#[cfg(windows)]
+mod shutdown;
 mod sources;
 mod status;
 mod styling;
@@ -83,7 +85,15 @@ pub fn run(file: Option<PathBuf>) -> Result<(), Box<dyn Error>> {
         options,
         Box::new(|context| {
             #[cfg(windows)]
-            helper_window::protect(helper_window::HELPER);
+            {
+                use eframe::wgpu::rwh::{HasWindowHandle, RawWindowHandle};
+                helper_window::protect(helper_window::HELPER);
+                if let Ok(handle) = context.window_handle()
+                    && let RawWindowHandle::Win32(handle) = handle.as_raw()
+                {
+                    shutdown::watch(handle.hwnd.get() as _, &context.egui_ctx);
+                }
+            }
             let mut app = App::new(&context.egui_ctx);
             let settings =
                 (context.storage).and_then(|storage| eframe::get_value(storage, settings::KEY));
@@ -145,6 +155,8 @@ struct App {
     next_project: Option<projects::Next>,
     /// The project that the map was opened from or saved as.
     project: Option<projects::Current>,
+    /// Raised when the map is emptied, so that what was begun for an older one is known.
+    map_number: u64,
     /// What the user is asked about, since it would lose changes to the project.
     project_question: Option<Leaving>,
     saving_project: Option<projects::Saving>,
@@ -193,6 +205,8 @@ struct App {
     scale: Option<(View, Option<f64>)>,
     /// The place on the map under the pointer, in the last frame.
     pointer: Option<(f64, f64)>,
+    /// Whether something else than the map got the keys in the last frame.
+    had_keys: bool,
     measuring: Option<Measuring>,
     measured: Option<Measured>,
     identified: Option<Identified>,
@@ -270,6 +284,9 @@ enum Overviews {
     Old,
 }
 
+/// Why a layer has no place on the map for a moment, after the map has got another coordinate system.
+const PLACING: &str = "It is being placed on the map.";
+
 /// Blocks wider than this are decoded for a whole row of tiles at once.
 const WIDE: usize = 2048;
 
@@ -292,6 +309,7 @@ impl App {
             loading_project: None,
             next_project: None,
             project: None,
+            map_number: 0,
             project_question: None,
             saving_project: None,
             finding_file: None,
@@ -332,6 +350,7 @@ impl App {
             world: None,
             scale: None,
             pointer: None,
+            had_keys: false,
             measuring: None,
             measured: None,
             identified: None,
@@ -408,6 +427,15 @@ impl App {
         if context.input(|input| input.modifiers.command && input.key_pressed(Key::O)) {
             self.ask_for_files(&context, frame);
         }
+        self.had_keys = context
+            .memory(|memory| memory.focused().is_some() || memory.top_modal_layer().is_some())
+            || egui::Popup::is_any_open(&context);
+    }
+
+    /// Whether Escape, Enter and Backspace are for the map. A field that they end, or a list that they close, has let go of them
+    /// by the time the map is drawn, so it counts who had them in the last frame too.
+    fn map_has_keys(&self, context: &egui::Context) -> bool {
+        !self.had_keys && context.memory(|memory| memory.focused().is_none())
     }
 
     fn show_panel(&mut self, index: usize, ui: &mut Ui, actions: &mut Vec<Action>) {
@@ -570,6 +598,7 @@ impl App {
         self.receive_ranges(context);
         self.receive_made(context);
         self.receive_projects(context);
+        self.give_up_unwanted_project();
         self.receive_found_file();
         self.analysing.summing.receive(context);
         if self.is_analysing() {
@@ -661,7 +690,10 @@ impl App {
         });
         for (layer, result) in finished {
             match result.unwrap_or_else(|| Err("Opening it stopped unexpectedly".into())) {
-                Ok(opened) => self.refresh(layer, opened, context),
+                Ok(opened) => {
+                    self.analysing.forget(layer);
+                    self.refresh(layer, opened, context);
+                }
                 Err(message) => {
                     if let Some(shown) = self.shown.get_mut(&layer) {
                         shown.problem = Some(message);
@@ -725,11 +757,21 @@ impl App {
                 self.map.crs = Some(crs.clone());
                 self.tiles.clear();
                 self.division = None;
+                let mut others: Vec<LayerId> = self.shown.keys().copied().collect();
                 for (layer, position) in positions {
                     if let Some(shown) = self.shown.get_mut(&layer) {
                         shown.position = position;
                         self.read_anew(layer);
+                        others.retain(|other| *other != layer);
                     }
+                }
+                // Those that were added meanwhile.
+                for layer in others {
+                    if let Some(shown) = self.shown.get_mut(&layer) {
+                        shown.position = Err(PLACING.into());
+                        self.read_anew(layer);
+                    }
+                    self.reload(layer, context);
                 }
                 if let Some(old) = &old {
                     if let Some(measuring) = &mut self.measuring {
@@ -750,6 +792,9 @@ impl App {
                     self.identified = identified.and_then(|it| it.moved(old, &crs));
                 }
                 self.view = self.view.and_then(|view| view.moved(&old?, &crs));
+                if let Some((identified, view)) = self.identified.as_mut().zip(self.view) {
+                    identified.name_place(view.scale);
+                }
                 self.history = History::default();
                 context.request_repaint();
             }
@@ -796,10 +841,6 @@ impl App {
     fn refresh(&mut self, layer: LayerId, opened: Opened, context: &egui::Context) {
         // What was asked for before knows less.
         self.reloading.retain(|(other, _)| *other != layer);
-        if let Some(identified) = &mut self.identified {
-            identified.forget(layer);
-        }
-        self.analysing.forget(layer);
         let is_asked = (self.building.as_ref()).is_some_and(|build| build.layer == layer)
             || self.to_build.iter().any(|(next, _)| *next == layer);
         // A layer that has been removed meanwhile.
@@ -840,7 +881,18 @@ impl App {
                 self.to_find.push_back((layer, None));
             }
         }
+        if opened.map != self.map.crs {
+            // The map has got another system while the file was being opened.
+            if let Some(shown) = self.shown.get_mut(&layer) {
+                shown.position = Err(PLACING.into());
+            }
+            self.reload(layer, context);
+        }
         self.read_anew(layer);
+        // What was found out at the clicked place may be different now.
+        if let Some((identified, view)) = self.identified.as_ref().zip(self.view) {
+            self.identify(identified.place(), view, context);
+        }
         context.request_repaint();
     }
 
@@ -933,10 +985,10 @@ impl App {
             }
             Action::ShowChart(is_open) => self.panels[CHART].is_open = is_open,
             Action::Draw => {
-                self.measuring = None;
                 self.stop_drawing_but(Some(ANALYSE));
                 self.analysing.draw();
             }
+            Action::CloseNumbers => self.analysing.summing.close(),
             Action::SaveTable {
                 table,
                 name,
@@ -1611,6 +1663,11 @@ impl App {
             if saving.is_writing.load(Ordering::Relaxed) {
                 saving.job.wait(Duration::from_secs(5));
             }
+        }
+        if let Some(saving) = self.saving_project.take()
+            && saving.is_writing.load(Ordering::Relaxed)
+        {
+            saving.job.wait(Duration::from_secs(5));
         }
         if let Some(build) = self.building.take() {
             build.job.wait(Duration::from_secs(5));

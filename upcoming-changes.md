@@ -260,7 +260,8 @@ PyPI gets one wheel each for Windows and Linux.
 ### Parts
 
 **Where the work stands (2026-12-16):** parts 1 to 3 are done and merged (results of [part 1](#results-of-packaging-part-1),
-[part 2](#results-of-packaging-part-2) and [part 3](#results-of-packaging-part-3)). Part 4 is next.
+[part 2](#results-of-packaging-part-2) and [part 3](#results-of-packaging-part-3)). Of part 4, the [review](#results-of-the-release-part-41-the-review) is done and
+merged, and the documents are next.
 
 Each part is a branch, merged when tested, with `README.md` and `upcoming-changes.md` kept current.
 
@@ -331,6 +332,98 @@ Each part is a branch, merged when tested, with `README.md` and `upcoming-change
 
 macOS, ARM versions of Windows and Linux, deb, rpm, Flatpak, winget, Homebrew, automatic updates, and crates.io (our GDAL build
 replaces a published package, so the engine cannot go there as it is).
+
+### Results of the release, part 4.1: the review
+
+2026-12-16. Five reviewers, each with a part of the code, and Claude for the packaging and the workflows. Each finding is checked in the code
+and gets a test that fails without its correction. Open ones are marked `[ ]`. All are corrected but D12, which comes with the release's
+documents. Afterwards 700 tests pass on Windows, 696 on Linux, 149 and 154 of the Python package, and the real window was looked at on
+Windows, with edits, every button and the installer's question to close.
+
+**Secrets and personal data:** all 216 commits, 1,472 versions of files and all pictures looked through. No keys, tokens, logins, addresses of
+people, names in folders or metadata. Coordinates are those of cities, and of the public Aukerman pieces.
+
+**Edits and projects (window)**
+
+- [x] E1. Painting while overviews are built makes edits that can never be saved, and the map then shows the file without them
+  (`app/editing.rs`, `app/editing/window.rs`): refuse a change while `why_not_to_edit` says so, and put the brush away.
+- [x] E2. "Save as" is refused when another program touched the file or only wrote `.aux.xml` beside it, though the message recommends it
+  (`core/src/saving.rs`, `edit.rs`): compare only what pixels are read from, and don't recommend it when the raster itself changed.
+- [x] E3. After "open project" is given up or its save fails, no file can be opened until a restart (`next_project` stays, `app/mod.rs`).
+- [x] E4. Changing the map's system while a layer is built, opened, reloaded or edited puts that layer in the wrong place (`Opened.position` is
+  in the old system, `app/mod.rs`). `new_map` has to clear `moving` too.
+- [x] E5. Logging off or shutting down Windows loses unsaved edits without a question (`WM_QUERYENDSESSION`, `app/helper_window.rs`).
+- [x] E6. The keyboard focus jumps to the next field when an edit ends, so that typing goes on in the wrong field (`making/form.rs`: ids of its own).
+- [x] E7. "Save, then close" stays pending when something changed meanwhile, and closes the window much later (`app/editing/window.rs`).
+- [x] E8. Changes made while the layers of a project are still opening are never asked about (`app/projects.rs`).
+- [x] E9. Closing does not wait for a project that is being written (`close()` in `app/mod.rs`).
+- [x] E10. A project whose saving ends after the map was replaced gives its name to the new map (`app/projects.rs`).
+- [x] E11. Many messages cover the map and can only be closed one by one (`app/canvas.rs`): scroll, and "Close all".
+
+**Map, styles and analysis (window)**
+
+- [x] M1. Counts and zones take the names of classes from another band's style (`app/summing.rs`, `value_names`).
+- [x] M2. When overviews are done or a layer is reloaded, running counts stop and clicked values vanish without a word (`refresh` in `app/mod.rs`).
+- [x] M3. The legend and "Style" show stored numbers where everything else shows what they stand for (scale and offset; `app/legend.rs`, `styling.rs`).
+- [x] M4. Escape and Enter in a text field also act on what is drawn on the map (`app/measuring.rs`, `canvas.rs`).
+- [x] M5. After a change of system, "Results" shows the clicked place in the old coordinates (`app/identify.rs`).
+- [x] M6. The window repaints without pause while a drawing tool waits (`app/canvas.rs`).
+- [x] M7. Results of sums cannot be closed, and stay when their outline is replaced (`app/summing.rs`).
+- [x] M8. Limits of classes are rounded by the whole spread: "0 to 0" in the legend, and typed limits are dropped (`app/legend.rs`, `styling.rs`).
+- [x] M9. A wrongly typed range stays in its fields after another rule or band is chosen (`app/styling.rs`).
+- [x] M10. The fourth panel at one side can lie below the window's edge (`app/panels.rs`). To be confirmed.
+- [x] M11. Drawing an area for "Export" or "Analyse" leaves "Measure" switched on (`app/mod.rs`).
+
+**Files and safety (engine)**
+
+- [x] S1. A prepared raster could name any other file as its overviews: GDAL overwrote that file when the first was edited, and opening the first
+  opened it, also on another computer. Taken out of our build of GDAL (`refuse_named_files` in `gdal-src/build.rs`), with two tests.
+- [x] S2. Files beside a raster (`.ovr`, `.msk`) could be VRT files, which name others. Only GeoTIFF files count now (the same change).
+- [x] S3. Saving a project connects to computers that the user has just refused (`new_file.rs` resolves the paths of left out layers).
+- [x] S4. Saving through a link loses what lies beside the real file: mask, position, overviews (`saving.rs`, `new_file.rs`).
+- [x] S5. A source that belongs to the result by its name (`a.tif.msk` to `a.tif`) is deleted on Linux (`new_file.rs`).
+- [x] S6. A login in the address of a basemap (`https://user:password@`) gets into the project (`basemap.rs`).
+- [x] S7. A file whose bands have different values for no data cannot be edited, and the message does not say why.
+- [x] S8. A read-only `.ovr` gives a message that nobody understands.
+
+**Calculations (engine)**
+
+- [x] C1. `stats --values` merges whole numbers beyond 2^53 and names numbers that are not in the file (`statistics.rs`, `counting.rs`).
+- [x] C2. A unit of heights that is not known counts as metres without a word (`relief.rs`, `metres`).
+- [x] C3. `reclassify` puts a 32 bit value on a limit in the wrong row (`reclassify.rs`).
+- [x] C4. `reclassify` misses single values in bands with a scale, such as 0.3 stored as 3.
+- [x] C5. `volume --against` ignores different units when there is no coordinate system (`volumes.rs`).
+- [x] C6. `profile` leaves out pixels that are not square (`profile.rs`: the step is the mean of both sides).
+- [x] C7. `area_without_data` is wrong for self-crossing polygons, and for long sides in degrees, that reach beyond the raster (`within.rs`).
+- [x] C8. A tiny file with one very wide row takes all memory and aborts the program (`compute.rs`, `contours.rs`, `patches.rs`).
+- [x] C9. Slope is wrong in systems whose axes are not at right angles on the ground, such as sinusoidal far from its middle (`relief.rs`).
+- [x] C10. `calculate --fit stretch` does not stretch when one result is infinite (`compute.rs`).
+- [x] C11. `contours` to DXF without any line gives an error of GDAL (`lines.rs`).
+- [x] C12. `contours` of a raster one pixel wide gives a misleading message (`contours.rs`).
+- [x] C13. The text about `sieve` promises more than GDAL does (`docs/command-line.md`).
+- [x] C14. With a negative scale, a value on the limit of a class falls in the next one when classes become a table (`reclassify.rs`, `rows_of`).
+
+**Command line, Python and documents**
+
+- [x] D1. `edit --only-gaps` without `--fill` is ignored, so `--everywhere --value 1 --only-gaps --in-place` overwrites every pixel (`edit.rs`).
+- [x] D2. `merge` and `stack` change real values that equal the other file's value for no data: class 0 becomes 1, without a word (`convert.rs`).
+- [x] D3. Python: `write(..., like=...)` makes results without data that equal the other file's value for no data, also in the README's own
+  example (`_writing.py`).
+- [x] D4. `contours --overwrite` can replace the file of its own `--polygons` (`contours.rs`).
+- [x] D5. Other options are ignored without a word when what they belong to is missing: `--area-crs`, `--distance`, `--zones-band`, `--name`,
+  `--against-band`, `--outline-crs`, `--replace-nodata` with `none`; in Python `zones_band` and `against_band`.
+- [x] D6. Ctrl+C in `contours` can take minutes: progress is looked at only between large blocks, and not while lines are finished (`contours.rs`).
+- [x] D7. `picture` and `Project.save` write into files with any ending, so a picture can replace a raster (`map_picture.rs`, `project.rs`).
+- [x] D8. `edit` to a new file does not say that detail or the cloud-optimized layout is lost, as `--in-place` does. Nor does `save_as` in Python.
+- [x] D9. When nobody reads stderr any more, the program ends with code 101 although the file is complete (`eprintln!`).
+- [x] D10. `edit --value 255,0,0` says "set to 255, 0" (`edit.rs`; the window has the same, `editing/work.rs`).
+- [x] D11. The formula with a quoted file name in the guide fails in Windows PowerShell 5.1 (`docs/command-line.md`).
+- [ ] D12. The documents have to say, with the release: where to get it, glibc 2.34 or newer on Linux, no macOS yet, no source package.
+- [x] D13. Python: `crs=numpy.int64(4326)` raises `TypeError` (`_crs.py`).
+
+**Packaging**
+
+- [x] P1. `pypi.yml` reads the proof of origin without asking for the permission `attestations: read`.
 
 ### Results of packaging, part 1
 

@@ -26,6 +26,6 @@ RUN curl --proto '=https' -fsSLo /tmp/uv.tar.gz \
     && rm /tmp/uv.tar.gz
 
 # Downloads and build output go to the cache volume, not to the checkout, which Windows builds use too.
-ENV CARGO_HOME=/cache/cargo CARGO_TARGET_DIR=/cache/target \
+ENV CARGO_HOME=/cache/cargo CARGO_TARGET_DIR=/cache/target UV_PROJECT_ENVIRONMENT=/cache/python-environment \
     UV_CACHE_DIR=/cache/uv UV_PYTHON_INSTALL_DIR=/cache/python UV_LINK_MODE=copy
 WORKDIR /src

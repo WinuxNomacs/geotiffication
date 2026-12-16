@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Protocol, TypeAlias, runtime_checkable
 
+import numpy as np
+
 from . import _engine
 
 
@@ -49,8 +51,8 @@ AnyCrs: TypeAlias = Crs | int | str | HasJson
 def to_crs(crs: Any) -> Crs:
     if isinstance(crs, Crs):
         return crs
-    if isinstance(crs, int) and not isinstance(crs, bool):
-        return Crs.from_epsg(crs)
+    if isinstance(crs, (int, np.integer)) and not isinstance(crs, bool):
+        return Crs.from_epsg(int(crs))
     if isinstance(crs, str):
         register, _, code = crs.partition(":")
         if register.strip().upper() == "EPSG" and code.strip().isdecimal():

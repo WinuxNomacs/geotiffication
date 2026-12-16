@@ -3,6 +3,7 @@
 use eframe::egui::{Vec2, ViewportEvent, ViewportId};
 
 use super::*;
+use crate::app::editing::Step;
 use crate::app::styling::band_name;
 
 /// Opens the panel to change a layer.
@@ -573,8 +574,13 @@ fn edits_that_cannot_be_saved_keep_their_layer() {
     press(&mut window, "Save the edits");
     assert_eq!(layers(&mut window), ["map"]);
     assert!(is_marked(&window));
-    // The panel opens to say why.
+    // The panel opens to say why. "Save as" would fail in the same way.
     window.get_by_label_contains("another program has changed the file");
+    assert!(
+        window
+            .query_by_label_contains("\"Save as\" writes them")
+            .is_none()
+    );
     // Saved later, the layer stays.
     let opened = fs::File::options().write(true).open(&path).unwrap();
     opened.set_modified(modified).unwrap();
@@ -1037,4 +1043,106 @@ fn a_brush_paints_each_stroke_as_one_edit_and_the_left_button_does_not_move_the_
             .query_by_label_contains("Drag on the map to paint")
             .is_none()
     );
+}
+
+#[test]
+fn nothing_is_painted_or_changed_while_overviews_are_built() {
+    let (_folder, path) = file(test_files::write_survey);
+    let mut window = window();
+    app(&mut window).waiting.push_back(path);
+    wait(&mut window, "the first overviews", |app| {
+        app.building.is_some()
+    });
+    click(&mut window, "Stop");
+    wait(&mut window, "the end", is_quiet);
+    edit(&mut window, "map");
+    choose(&mut window, "Change:", "A brush");
+    write_in(&mut window, "Value:", "7");
+    assert!(app(&mut window).brush().is_some());
+
+    let (map, context) = (layer(&mut window, 0), window.ctx.clone());
+    app(&mut window).act(Action::BuildAgain(map), &context, None);
+    window.step();
+    assert!(app(&mut window).building.is_some());
+    assert!(app(&mut window).brush().is_none());
+    let change = geotiffy_core::Edit {
+        spot: geotiffy_core::Spot::Everywhere,
+        bands: vec![1],
+        change: geotiffy_core::Change::NoData,
+    };
+    app(&mut window).edit(map, Step::Change(change), &context);
+    assert!(!app(&mut window).editing.has_steps(map));
+    click(&mut window, "Stop");
+    wait(&mut window, "the end", is_quiet);
+    assert!(app(&mut window).brush().is_some());
+}
+
+#[test]
+fn typing_goes_on_in_the_same_field_when_an_edit_ends() {
+    let (_folder, path) = file(|path| test_files::write(path, "ZSTD"));
+    let mut window = open_to_edit(&path);
+    change_pixel(&mut window, "5");
+    let unit = |window: &Window| {
+        let field = window.get_by_role_and_label(egui::Role::TextInput, "Unit:");
+        (field.accesskit_node().value(), field.is_focused())
+    };
+    window
+        .get_by_role_and_label(egui::Role::TextInput, "Unit:")
+        .focus();
+    window.step();
+    window.event(egui::Event::Text("f".into()));
+    window.step();
+    let (map, context) = (layer(&mut window, 0), window.ctx.clone());
+    // As with the keys, but these belong to the text while someone types.
+    app(&mut window).edit(map, Step::Undo, &context);
+    window.step();
+    window.event(egui::Event::Text("e".into()));
+    wait(&mut window, "the edit", is_quiet);
+    window.event(egui::Event::Text("et".into()));
+    window.step();
+    assert_eq!(unit(&window), (Some("feet".into()), true));
+}
+
+#[test]
+fn edits_made_while_others_are_saved_are_asked_about_too() {
+    let (_folder, path) = file(|path| test_files::write(path, "ZSTD"));
+    let mut window = open_to_edit(&path);
+    change_pixel(&mut window, "5");
+    ask_to_close(&mut window);
+    window.run_steps(3);
+    window.get_by_label("Save the edits").click();
+    window.step();
+    assert!(app(&mut window).editing.is_saving());
+    let (map, context) = (layer(&mut window, 0), window.ctx.clone());
+    let change = geotiffy_core::Edit {
+        spot: geotiffy_core::Spot::Everywhere,
+        bands: vec![1],
+        change: geotiffy_core::Change::Values(vec![3.0]),
+    };
+    app(&mut window).edit(map, Step::Change(change), &context);
+    wait(&mut window, "the edits", is_quiet);
+    let state = app(&mut window);
+    assert_eq!(
+        (state.question, state.after_saving, state.may_close),
+        (Some(Leaving::Close), None, false)
+    );
+    window.get_by_label("The layer map has edits that are not saved.");
+    click(&mut window, "Cancel");
+    press(&mut window, "Save");
+    // Saved later, the window stays.
+    assert!(!app(&mut window).may_close);
+}
+
+#[cfg(windows)]
+#[test]
+fn logging_off_asks_before_edits_are_lost() {
+    let (_folder, path) = file(|path| test_files::write(path, "ZSTD"));
+    let mut window = open_to_edit(&path);
+    crate::app::shutdown::refuse();
+    window.run_steps(3);
+    assert!(app(&mut window).question.is_none());
+    change_pixel(&mut window, "5");
+    crate::app::shutdown::refuse();
+    window.run_steps(3);
+    window.get_by_label("The layer map has edits that are not saved.");
 }

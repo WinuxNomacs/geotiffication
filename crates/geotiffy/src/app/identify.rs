@@ -6,7 +6,7 @@ use geotiffy_core::{BandValue, Crs, LayerData, LayerId, Map, Pixel, PlacedRaster
 use super::files::LayerFile;
 use super::jobs::Job;
 use super::layers::warning;
-use super::status::{degrees_text, number_text};
+use super::status::{degrees_text, number_text, place_text};
 use super::view::View;
 
 /// A layer to be asked.
@@ -75,9 +75,9 @@ impl Identified {
         Some((pixel.column, pixel.row))
     }
 
-    /// What was said about a layer is no longer true.
-    pub fn forget(&mut self, layer: LayerId) {
-        self.answers.retain(|(other, _)| *other != layer);
+    /// Says the place again, after the map has moved to another coordinate system or scale.
+    pub fn name_place(&mut self, scale: f64) {
+        self.place_text = place_text(self.place, scale);
     }
 
     pub fn draw(&self, painter: &Painter, window: Rect, view: View) {

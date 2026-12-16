@@ -18,7 +18,7 @@ use super::making::{Polygons, USUAL_SMOOTHING, field, radius_of_smoothing, smoot
 use super::measuring::{Kind, Measuring};
 use super::panels::name_field;
 use super::sources::{Candidate, Pick};
-use super::styling::{band_name, choice};
+use super::styling::{band_name, choice, steady};
 use about::About;
 use work::{Known, Outcome, Working};
 pub use work::{Place, Step};
@@ -429,9 +429,6 @@ impl Editor {
                     result.saved_as = Some(file);
                     Some(Ok(text))
                 }
-                Err(problem) if working.saves => Some(Err(format!(
-                    "{problem}. The edits are still there. \"Save as\" writes them to another file."
-                ))),
                 Err(problem) => Some(Err(problem)),
             };
             finished.push(result);
@@ -483,6 +480,8 @@ impl Editor {
         map: Option<&Crs>,
         actions: &mut Vec<Action>,
     ) {
+        // Until the panel shows that it can paint on this layer.
+        self.brush = None;
         if rasters.is_empty() {
             ui.weak("No layers yet.");
             return;
@@ -628,7 +627,6 @@ impl Editor {
         self.show_values(ui, raster.info, &bands);
         self.show_way(ui);
         let change = self.change(&bands);
-        self.brush = None;
         if self.place == Where::Brush {
             match change {
                 Ok((bands, change)) => {
@@ -717,7 +715,7 @@ impl Editor {
         match self.place {
             Where::Everything => Ok(Some(Spot::Everywhere)),
             Where::Brush => {
-                ui.horizontal(|ui| {
+                steady(ui, "Size:", |ui| {
                     let label = ui.label("Size:");
                     let size = egui::DragValue::new(&mut self.size)
                         .range(1.0..=1000.0)
@@ -793,7 +791,7 @@ impl Editor {
         }
         let hint = number.map_or("", |(_, hint)| hint);
         for (&band, (is_changed, value)) in bands.iter().zip(&mut self.values) {
-            ui.horizontal(|ui| {
+            steady(ui, ("band", band), |ui| {
                 let text = format!("Change {}", band_name(info, band));
                 ui.checkbox(is_changed, text);
                 if number.is_some() && *is_changed {

@@ -87,6 +87,8 @@ pub struct Opened {
     pub style_problem: Option<String>,
     /// On the map, or the reason why it has none there.
     pub position: Result<Position, String>,
+    /// The coordinate system of that map.
+    pub map: Option<Crs>,
     pub has_position: bool,
     pub needs_overviews: bool,
     pub has_old_overviews: bool,
@@ -117,8 +119,8 @@ pub fn open(file: &LayerFile, map: Option<&Crs>, style: Option<&Style>) -> Resul
     .map_err(|error| format!("cannot read {}: {error}", file.path().display()))?;
     let needs_overviews = raster.needs_overviews();
     let has_old_overviews = file.overviews().is_none() && raster.has_old_overviews();
-    let map = map.or(info.crs.as_ref());
-    let (position, has_position) = match PlacedRaster::new(raster, map) {
+    let map = map.or(info.crs.as_ref()).cloned();
+    let (position, has_position) = match PlacedRaster::new(raster, map.as_ref()) {
         Ok(raster) => (Ok(Position::of(&raster)), raster.has_position()),
         Err(error) => (Err(error.to_string()), true),
     };
@@ -128,6 +130,7 @@ pub fn open(file: &LayerFile, map: Option<&Crs>, style: Option<&Style>) -> Resul
         style,
         style_problem,
         position,
+        map,
         has_position,
         needs_overviews,
         has_old_overviews,

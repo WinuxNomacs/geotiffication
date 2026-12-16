@@ -76,8 +76,15 @@ impl Measuring {
         is_line.then_some(&self.places)
     }
 
-    /// Takes a click on the map and the keys. Says whether measuring goes on.
-    pub fn follow_input(&mut self, ui: &Ui, map: &Response, window: Rect, view: View) -> bool {
+    /// Takes a click on the map, and the keys if they are for it. Says whether measuring goes on.
+    pub fn follow_input(
+        &mut self,
+        ui: &Ui,
+        map: &Response,
+        window: Rect,
+        view: View,
+        has_keys: bool,
+    ) -> bool {
         if map.double_clicked() {
             // Its first click has set the last place already.
             self.is_finished = true;
@@ -92,7 +99,7 @@ impl Measuring {
             self.places.push(view.to_map(window, pointer));
             self.is_finished = self.kind == Kind::Rectangle && self.places.len() == 2;
         }
-        if ui.memory(|memory| memory.focused().is_some()) {
+        if !has_keys {
             return true;
         }
         let pressed = |key: Key| ui.input(|input| input.key_pressed(key));

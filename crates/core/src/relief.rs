@@ -3,6 +3,7 @@
 use gdal::spatial_ref::{AxisMappingStrategy, SpatialRef};
 
 use crate::crs::Conversion;
+use crate::error::{Error, Result, printable};
 use crate::placed::Affine;
 use crate::raster::{Raster, Window};
 
@@ -72,10 +73,29 @@ impl Light {
 pub(crate) struct Ground {
     /// GDAL's six numbers.
     transform: [f64; 6],
-    /// Metres for each unit to the right and for each unit upwards, for rows spread evenly over the raster.
-    scales: Vec<(f64, f64)>,
+    /// For rows spread evenly over the raster.
+    scales: Vec<Scale>,
     /// How many pixels high the raster is.
     rows: usize,
+}
+
+/// How far it is on the ground, in metres, when the coordinates change by one unit. North is where they go upwards. Where a map
+/// shears the earth, as a sinusoidal one does far from its middle, the way to the right is not at right angles to that.
+#[derive(Clone, Copy)]
+struct Scale {
+    /// One unit to the right, to the east and to the north.
+    right: (f64, f64),
+    /// One unit upwards.
+    upwards: f64,
+}
+
+impl Scale {
+    fn even(unit: f64) -> Scale {
+        Scale {
+            right: (unit, 0.0),
+            upwards: unit,
+        }
+    }
 }
 
 /// The number of places from the first row to the last where the scale is measured.
@@ -99,7 +119,7 @@ impl Ground {
         let scales = crs.and_then(|crs| scales(crs, &transform, size));
         Ground {
             transform,
-            scales: scales.unwrap_or_else(|| vec![(1.0, 1.0)]),
+            scales: scales.unwrap_or_else(|| vec![Scale::even(1.0)]),
             rows: size.1,
         }
     }
@@ -107,14 +127,15 @@ impl Ground {
     /// For a place this many rows down, and for squares that are so many pixels wide and high.
     pub(crate) fn steps(&self, row: f64, (columns, rows): (f64, f64)) -> Steps {
         let [_, across, x_down, _, y_across, down] = self.transform;
-        let (right, upwards) = self.scale(row);
+        let Scale { right, upwards } = self.scale(row);
+        let on_ground = |x: f64, y: f64| (x * right.0, x * right.1 + y * upwards);
         Steps {
-            right: (across * columns * right, y_across * columns * upwards),
-            below: (x_down * rows * right, down * rows * upwards),
+            right: on_ground(across * columns, y_across * columns),
+            below: on_ground(x_down * rows, down * rows),
         }
     }
 
-    fn scale(&self, row: f64) -> (f64, f64) {
+    fn scale(&self, row: f64) -> Scale {
         let last = self.scales.len() - 1;
         let place = (row / self.rows as f64).clamp(0.0, 1.0) * last as f64;
         let (one, next) = (
@@ -122,7 +143,13 @@ impl Ground {
             self.scales[(place as usize + 1).min(last)],
         );
         let between = |one: f64, next: f64| one + (next - one) * place.fract();
-        (between(one.0, next.0), between(one.1, next.1))
+        Scale {
+            right: (
+                between(one.right.0, next.right.0),
+                between(one.right.1, next.right.1),
+            ),
+            upwards: between(one.upwards, next.upwards),
+        }
     }
 }
 
@@ -151,9 +178,9 @@ fn scales(
     crs: &SpatialRef,
     transform: &[f64; 6],
     (width, height): (usize, usize),
-) -> Option<Vec<(f64, f64)>> {
+) -> Option<Vec<Scale>> {
     let earth = match Surface::under(crs)? {
-        Surface::Flat { unit } => return Some(vec![(unit, unit)]),
+        Surface::Flat { unit } => return Some(vec![Scale::even(unit)]),
         Surface::Earth(earth) => earth,
     };
     let (width, height) = (width as f64, height as f64);
@@ -170,11 +197,20 @@ fn scales(
     }
     let points = earth.in_space(points);
     let scales = points.as_chunks::<4>().0.iter().map(|&[a, b, c, d]| {
-        let down = distance(c, d) / side;
+        let upwards = distance(c, d) / side;
+        let across = distance(a, b) / side;
+        let along: f64 = (0..3)
+            .map(|axis| (b[axis] - a[axis]) * (d[axis] - c[axis]))
+            .sum();
+        let north = along / (side * side) / upwards;
         // At a pole all columns meet, and between them lies nothing.
-        let across = (distance(a, b) / side).max(down / 1000.0);
-        let is_real = across.is_finite() && down.is_finite() && down > 0.0;
-        is_real.then_some((across, down))
+        let east = (across * across - north * north).max(0.0).sqrt();
+        let east = east.max(upwards / 1000.0);
+        let is_real = across.is_finite() && upwards.is_finite() && upwards > 0.0;
+        is_real.then_some(Scale {
+            right: (east, north),
+            upwards,
+        })
     });
     let scales: Vec<_> = scales.collect();
     // Beyond the edge of the projection there is no ground. What lies there is as far as at the next place that has some.
@@ -267,25 +303,57 @@ impl Ellipsoid {
     }
 }
 
-/// Metres for each step in the values of a band. One that does not name its unit holds metres.
+/// Metres for each step in the values of a band, to show it. One that does not name its unit holds metres, and so does one whose
+/// unit is not known.
 pub(crate) fn height_unit(raster: &Raster, band: usize) -> f64 {
     raster.band(band).map_or(1.0, |band| {
         let scale = band.scale().filter(|it| it.is_finite() && *it != 0.0);
-        metres(&band.unit()) * scale.unwrap_or(1.0)
+        metres(&band.unit()).unwrap_or(1.0) * scale.unwrap_or(1.0)
     })
 }
 
-/// How long one of this unit is. An unknown one counts as a metre.
-pub(crate) fn metres(unit: &str) -> f64 {
-    match unit.trim().to_lowercase().as_str() {
-        "ft" | "foot" | "feet" | "international foot" => 0.3048,
-        "us-ft" | "ftus" | "us survey foot" | "us survey feet" => 1200.0 / 3937.0,
-        "dm" | "decimetre" | "decimeter" => 0.1,
-        "cm" | "centimetre" | "centimeter" => 0.01,
-        "mm" | "millimetre" | "millimeter" => 0.001,
-        "km" | "kilometre" | "kilometer" => 1000.0,
-        _ => 1.0,
+/// How long one of this unit is. Without a name it is a metre. `None` when it is not known, since a guess would be wrong by a
+/// factor that nobody sees.
+fn metres(unit: &str) -> Option<f64> {
+    let unit = unit.trim().to_lowercase().replace("u.s.", "us");
+    if unit.is_empty() {
+        return Some(1.0);
     }
+    // As in "US survey foot", "foot (US)", "Foot_US", "us-ft" and "ftUS".
+    let words = unit.split(|sign: char| !sign.is_alphanumeric());
+    let (about, name): (Vec<&str>, Vec<&str>) = (words.filter(|word| !word.is_empty()))
+        .partition(|word| ["us", "survey", "international", "intl"].contains(word));
+    let name = name.concat();
+    let plain = (name.strip_prefix("us")).or_else(|| name.strip_suffix("us"));
+    let is_american = plain.is_some() || about.iter().any(|word| ["us", "survey"].contains(word));
+    let foot = match is_american {
+        true => 1200.0 / 3937.0,
+        false => 0.3048,
+    };
+    Some(match plain.unwrap_or(&name) {
+        "ft" | "foot" | "feet" => foot,
+        "in" | "inch" | "inches" => foot / 12.0,
+        "yd" | "yard" | "yards" => foot * 3.0,
+        "fathom" | "fathoms" => foot * 6.0,
+        "mi" | "mile" | "miles" => foot * 5280.0,
+        "m" | "metre" | "meter" | "metres" | "meters" => 1.0,
+        "dm" | "decimetre" | "decimeter" | "decimetres" | "decimeters" => 0.1,
+        "cm" | "centimetre" | "centimeter" | "centimetres" | "centimeters" => 0.01,
+        "mm" | "millimetre" | "millimeter" | "millimetres" | "millimeters" => 0.001,
+        "km" | "kilometre" | "kilometer" | "kilometres" | "kilometers" => 1000.0,
+        _ => return None,
+    })
+}
+
+/// The same, to compute with.
+pub(crate) fn metres_of(unit: Option<&str>) -> Result<f64> {
+    let unit = unit.unwrap_or_default();
+    metres(unit).ok_or_else(|| {
+        Error::new(format!(
+            "its values are in \"{}\", which is not known as a unit of length. Give the band another unit first, such as m or ft",
+            printable(unit)
+        ))
+    })
 }
 
 /// The pixels that were read of a band.
@@ -394,6 +462,37 @@ mod tests {
         }
     }
 
+    /// Far from the middle of a sinusoidal map, lines that go up on it go far to the side on the ground.
+    #[test]
+    fn a_slope_is_that_of_the_ground_also_where_the_map_shears_it() {
+        const RADIUS: f64 = 6_371_007.181;
+        let definition = format!("+proj=sinu +lon_0=0 +R={RADIUS} +units=m +no_defs");
+        let crs = SpatialRef::from_definition(&definition).unwrap();
+        // At 60 degrees east and 45 degrees north, with pixels of 100 metres.
+        let (longitude, latitude) = (60_f64.to_radians(), 45_f64.to_radians());
+        let corner = (RADIUS * longitude * latitude.cos(), RADIUS * latitude);
+        let ground = Ground::under(
+            Some(&crs),
+            [corner.0, 100.0, 0.0, corner.1, 0.0, -100.0],
+            (2, 2),
+        );
+        // The ground rises by a tenth to the east, and by a fifth to the north.
+        let height = |x: f64, y: f64| {
+            let north = y / RADIUS;
+            let east = x / (RADIUS * north.cos());
+            let to_east = (east - longitude) * RADIUS * latitude.cos();
+            0.1 * to_east + 0.2 * (north - latitude) * RADIUS
+        };
+        let here = height(corner.0, corner.1);
+        let rises = (
+            height(corner.0 + 100.0, corner.1) - here,
+            height(corner.0, corner.1 - 100.0) - here,
+        );
+        let (east, north) = ground.steps(0.0, (1.0, 1.0)).slope(rises);
+        let steepness = east.hypot(north);
+        assert!((steepness - 0.1_f64.hypot(0.2)).abs() < 1e-4, "{steepness}");
+    }
+
     const DEGREES: [(f64, f64, f64); 3] = [
         (0.0, 1_113.194_907_933, 1_105.742_758_244),
         (45.0, 788.468_350_439, 1_111.317_774_142),
@@ -423,9 +522,29 @@ mod tests {
 
     #[test]
     fn units_of_height_are_known_by_their_usual_names() {
-        assert_eq!(metres("ft"), 0.3048);
-        assert_eq!(metres(" Metre "), 1.0);
-        assert_eq!(metres(""), 1.0);
-        assert!((metres("US survey foot") - 0.304_800_609_6).abs() < 1e-9);
+        for unit in ["", "m", " Metre ", "meters"] {
+            assert_eq!(metres(unit), Some(1.0), "{unit}");
+        }
+        for unit in ["ft", "Feet", "international foot"] {
+            assert_eq!(metres(unit), Some(0.3048), "{unit}");
+        }
+        for unit in [
+            "US survey foot",
+            "us-ft",
+            "ftUS",
+            "US foot",
+            "foot (US)",
+            "Foot_US",
+            "U.S. survey feet",
+        ] {
+            let found = metres(unit).unwrap();
+            assert!((found - 0.304_800_609_6).abs() < 1e-9, "{unit}: {found}");
+        }
+        assert!((metres("yard").unwrap() - 0.9144).abs() < 1e-12);
+        assert!((metres("inches").unwrap() - 0.0254).abs() < 1e-12);
+        // None of these is a length that is known.
+        for unit in ["m/s", "m²", "m^2", "°C", "dB", "s", "us", "?", "furlong"] {
+            assert_eq!(metres(unit), None, "{unit}");
+        }
     }
 }

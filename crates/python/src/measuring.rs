@@ -162,7 +162,7 @@ pub fn profile(
         let own = open.raster.info().crs.clone();
         let ruler = Ruler::new(crs.as_ref().or(own.as_ref()))?;
         let placed = open.on_map(crs)?;
-        let profile = Profile::along(&line, &ruler, placed.pixel_size())?;
+        let profile = Profile::along(&line, &ruler, placed.shorter_side())?;
         let found = placed.values_along(&profile, band)?;
         Ok(Along {
             distances: profile.points.iter().map(|it| it.distance).collect(),

@@ -1,6 +1,7 @@
 import os
 import subprocess
 import sys
+import warnings
 
 import numpy as np
 import pytest
@@ -90,7 +91,10 @@ def test_the_usual_nodata_value_is_nan_for_fractions_and_none_for_whole_numbers(
         ("whole", np.zeros((2, 2), "uint8"), {}, "None"),
         # 8 bits cannot hold the -9999 of the other raster.
         ("classes", np.zeros((200, 300), "uint8"), {"like": like}, "None"),
-        ("taken over", np.zeros((200, 300), "int16"), {"like": like}, "-9999.0"),
+        # Classes made of heights: none of them says that there is no data.
+        ("another kind", np.zeros((200, 300), "int16"), {"like": like}, "None"),
+        ("finer fractions", np.zeros((200, 300)), {"like": like}, "nan"),
+        ("taken over", np.zeros((200, 300), "float32"), {"like": like}, "-9999.0"),
         ("none", np.zeros((200, 300)), {"like": like, "nodata": None}, "None"),
     ]:
         path = tmp_path / f"{name}.tif"
@@ -98,6 +102,34 @@ def test_the_usual_nodata_value_is_nan_for_fractions_and_none_for_whole_numbers(
         assert str(geotiffy.open(path).bands[0].nodata) == expected, name
     with pytest.raises(geotiffy.Error, match="cannot hold the nodata value -1"):
         geotiffy.write(tmp_path / "no.tif", np.zeros((2, 2), "uint8"), nodata=-1)
+
+
+def test_fractions_that_equal_the_nodata_value_taken_over_are_reported(hills, tmp_path, recwarn):
+    warnings.simplefilter("always")
+    like = geotiffy.open(hills)
+    pixels = np.zeros((200, 300), "float32")
+    geotiffy.write(tmp_path / "fine.tif", pixels, like=like)
+    pixels[3, 4] = -9999
+    geotiffy.write(tmp_path / "meant.tif", pixels, like=like, nodata=-9999)
+    geotiffy.write(tmp_path / "kept.tif", pixels, like=like, nodata=float("nan"))
+    assert len(recwarn) == 0
+    geotiffy.write(tmp_path / "missing.tif", pixels, like=like)
+    with geotiffy.create(tmp_path / "parts.tif", dtype="float32", like=like) as new:
+        for row in range(0, 200, 100):
+            new.write(pixels[:100], window=(0, row, 300, 100))
+    # Once for each file.
+    assert len(recwarn) == 2
+    assert all("count as missing" in str(it.message) and it.filename == __file__ for it in recwarn)
+    assert np.isnan(geotiffy.open(tmp_path / "missing.tif").read()[3, 4])
+    assert geotiffy.open(tmp_path / "kept.tif").read()[3, 4] == -9999
+
+
+def test_a_coordinate_system_is_named_by_its_number_in_any_form(tmp_path):
+    for crs in [25832, np.int64(25832), np.uint16(25832), "EPSG:25832"]:
+        geotiffy.write(tmp_path / "new.tif", np.zeros((2, 2)), crs=crs, bounds=(0, 0, 2, 2), overwrite=True)
+        assert geotiffy.open(tmp_path / "new.tif").crs.epsg == 25832
+    with pytest.raises(TypeError):
+        geotiffy.write(tmp_path / "no.tif", np.zeros((2, 2)), crs=np.float64(25832))
 
 
 def test_masked_pixels_hold_no_data(tmp_path):

@@ -237,6 +237,22 @@ fn heights_count_as_what_the_file_measures_them_in() {
     for (metres, feet) in before.iter().zip(find(slope, &file)) {
         assert!((metres * 0.3048 - feet).abs() < 1e-3, "{metres} {feet}");
     }
+    // An unknown unit could be any length, which matters for a slope and not for the rest.
+    let strange = at("strange.tif");
+    write_hills(&strange);
+    test_files::measure_in(&strange, "cubits");
+    for terrain in ALL {
+        let outcome = attempt(
+            &Task::Terrain { band: 1, terrain },
+            &strange,
+            &Default::default(),
+        );
+        let needs_length = matches!(terrain, Terrain::Slope { .. } | Terrain::Hillshade(_));
+        match outcome {
+            Ok(_) => assert!(!needs_length, "{terrain:?}"),
+            Err(error) => assert!(needs_length && error.contains("cubits"), "{error}"),
+        }
+    }
     // The others are measured in what the heights are.
     let units: Vec<_> = (ALL.iter())
         .map(|&terrain| {

@@ -123,6 +123,16 @@ impl Editing {
         if about.permissions().readonly() {
             return Err(Error::new("the file is protected against writing"));
         }
+        for suffix in COMPANIONS {
+            let file = with_suffix(&self.path, suffix);
+            if fs::metadata(&file).is_ok_and(|about| about.permissions().readonly()) {
+                return Err(Error::new(format!(
+                    "{}, which belongs to it, is protected against writing",
+                    file.display()
+                )));
+            }
+        }
+        self.check_link()?;
         let originals = self.keep_originals(file, &mut |part| on_progress(part * KEEPING))?;
         let new = NewFile::create(&self.path, &[], true)?;
         self.write(&new, &mut |part| {
@@ -139,6 +149,23 @@ impl Editing {
             held,
             originals,
         })
+    }
+
+    /// Fails when the file is a link to one that others belong to. They were not seen when it was opened through the link, and
+    /// saving would take them away.
+    fn check_link(&self) -> Result<()> {
+        if !fs::symlink_metadata(&self.path).is_ok_and(|about| about.is_symlink()) {
+            return Ok(());
+        }
+        let real = fs::canonicalize(&self.path).map_err(cannot)?;
+        match (COMPANIONS.iter()).find(|suffix| with_suffix(&real, suffix).exists()) {
+            Some(suffix) => Err(Error::new(format!(
+                "it is a link to {}, which has {} beside it: open that file itself to edit it",
+                real.display(),
+                with_suffix(Path::new(real.file_name().unwrap_or_default()), suffix).display()
+            ))),
+            None => Ok(()),
+        }
     }
 
     fn finish(&mut self, copy: SavedCopy, keep_old: bool) -> Result<Option<PathBuf>> {
@@ -330,7 +357,11 @@ impl Editing {
                 done += count as u64;
             }
             let about = source.metadata().map_err(cannot)?;
-            copy.set_permissions(about.permissions()).map_err(cannot)?;
+            let permissions = about.permissions();
+            // A copy of a file that is protected against writing has to be changed all the same.
+            if !permissions.readonly() {
+                copy.set_permissions(permissions).map_err(cannot)?;
+            }
         }
         Ok(())
     }

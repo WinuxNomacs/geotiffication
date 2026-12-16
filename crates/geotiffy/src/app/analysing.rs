@@ -134,7 +134,7 @@ impl Question {
                     .collect();
                 let sizes = (rasters.iter())
                     .filter_map(|(_, _, raster)| raster.as_ref().ok())
-                    .map(|(raster, _)| raster.pixel_size());
+                    .map(|(raster, _)| raster.shorter_side());
                 let finest = sizes.fold(f64::INFINITY, f64::min);
                 // When none can be opened, each says why.
                 let step = if finest.is_finite() { finest } else { f64::MAX };

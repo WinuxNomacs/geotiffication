@@ -224,6 +224,10 @@ fn check_url(url: &str, is_whole: bool) -> Result<()> {
     if uri.host().is_none_or(str::is_empty) {
         return wrong("names no computer");
     }
+    if uri.authority().is_some_and(|it| it.as_str().contains('@')) {
+        // It would get into every project with the service.
+        return wrong("cannot hold a user name or a password");
+    }
     Ok(())
 }
 
@@ -703,6 +707,10 @@ mod tests {
             ("https://tiles.example.org/{z}/{x}/{y} .png", "spaces"),
             ("https:///{z}/{x}/{y}.png", "is not one that can be read"),
             ("https://:443/{z}/{x}/{y}.png", "names no computer"),
+            (
+                "https://me:secret@tiles.example.org/{z}/{x}/{y}.png",
+                "a user name or a password",
+            ),
         ] {
             let error = own(url).unwrap_err().to_string();
             assert!(error.contains(why), "{url}: {error}");

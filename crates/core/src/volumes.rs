@@ -4,7 +4,7 @@ use crate::cut::Outlines;
 use crate::error::{Error, Result};
 use crate::job::OnProgress;
 use crate::raster::Raster;
-use crate::relief::metres;
+use crate::relief::metres_of;
 use crate::table::{Cell, Table};
 use crate::within::{RimPixel, Within};
 
@@ -108,11 +108,10 @@ impl Raster {
             bands.push((raster, band));
         }
         let within = Within::new(&bands, false, outlines)?;
-        let unit = |unit: &Option<String>| match within.in_metres() {
-            true => metres(unit.as_deref().unwrap_or_default()),
+        let own = match within.in_metres() {
+            true => metres_of(about.unit.as_deref())?,
             false => 1.0,
         };
-        let own = unit(&about.unit);
         let mut begun = 0.0;
         let mut rims = vec![None; within.count()];
         let planes: Vec<Plane> = match *base {
@@ -152,8 +151,16 @@ impl Raster {
         };
         let (other, share) = match *base {
             Base::Raster { raster, band } => {
-                let about = &raster.info().bands[band - 1];
-                (unit(&about.unit) / own, 1.0)
+                let others = &raster.info().bands[band - 1].unit;
+                let ratio = match *others == about.unit {
+                    true => 1.0,
+                    false => {
+                        let length = metres_of(others.as_deref())
+                            .map_err(|error| error.context(raster.info().path.display()))?;
+                        length / metres_of(about.unit.as_deref())?
+                    }
+                };
+                (ratio, 1.0)
             }
             _ => (1.0, 1.0 - begun),
         };
@@ -195,8 +202,7 @@ impl Raster {
         for (index, volume) in volumes.iter_mut().enumerate() {
             volume.above *= own;
             volume.below *= own;
-            volume.area_without_data +=
-                within.beside(index, volume.area + volume.area_without_data);
+            volume.area_without_data += within.beside(index);
         }
         Ok(Volumes {
             volumes,

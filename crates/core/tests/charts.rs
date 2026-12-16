@@ -202,6 +202,15 @@ fn too_many_different_values_are_an_error_and_not_a_full_memory() {
 }
 
 #[test]
+fn whole_numbers_that_would_look_the_same_are_not_counted() {
+    let large = [1_i64 << 53, (1 << 53) + 1];
+    let (_folder, path) = file(|path| test_files::write_numbers(path, (2, 1), &large));
+    let raster = Raster::open(&path).unwrap();
+    let error = raster.count_values(1, &mut go_on).unwrap_err().to_string();
+    assert!(error.contains("2^53"), "{error}");
+}
+
+#[test]
 fn counting_can_be_stopped_and_refuses_what_is_not_a_band_of_numbers() {
     let (_folder, path) = file(|path| test_files::write(path, "DEFLATE"));
     let raster = Raster::open(&path).unwrap();
@@ -231,7 +240,7 @@ fn placed(path: &Path, map: u32) -> (PlacedRaster, Ruler) {
 }
 
 fn profile(placed: &PlacedRaster, line: &[(f64, f64)], ruler: &Ruler) -> Profile {
-    Profile::along(line, ruler, placed.pixel_size()).unwrap()
+    Profile::along(line, ruler, placed.shorter_side()).unwrap()
 }
 
 /// The corner of the hills, and the size of their pixels.
@@ -261,6 +270,17 @@ fn a_profile_holds_each_pixel_that_the_line_crosses() {
         (places[0], places[103], places[123]),
         (line[0], line[1], line[2])
     );
+}
+
+#[test]
+fn a_profile_passes_over_no_pixel_that_is_not_square() {
+    let (_folder, path) = file(|path| test_files::write_hills(path, 32631, CORNER, (10.0, -40.0)));
+    let (placed, ruler) = placed(&path, 32631);
+    let line = [(500_005.0, 4_982_980.0), (500_305.0, 4_982_980.0)];
+    let found = profile(&placed, &line, &ruler);
+    let values = placed.values_along(&found, 1).unwrap().values;
+    let expected: Vec<_> = (0..=30).map(|x| Some(f64::from(hill(x, 0)))).collect();
+    assert_eq!(values, expected);
 }
 
 /// Reference: pyproj 3.8.0, `Geod.inv` over 20000 pieces of each side, at its middle and at its end.

@@ -8,7 +8,6 @@ use crate::error::{Error, Result};
 use crate::job::OnProgress;
 use crate::placed::{Affine, Area};
 use crate::raster::{Raster, Window};
-use crate::ruler::{Ruler, plane_area};
 use crate::task::values_together;
 
 /// Along outlines, in pixels.
@@ -33,8 +32,65 @@ struct Zone {
     place: Option<Window>,
     /// The corners of its outer edges, in columns and rows.
     edges: Vec<Vec<(f64, f64)>>,
-    /// All of its ground, when a part lies beside the raster.
-    ground: Option<f64>,
+    /// Its ground beside the raster.
+    beside: f64,
+}
+
+/// Beside the raster, an outline is laid on squares, which are pixels unless it covers too many. These are the most across and
+/// down for one outline, and for each of very many.
+const MOST_SQUARES: f64 = 2048.0;
+const LEAST_SQUARES: f64 = 64.0;
+
+/// How much ground of an outline lies beside a raster of this size, with at most so many squares across and down. What is inside
+/// follows the same rule as in the raster, also where an outline crosses itself. `areas` are those of the pixels of a larger
+/// raster, whose top left corner lies at `corner`.
+fn ground_beside(
+    (polygons, around): (&[Polygon], Area),
+    to_pixels: Affine,
+    size: (usize, usize),
+    most: f64,
+    areas: &PixelAreas,
+    corner: (f64, f64),
+) -> f64 {
+    let (width, height) = (size.0 as f64, size.1 as f64);
+    let (left, right) = (around.west.floor(), around.east.ceil());
+    // An area counts upwards and rows downwards, so its lowest one is at the top.
+    let (top, bottom) = (around.south.floor(), around.north.ceil());
+    let (upper, lower) = (top.max(0.0), bottom.min(height));
+    let parts = [
+        (left, right, top, bottom.min(0.0)),
+        (left, right, top.max(height), bottom),
+        (left, right.min(0.0), upper, lower),
+        (left.max(width), right, upper, lower),
+    ];
+    let mut ground = 0.0;
+    let mut sizes = Vec::new();
+    for (left, right, top, bottom) in parts {
+        if !(left < right && top < bottom) {
+            continue;
+        }
+        let window = Window {
+            x: 0,
+            y: 0,
+            width: (right - left).min(most) as usize,
+            height: (bottom - top).min(most) as usize,
+        };
+        let across = (right - left) / window.width as f64;
+        let down = (bottom - top) / window.height as f64;
+        let fill = Fill::new(polygons, |corner| {
+            let (column, row) = to_pixels.apply(corner);
+            ((column - left) / across, (row - top) / down)
+        });
+        for (row, inside) in fill.inside(window).chunks_exact(window.width).enumerate() {
+            let row = top - corner.1 + (row as f64 + 0.5) * down;
+            let columns = 0..window.width;
+            let columns = columns.map(|column| left - corner.0 + (column as f64 + 0.5) * across);
+            areas.along(row, columns, &mut sizes);
+            let inside = inside.iter().zip(&sizes).filter(|(inside, _)| **inside);
+            ground += inside.map(|(_, size)| size * across * down).sum::<f64>();
+        }
+    }
+    ground
 }
 
 /// Some pixels of one row, from left to right.
@@ -87,7 +143,7 @@ impl<'a> Within<'a> {
                 fill: None,
                 place: Some(everything),
                 edges: Vec::new(),
-                ground: None,
+                beside: 0.0,
             };
             return Ok(Within {
                 plan,
@@ -115,17 +171,7 @@ impl<'a> Within<'a> {
         let to_pixels = Affine(transform)
             .inverse()
             .ok_or_else(|| Error::new("its pixels have no size"))?;
-        // On the curved earth where the coordinates have a place on it. Elsewhere all pixels have the same size.
-        let ruler = Ruler::new(crs).or_else(|_| Ruler::new(None))?;
-        let mut pixel = Vec::new();
-        areas.row(0, 0, 1, &mut pixel);
-        let ground_of = |outline: &Vec<(f64, f64)>| match ruler.area(outline) {
-            Some(area) if area.in_metres => area.value,
-            _ => {
-                let corners: Vec<_> = outline.iter().map(|&it| to_pixels.apply(it)).collect();
-                plane_area(&corners) * pixel[0]
-            }
-        };
+        let mut outside: Vec<(usize, &[Polygon], Area)> = Vec::new();
         let mut rest = &polygons[..];
         let mut zones = Vec::with_capacity(outlines.list.len());
         for count in counts {
@@ -135,24 +181,35 @@ impl<'a> Within<'a> {
                 .map(|edge| edge.iter().map(|&corner| to_pixels.apply(corner)).collect())
                 .collect();
             let around = Area::around(edges.iter().flatten().copied());
-            let is_inside = around.is_some_and(|around| {
-                around.west >= -0.01
-                    && around.south >= -0.01
-                    && around.east <= size.0 as f64 + 0.01
-                    && around.north <= size.1 as f64 + 0.01
+            let reaches_out = around.filter(|around| {
+                around.west < -0.01
+                    || around.south < -0.01
+                    || around.east > size.0 as f64 + 0.01
+                    || around.north > size.1 as f64 + 0.01
             });
+            outside.extend(reaches_out.map(|around| (zones.len(), own, around)));
             zones.push(Zone {
                 fill: Some(Fill::new(own, |corner| to_pixels.apply(corner))),
                 place: touched(own, transform, size).ok(),
                 edges,
-                ground: (!is_inside).then(|| {
-                    let with_holes = own.iter().filter_map(|outlines| outlines.split_first());
-                    let grounds = with_holes.map(|(edge, holes)| {
-                        ground_of(edge) - holes.iter().map(&ground_of).sum::<f64>()
-                    });
-                    grounds.sum()
-                }),
+                beside: 0.0,
             });
+        }
+        if let Some(all) = (outside.iter().map(|it| it.2)).reduce(|all, next| all.with(&next)) {
+            // Measured once for all of them, since that takes longer than most outlines.
+            let corner = (all.west.floor(), all.south.floor());
+            let around = (
+                (all.east.ceil() - corner.0) as usize,
+                (all.north.ceil() - corner.1) as usize,
+            );
+            let areas =
+                PixelAreas::under(reference.as_ref(), Affine(transform).from(corner), around);
+            let most = MOST_SQUARES / (outside.len() as f64).sqrt();
+            let most = most.max(LEAST_SQUARES).floor();
+            for (zone, polygons, around) in outside {
+                let part = (polygons, around);
+                zones[zone].beside = ground_beside(part, to_pixels, size, most, &areas, corner);
+            }
         }
         let places = zones.iter().filter_map(|zone| zone.place);
         let place = places
@@ -177,9 +234,9 @@ impl<'a> Within<'a> {
         self.areas.in_metres()
     }
 
-    /// The ground of a zone that lies beside the raster, when the pixels of the zone cover this much.
-    pub(crate) fn beside(&self, zone: usize, covered: f64) -> f64 {
-        (self.zones[zone].ground).map_or(0.0, |ground| (ground - covered).max(0.0))
+    /// The ground of a zone that lies beside the raster.
+    pub(crate) fn beside(&self, zone: usize) -> f64 {
+        self.zones[zone].beside
     }
 
     /// Hands over every row of every zone. A pixel in several outlines is one of each of them.

@@ -473,3 +473,76 @@ fn colours_can_be_finished_and_values_hidden() {
     assert_eq!(range(&mut window, 0).0, 0.0);
     assert_eq!(colour(&mut window), before);
 }
+
+#[test]
+fn the_legend_shows_what_the_values_stand_for_and_the_panel_what_is_stored() {
+    let (_folder, path) = file(|path| {
+        test_files::write_codes(path, 300, 200);
+        test_files::describe_band(path);
+    });
+    let mut window = open_styled(&path);
+    // 10 to 77 stand for tenths above -20.
+    type_into(&mut window, 0, "10");
+    type_into(&mut window, 1, "77");
+    window.get_by_label("-19");
+    window.get_by_label("-12.3");
+    window.get_by_label(
+        "The numbers here are those stored in the file. They stand for themselves × 0.1 - 20.",
+    );
+    let mut classes = geotiffy_core::Classes::new(
+        geotiffy_core::Channel::new(1, geotiffy_core::Rule::Typed),
+        geotiffy_core::Split::Typed,
+        1,
+        geotiffy_core::Ramp::Viridis,
+    );
+    classes.set_count(3);
+    classes.set_limit(1, 50.0);
+    classes.set_limit(0, 10.0);
+    let names = |scale| super::super::legend::class_names(&classes, (scale, 0.0));
+    assert_eq!(names(0.1), ["below 1", "1 to 5", "5 and more"]);
+    assert_eq!(names(-1.0), ["above -10", "-50 to -10", "-50 and less"]);
+}
+
+#[test]
+fn limits_close_to_each_other_can_be_told_apart_and_typed() {
+    let (_folder, path) = file(|path| test_files::write(path, "ZSTD"));
+    let mut window = open_styled(&path);
+    choose(&mut window, "Show as:", "Classes");
+    type_number(&mut window, "Classes:", "4");
+    choose(&mut window, "Limits:", "Typed in");
+    let state = app(&mut window);
+    let layer = state.map.layers()[0].id();
+    let mut style = state.style(layer).unwrap().clone();
+    let Colours::Classes(some) = &mut style.colours else {
+        panic!("no classes");
+    };
+    for (index, limit) in [(0, 0.001), (1, 0.002), (2, 5000.0)] {
+        some.set_limit(index, limit);
+    }
+    state.change_style(layer, style);
+    wait(&mut window, "the style", is_quiet);
+    window.get_by_label("0.001 to 0.002");
+    let field = window
+        .get_all_by_role(egui::Role::SpinButton)
+        .find(|it| it.value().is_some_and(|value| value.starts_with("0.002")));
+    field.expect("a field for the second limit").click();
+    window.run_steps(2);
+    window.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    window.event(egui::Event::Text("0.0020001".into()));
+    window.step();
+    window.key_press(Key::Enter);
+    window.run_steps(2);
+    wait(&mut window, "the style", is_quiet);
+    assert_eq!(classes(&mut window).limits()[1], 0.0020001);
+}
+
+#[test]
+fn a_range_that_makes_no_sense_goes_when_something_else_is_chosen() {
+    let (_folder, path) = file(|path| test_files::write(path, "ZSTD"));
+    let mut window = open_styled(&path);
+    type_into(&mut window, 0, "many");
+    let problem = "Both have to be numbers, such as 12.5";
+    window.get_by_label(problem);
+    choose(&mut window, "Range:", "Lowest to highest");
+    assert!(window.query_by_label(problem).is_none());
+}

@@ -82,6 +82,7 @@ impl App {
     /// Clicks on the map measure when a tool for that is chosen, and ask for the values there when none is.
     fn use_tools(&mut self, ui: &Ui, map: &egui::Response, window: Rect, view: View) {
         let context = ui.ctx();
+        let has_keys = self.map_has_keys(context);
         let painter = ui.painter().with_clip_rect(window);
         self.pointer = map.hover_pos().map(|pointer| view.to_map(window, pointer));
         let drawn = match self.analysing.is_drawing() {
@@ -106,27 +107,27 @@ impl App {
             if map.hovered() {
                 context.set_cursor_icon(egui::CursorIcon::Crosshair);
             }
-            if !drawing.follow_input(ui, map, window, view) {
+            if !drawing.follow_input(ui, map, window, view, has_keys) {
                 *drawn = None;
             }
-            // The panel was drawn before this.
-            context.request_repaint();
+            if context.input(|input| !input.events.is_empty()) {
+                // The panel was drawn before this.
+                context.request_repaint();
+            }
         } else if let Some(brush) = self.brush() {
             self.paint(ui, map, window, view, &brush);
         } else if let Some(measuring) = &mut self.measuring {
             if map.hovered() {
                 context.set_cursor_icon(egui::CursorIcon::Crosshair);
             }
-            if !measuring.follow_input(ui, map, window, view) {
+            if !measuring.follow_input(ui, map, window, view, has_keys) {
                 self.measuring = None;
             }
         } else if map.clicked()
             && let Some(pointer) = map.interact_pointer_pos()
         {
             self.identify(view.to_map(window, pointer), view, context);
-        } else if context.input(|input| input.key_pressed(Key::Escape))
-            && context.memory(|memory| memory.focused().is_none())
-        {
+        } else if has_keys && context.input(|input| input.key_pressed(Key::Escape)) {
             self.identified = None;
         }
         if let Some(identified) = &self.identified {
@@ -322,7 +323,7 @@ impl App {
                 }
             });
         });
-        let can_save = has_layers && self.saving_project.is_none();
+        let can_save = has_layers && self.saving_project.is_none() && !self.is_opening_project();
         let hint = match &self.project {
             Some(current) => format!("Save the map as {}", current.file.display()),
             None => {
@@ -447,16 +448,24 @@ impl App {
             .show(context, |ui| {
                 ui.set_max_width((window.width() - 40.0).clamp(100.0, 560.0));
                 let mut closed = None;
-                for (index, message) in self.messages.iter().enumerate() {
-                    egui::Frame::popup(ui.style()).show(ui, |ui| {
-                        ui.horizontal_top(|ui| {
-                            if ui.small_button("Close").clicked() {
-                                closed = Some(index);
-                            }
-                            ui.add(egui::Label::new(message).wrap());
-                        });
-                    });
+                if self.messages.len() > 1 && ui.button("Close all messages").clicked() {
+                    return self.messages.clear();
                 }
+                egui::ScrollArea::vertical()
+                    .max_height((window.height() * 0.4).max(60.0))
+                    .stick_to_bottom(true)
+                    .show(ui, |ui| {
+                        for (index, message) in self.messages.iter().enumerate() {
+                            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                                ui.horizontal_top(|ui| {
+                                    if ui.small_button("Close").clicked() {
+                                        closed = Some(index);
+                                    }
+                                    ui.add(egui::Label::new(message).wrap());
+                                });
+                            });
+                        }
+                    });
                 if let Some(index) = closed {
                     self.messages.remove(index);
                 }

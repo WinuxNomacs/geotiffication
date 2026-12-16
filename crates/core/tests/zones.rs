@@ -426,7 +426,19 @@ fn ground_beside_a_file_in_degrees_is_measured_on_the_earth() {
     let hole = rectangle([8.0, 54.0, 12.0, 56.0]);
     let crs = Crs::from_epsg(4326).unwrap();
     let ruler = Ruler::new(Some(&crs)).unwrap();
-    let ground = ruler.area(&edge).unwrap().value - ruler.area(&hole).unwrap().value;
+    // The ruler follows great circles from corner to corner, and an outline the lines of its map. On short sides it is the same.
+    let in_short_sides = |outline: &[(f64, f64)]| {
+        let next = outline.iter().cycle().skip(1);
+        let sides = outline.iter().zip(next).flat_map(|(one, other)| {
+            (0..2000).map(move |step| {
+                let part = f64::from(step) / 2000.0;
+                let between = |one: f64, other: f64| one + (other - one) * part;
+                (between(one.0, other.0), between(one.1, other.1))
+            })
+        });
+        ruler.area(&sides.collect::<Vec<_>>()).unwrap().value
+    };
+    let ground = in_short_sides(&edge) - in_short_sides(&hole);
     let outlines = Outlines::one(vec![edge, hole], Some(crs));
     let raster = Raster::open(&file).unwrap();
     let found = raster
@@ -434,10 +446,41 @@ fn ground_beside_a_file_in_degrees_is_measured_on_the_earth() {
         .unwrap();
     let zone = &found.zones[0];
     assert_eq!(zone.pixels, 50 * 60 - 20 * 20);
-    assert!((zone.area + zone.area_without_data - ground).abs() < ground * 1e-9);
+    let whole = zone.area + zone.area_without_data;
+    assert!((whole - ground).abs() < ground * 1e-4, "{whole} {ground}");
     // A little less than half, since the hole is not in the middle.
     let share = zone.area / ground;
     assert!((share - 2600.0 / 5200.0).abs() < 0.01, "{share}");
+}
+
+/// Where an outline crosses itself, what it goes round twice is no part of it, in the file and beside it.
+#[test]
+fn ground_beside_a_file_counts_as_in_it_where_an_outline_crosses_itself() {
+    let (_folder, at) = folder();
+    let (file, areas) = (at("hills.tif"), at("areas.geojson"));
+    write_hills(&file);
+    // Two triangles that meet at their tips: one left of the file, one in it. Their areas go round in opposite ways.
+    let bow: &[(f64, f64)] = &[(-20.0, 40.0), (20.0, 80.0), (20.0, 40.0), (-20.0, 80.0)];
+    // Wider than the squares that the ground beside a file is laid on.
+    let wide: &[(f64, f64)] = &[(-9000.0, 40.0), (20.0, 40.0), (20.0, 60.0), (-9000.0, 60.0)];
+    write_features(
+        &areas,
+        &[("bow", &[polygon(&[bow])]), ("wide", &[polygon(&[wide])])],
+    );
+    let found = by_outlines(&file, &areas, Some("name")).unwrap();
+    let pixel = PIXEL * PIXEL;
+    let triangle = 40.0 * 20.0 / 2.0 * pixel;
+    let zone = &found.zones[0];
+    for found in [zone.area, zone.area_without_data] {
+        // Pixels whose middle lies on a side count on one of the two sides.
+        assert!(
+            (found - triangle).abs() < triangle * 0.06,
+            "{found} {triangle}"
+        );
+    }
+    // The map is a little larger than the ground.
+    let beside = found.zones[1].area_without_data / (9000.0 * 20.0 * pixel);
+    assert!((beside - 1.0).abs() < 0.01, "{beside}");
 }
 
 /// Far from the middle of its zone, a map in UTM shows the earth much too large.

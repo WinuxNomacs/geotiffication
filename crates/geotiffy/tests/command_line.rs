@@ -1,6 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Output};
+use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -1436,6 +1436,16 @@ fn edit_says_what_is_wrong_and_what_is_lost() {
             &["sample.tif", "new.tif", "--metadata", "pilot"],
             "a name and a text",
         ),
+        (
+            &[
+                "sample.tif",
+                "new.tif",
+                "--nodata",
+                "none",
+                "--replace-nodata",
+            ],
+            "needs a new value",
+        ),
     ] {
         let (code, errors) = edit(arguments);
         assert_eq!(code, Some(2), "{arguments:?}: {errors}");
@@ -1502,6 +1512,175 @@ fn edit_says_what_is_wrong_and_what_is_lost() {
             && errors.contains("not cloud-optimized any more"),
         "{errors}"
     );
+    // A new file loses the same.
+    test_files::write_as(&plain, "COG", &["COMPRESS=JPEG"], &cloud);
+    let pixel = ["--pixel", "3,3", "--value", "9"];
+    let (code, errors) = edit(&[&["cloud.tif", "new.tif"], &pixel[..]].concat());
+    assert_eq!(code, Some(0), "{errors}");
+    assert!(
+        errors.contains("the new file is a JPEG inside")
+            && errors.contains("the new file is not cloud-optimized any more"),
+        "{errors}"
+    );
+    let (code, errors) = edit(&["cloud.tif", "again.tif", "--metadata", "pilot=Kim"]);
+    assert_eq!(code, Some(0), "{errors}");
+    assert!(!errors.contains("detail"), "{errors}");
+}
+
+#[test]
+fn an_option_is_refused_when_what_it_belongs_to_is_missing() {
+    let (folder, path) = sample("sample.tif");
+    let original = fs::read(&path).unwrap();
+    let outline = "500000,4983000,501000,4983000,501000,4982000";
+    let edit = ["edit", "sample.tif", "--in-place", "--everywhere"];
+    for (arguments, option) in [
+        (
+            &[&edit[..], &["--value", "1", "--only-gaps"]].concat()[..],
+            "--only-gaps",
+        ),
+        (
+            &[&edit[..], &["--add", "1", "--distance", "5"]].concat(),
+            "--distance",
+        ),
+        (
+            &[&edit[..], &["--smooth", "1", "--distance", "5"]].concat(),
+            "--fill",
+        ),
+        (
+            &[&edit[..], &["--value", "1", "--area-crs", "4326"]].concat(),
+            "--area-crs",
+        ),
+        (
+            &[
+                "convert",
+                "sample.tif",
+                "new.tif",
+                "--polygons",
+                "areas.shp",
+                "--area-crs",
+                "4326",
+            ],
+            "--area-crs",
+        ),
+        (
+            &[
+                "zones",
+                "sample.tif",
+                "--polygons",
+                "areas.shp",
+                "--zones-band",
+                "1",
+            ],
+            "--zones-band",
+        ),
+        (
+            &[
+                "zones",
+                "sample.tif",
+                "--zones",
+                "sample.tif",
+                "--name",
+                "field",
+            ],
+            "--name",
+        ),
+        (
+            &[
+                "volume",
+                "sample.tif",
+                "--level",
+                "1",
+                "--against-band",
+                "1",
+            ],
+            "--against-band",
+        ),
+        (
+            &[
+                "volume",
+                "sample.tif",
+                "--base",
+                "mean",
+                "--outline",
+                outline,
+                "--against-band",
+                "1",
+            ],
+            "--against-band",
+        ),
+        (
+            &[
+                "volume",
+                "sample.tif",
+                "--level",
+                "1",
+                "--outline",
+                outline,
+                "--name",
+                "field",
+            ],
+            "--name",
+        ),
+        (
+            &[
+                "volume",
+                "sample.tif",
+                "--level",
+                "1",
+                "--polygons",
+                "areas.shp",
+                "--outline-crs",
+                "4326",
+            ],
+            "--outline-crs",
+        ),
+    ] {
+        let output = (geotiffy().args(arguments).current_dir(&folder))
+            .output()
+            .unwrap();
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{arguments:?}: {errors}");
+        assert!(errors.contains(option), "{errors}");
+    }
+    assert!(fs::read(&path).unwrap() == original);
+}
+
+#[test]
+fn notes_that_nobody_reads_are_no_failure() {
+    let folder = tempfile::tempdir().unwrap();
+    let plain = folder.path().join("plain.tif");
+    test_files::write_bytes(&plain, (600, 600, 3), (0.0, 0.0), 1.0, |x, _, _| x as u8);
+    let photo = folder.path().join("photo.tif");
+    test_files::write_as(&plain, "COG", &["COMPRESS=JPEG"], &photo);
+    let mut child = (geotiffy().arg("edit").arg(&photo))
+        .args(["--in-place", "--pixel", "3,3", "--value", "9"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stderr.take());
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(stdout(&output), "1 pixel set to 9\n");
+}
+
+#[test]
+fn values_for_each_band_are_all_named_unless_they_are_the_same() {
+    let folder = tempfile::tempdir().unwrap();
+    let photo = folder.path().join("photo.tif");
+    test_files::write_bytes(&photo, (20, 20, 3), (0.0, 0.0), 1.0, |x, _, _| x as u8);
+    for (value, said) in [
+        ("255,0,0", "255, 0, 0"),
+        ("7,7,7", "7"),
+        ("1,2,1", "1, 2, 1"),
+        ("9", "9"),
+    ] {
+        let output = (geotiffy().arg("edit").arg(&photo))
+            .args(["--in-place", "--pixel", "3,3", "--value", value])
+            .output()
+            .unwrap();
+        assert_eq!(stdout(&output), format!("1 pixel set to {said}\n"));
+    }
 }
 
 #[cfg(target_os = "linux")]

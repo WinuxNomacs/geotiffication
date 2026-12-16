@@ -79,22 +79,34 @@ impl PixelAreas {
 
     /// The areas of `count` pixels of a row, from the column `from` on.
     pub(crate) fn row(&self, row: usize, from: usize, count: usize, areas: &mut Vec<f64>) {
+        let columns = (from..from + count).map(|column| column as f64 + 0.5);
+        self.along(row as f64 + 0.5, columns, areas);
+    }
+
+    /// How large a pixel would be at each of these columns, counted from the edge and not in whole ones.
+    pub(crate) fn along(
+        &self,
+        row: f64,
+        columns: impl ExactSizeIterator<Item = f64>,
+        areas: &mut Vec<f64>,
+    ) {
         areas.clear();
         if let [size] = self.sizes[..] {
-            areas.resize(count, size);
+            areas.resize(columns.len(), size);
             return;
         }
-        let place = (row as f64 + 0.5) / self.height as f64 * (ROWS - 1) as f64;
-        let (upper, part) = (place as usize, place.fract());
+        let place = row / self.height as f64 * (ROWS - 1) as f64;
+        let upper = (place as usize).min(ROWS - 2);
+        let part = place - upper as f64;
         let at = |column: usize| {
             let size = |row: usize| self.sizes[row * COLUMNS + column];
             size(upper) + (size(upper + 1) - size(upper)) * part
         };
         let between: [f64; COLUMNS] = std::array::from_fn(at);
-        areas.extend((from..from + count).map(|column| {
-            let place = (column as f64 + 0.5) / self.width as f64 * (COLUMNS - 1) as f64;
-            let left = place as usize;
-            between[left] + (between[left + 1] - between[left]) * place.fract()
+        areas.extend(columns.map(|column| {
+            let place = column / self.width as f64 * (COLUMNS - 1) as f64;
+            let left = (place as usize).min(COLUMNS - 2);
+            between[left] + (between[left + 1] - between[left]) * (place - left as f64)
         }));
     }
 }

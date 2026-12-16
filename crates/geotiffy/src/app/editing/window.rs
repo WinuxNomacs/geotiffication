@@ -33,7 +33,6 @@ impl App {
             actions,
         );
         if !was_drawing && self.editing.is_drawing() {
-            self.measuring = None;
             self.stop_drawing_but(Some(EDIT));
         }
     }
@@ -137,8 +136,11 @@ impl App {
         ))
     }
 
-    /// Only one tool at a time takes the clicks on the map. `panel` is the one that goes on.
+    /// Only one tool at a time takes the clicks on the map. `panel` is the one that goes on, or else it is measuring.
     pub(in crate::app) fn stop_drawing_but(&mut self, panel: Option<usize>) {
+        if panel.is_some() {
+            self.measuring = None;
+        }
         if panel != Some(EXPORT) {
             self.exporting.making.stop_drawing();
         }
@@ -151,6 +153,10 @@ impl App {
     }
 
     pub(in crate::app) fn edit(&mut self, layer: LayerId, step: Step, context: &egui::Context) {
+        let changes = matches!(step, Step::Change(_) | Step::Describe(..));
+        if changes && self.why_not_to_edit(layer).is_some() {
+            return;
+        }
         let Some(shown) = self.shown.get(&layer) else {
             return;
         };
@@ -212,11 +218,8 @@ impl App {
             let same = self.with_same_file(step.layer);
             let is_shown = step.opened.is_some();
             if let Some(opened) = step.opened {
+                self.analysing.forget(step.layer);
                 self.refresh(step.layer, opened, context);
-                // The pixel that was clicked may have another value now.
-                if let Some((identified, view)) = self.identified.as_ref().zip(self.view) {
-                    self.identify(identified.place(), view, context);
-                }
             }
             for layer in same {
                 if layer == step.layer && is_shown {
@@ -230,16 +233,17 @@ impl App {
                 }
             }
             self.waiting.extend(step.saved_as);
-            if let Some(leaving) = self.after_saving.filter(|_| step.saves) {
-                if !step.is_saved {
-                    // The panel says why.
-                    self.after_saving = None;
-                    self.show_editor_of(step.layer);
-                } else if self.at_risk(leaving).is_empty() {
-                    self.after_saving = None;
-                    self.leave(leaving, context);
-                }
+            if self.after_saving.is_some() && step.saves && !step.is_saved {
+                // The panel says why.
+                self.after_saving = None;
+                self.show_editor_of(step.layer);
             }
+        }
+        // What has been edited meanwhile is asked about again.
+        if !self.editing.is_saving()
+            && let Some(leaving) = self.after_saving.take()
+        {
+            self.leave(leaving, context);
         }
         if self.panels_open[EDIT] {
             let rasters = candidates(&self.map, &self.shown);
@@ -341,8 +345,13 @@ impl App {
 
     /// Keeps the window open when closing it would lose edits, and asks what to do with them.
     pub(in crate::app) fn ask_before_leaving(&mut self, context: &egui::Context) {
-        let is_closing = context.input(|input| input.viewport().close_requested());
+        let mut is_closing = context.input(|input| input.viewport().close_requested());
         let is_at_risk = !self.at_risk(Leaving::Close).is_empty() || self.project_has_changes();
+        #[cfg(windows)]
+        {
+            crate::app::shutdown::set_at_risk(is_at_risk && !self.may_close);
+            is_closing |= crate::app::shutdown::was_refused();
+        }
         if is_closing && !self.may_close && is_at_risk {
             context.send_viewport_cmd(ViewportCommand::CancelClose);
             // Edits first, then the project.
@@ -355,7 +364,7 @@ impl App {
         if layers.is_empty() {
             // They have been saved or taken back meanwhile.
             self.question = None;
-            return;
+            return self.leave_at_once(leaving, context);
         }
         let names: Vec<String> = (layers.iter())
             .filter_map(|layer| Some(self.map.layer(*layer)?.name.clone()))
@@ -415,12 +424,7 @@ impl App {
                 self.question = None;
                 self.leave_at_once(leaving, context);
             }
-            None if modal.should_close() => {
-                self.question = None;
-                if leaving == Leaving::OpenProject {
-                    self.next_project = None;
-                }
-            }
+            None if modal.should_close() => (self.question, self.after_saving) = (None, None),
             None => {}
         }
     }

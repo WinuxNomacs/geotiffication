@@ -74,6 +74,10 @@ geotiffy.write(
 )
 ```
 
+The nodata value is that of `like` when both hold the same kind of number. Otherwise it is NaN for fractions, and whole numbers have
+none, so that no class or count goes missing. When fractions equal a value that was taken over, a warning says so. `nodata=` always
+decides.
+
 A file that is larger than the memory is written in parts with `create`:
 
 ```python

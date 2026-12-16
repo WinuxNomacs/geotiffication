@@ -7,6 +7,7 @@ use std::path::Path;
 use crate::classes::Classes;
 use crate::error::{Error, Result, printable};
 use crate::numbers::Numbers;
+use crate::raster::BandInfo;
 
 /// The most rows in a table.
 pub const MOST_ROWS: usize = 1000;
@@ -95,10 +96,22 @@ impl Reclassification {
 
     /// Numbers the classes of a style from 1 on. A style is about the numbers in the file, and a table about what they stand
     /// for, so it takes the scale and the offset of the band.
-    pub fn rows_of(classes: &Classes, (scale, offset): (f64, f64)) -> Vec<Row> {
-        let limits: Vec<f64> = (classes.limits().iter())
-            .map(|limit| limit * scale + offset)
-            .collect();
+    pub fn rows_of(classes: &Classes, band: &BandInfo) -> Vec<Row> {
+        let is_whole = Numbers::named(&band.data_type).is_some_and(Numbers::is_whole);
+        Self::numbered(classes, band.conversion, is_whole)
+    }
+
+    fn numbered(classes: &Classes, (scale, offset): (f64, f64), is_whole: bool) -> Vec<Row> {
+        let limits = classes
+            .limits()
+            .iter()
+            .map(|&limit| match scale < 0.0 && is_whole {
+                // A number on the limit belongs to the class above it, and what that stands for to the row below it. Between two
+                // whole numbers there is none to fall on the wrong side.
+                true => limit.ceil() - 0.5,
+                false => limit,
+            });
+        let limits: Vec<f64> = limits.map(|limit| limit * scale + offset).collect();
         (0..=limits.len())
             .map(|index| Row {
                 from: index.checked_sub(1).map(|below| limits[below]),
@@ -252,25 +265,41 @@ impl Reclassification {
             })
     }
 
-    /// `is_rounded` says that the values had 32 bits in the file, where 0.1 is not the same as elsewhere.
-    pub(crate) fn lookup(&self, is_rounded: bool) -> Lookup {
+    /// For values that a file stores as such numbers, and that stand for these times the first number plus the second one.
+    pub(crate) fn lookup(&self, numbers: Option<Numbers>, (scale, offset): (f64, f64)) -> Lookup {
+        // What a stored number stands for is seldom exactly what somebody types: 0.3 is 3 times 0.1 but for a rounding error,
+        // and 32 bits hold no 0.1. So a limit that is meant to be a stored number becomes what that one stands for.
+        let as_stored = |limit: f64| {
+            let stored = (limit - offset) / scale;
+            let (nearest, is_near) = match numbers {
+                Some(Numbers::Float32) => (f64::from(stored as f32), true),
+                Some(numbers) if numbers.is_whole() => {
+                    let nearest = stored.round();
+                    let error = 1e-6 * nearest.abs().clamp(1.0, 1e4);
+                    (nearest, (stored - nearest).abs() <= error)
+                }
+                _ => (stored, false),
+            };
+            match is_near && nearest.is_finite() {
+                true => nearest * scale + offset,
+                false => limit,
+            }
+        };
         let new = |row: &Row| row.new.unwrap_or(f64::NAN);
         let single = self.rows.iter().filter(|row| row.is_single());
         let mut singles: Vec<(f64, f64)> = single
             .map(|row| {
-                let value = row.limits().0;
-                let value = match is_rounded {
-                    true => f64::from(value as f32),
-                    false => value,
-                };
                 // So that 0 and -0 are the same.
-                (value + 0.0, new(row))
+                (as_stored(row.limits().0) + 0.0, new(row))
             })
             .collect();
         singles.sort_by(|one, other| one.0.total_cmp(&other.0));
         let range = self.rows.iter().filter(|row| !row.is_single());
         let mut ranges: Vec<(f64, f64, f64)> = range
-            .map(|row| (row.limits().0, row.limits().1, new(row)))
+            .map(|row| {
+                let (from, to) = row.limits();
+                (as_stored(from), as_stored(to), new(row))
+            })
             .collect();
         ranges.sort_by(|one, other| one.0.total_cmp(&other.0));
         Lookup {
@@ -320,7 +349,7 @@ mod tests {
     }
 
     fn lookup(rows: &[Row], keeps_others: bool) -> Lookup {
-        (Reclassification::new(rows.to_vec(), keeps_others).unwrap()).lookup(false)
+        (Reclassification::new(rows.to_vec(), keeps_others).unwrap()).lookup(None, (1.0, 0.0))
     }
 
     #[test]
@@ -353,7 +382,7 @@ mod tests {
         classes.set_count(3);
         classes.set_limit(1, 5.0);
         assert_eq!(classes.limits(), [0.0, 5.0]);
-        let rows = Reclassification::rows_of(&classes, (0.5, 10.0));
+        let rows = Reclassification::numbered(&classes, (0.5, 10.0), true);
         let expected = [
             row(None, 10.0, 1.0),
             row(10.0, 12.5, 2.0),
@@ -361,17 +390,21 @@ mod tests {
         ];
         assert_eq!(rows, expected);
         // Turned around, as depths are.
-        let rows = Reclassification::rows_of(&classes, (-1.0, 0.0));
+        let rows = Reclassification::numbered(&classes, (-1.0, 0.0), false);
         let expected = [
             row(0.0, None, 1.0),
             row(-5.0, 0.0, 2.0),
             row(None, -5.0, 3.0),
         ];
         assert_eq!(rows, expected);
-        Reclassification::new(rows, false).unwrap();
+        // Whole numbers on a limit stay in the class above it: 0 in the second one, and 5 in the third.
+        let rows = Reclassification::numbered(&classes, (-1.0, 0.0), true);
+        let table = lookup(&rows, false);
+        let found = [-1.0, 0.0, 1.0, 4.0, 5.0].map(|stored: f64| table.find(-stored));
+        assert_eq!(found, [1.0, 2.0, 2.0, 2.0, 3.0]);
         // Nothing lies in the second class.
         classes.set_limit(1, 0.0);
-        let rows = Reclassification::rows_of(&classes, (1.0, 0.0));
+        let rows = Reclassification::numbered(&classes, (1.0, 0.0), true);
         assert_eq!(rows, [row(None, 0.0, 1.0), row(0.0, None, 3.0)]);
     }
 
@@ -409,11 +442,25 @@ mod tests {
     }
 
     #[test]
-    fn a_single_value_is_found_though_the_file_stores_it_with_fewer_digits() {
-        let table = Reclassification::new(vec![row(0.1, 0.1, 5.0)], false).unwrap();
-        assert_eq!(table.lookup(true).find(f64::from(0.1_f32)), 5.0);
-        assert_eq!(table.lookup(false).find(0.1), 5.0);
-        assert!(table.lookup(false).find(f64::from(0.1_f32)).is_nan());
+    fn a_number_in_a_table_is_the_one_that_the_file_stores_for_it() {
+        // 32 bits make 0.1 a little more, and 0.7 a little less.
+        let rows = vec![row(0.1, 0.1, 5.0), row(0.5, 0.7, 6.0), row(0.7, 1.0, 7.0)];
+        let table = Reclassification::new(rows, false).unwrap();
+        let short = table.lookup(Some(Numbers::Float32), (1.0, 0.0));
+        assert_eq!(short.find(f64::from(0.1_f32)), 5.0);
+        assert_eq!(short.find(f64::from(0.7_f32)), 7.0);
+        let long = table.lookup(Some(Numbers::Float64), (1.0, 0.0));
+        assert_eq!((long.find(0.1), long.find(0.7)), (5.0, 7.0));
+        assert!(long.find(f64::from(0.1_f32)).is_nan());
+
+        // In steps of a tenth, 3 stands for 0.30000000000000004, and 23 for 2.3000000000000003.
+        let rows = vec![row(0.3, 0.3, 5.0), row(1.0, 2.3, 6.0), row(2.3, 2.45, 7.0)];
+        let table = Reclassification::new(rows, false).unwrap();
+        let steps = table.lookup(Some(Numbers::Int16), (0.1, 0.0));
+        let found = [3.0, 22.0, 23.0, 24.0].map(|stored| steps.find(stored * 0.1));
+        assert_eq!(found, [5.0, 6.0, 7.0, 7.0]);
+        // No stored number is meant by 2.45.
+        assert!(steps.find(25.0 * 0.1).is_nan());
     }
 
     #[test]

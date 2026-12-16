@@ -61,6 +61,8 @@ pub enum Action {
     ShowChart(bool),
     /// Has the next clicks on the map draw the line of a profile, or the outline of what is summed up.
     Draw,
+    /// Closes the numbers that were summed up.
+    CloseNumbers,
     /// Asks where to write a table. The name is only suggested, and the sources are never replaced.
     SaveTable {
         table: Box<Table>,

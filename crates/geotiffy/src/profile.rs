@@ -69,7 +69,7 @@ pub fn run(arguments: &Arguments) -> Result<(), Box<dyn Error>> {
     let path = raster.info().path.display().to_string();
     let placed = PlacedRaster::new(raster, map.as_ref())?;
     let ruler = Ruler::new(map.as_ref())?;
-    let profile = Profile::along(&arguments.line.0, &ruler, placed.pixel_size())?;
+    let profile = Profile::along(&arguments.line.0, &ruler, placed.shorter_side())?;
     let found = placed.values_along(&profile, arguments.band)?;
     if arguments.csv {
         return output::print(&profile.table(&[("value", &found.values)]).csv());

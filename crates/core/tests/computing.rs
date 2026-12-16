@@ -433,6 +433,31 @@ fn whole_numbers_too_large_to_compute_with_are_refused() {
 }
 
 #[test]
+fn stretching_goes_by_the_values_that_have_an_end() {
+    let (_folder, at) = folder();
+    let file = at("numbers.tif");
+    test_files::write_numbers(&file, (4, 1), &[10.0_f32, 1000.0, 20.0, 30.0]);
+    let options = ConvertOptions {
+        numbers: Some(Numbers::UInt8),
+        fit: Fit::Stretch(None),
+        ..Default::default()
+    };
+    let to_infinity = formula("if(A > 100, exp(A), A)");
+    let (_made, result) = attempt(&to_infinity, &[&file], &options).unwrap();
+    assert_eq!(values(&result), [0.0, 255.0, 128.0, 255.0]);
+}
+
+/// A few hundred bytes can claim rows that would take all memory.
+#[test]
+fn rows_that_are_too_long_to_hold_are_refused() {
+    let (_folder, at) = folder();
+    let file = at("wide.tif");
+    test_files::write_empty(&file, (17_000_000, 2));
+    let error = refusal(&patches(5, false), &[&file], &Default::default());
+    assert!(error.contains("its rows have 17000000 pixels"), "{error}");
+}
+
+#[test]
 fn complex_numbers_are_refused_with_the_place_in_the_formula() {
     let (_folder, at) = folder();
     let file = at("radar.tif");
