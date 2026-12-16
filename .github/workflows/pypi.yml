@@ -1,0 +1,42 @@
+# Puts the Python package of a release on PyPI, once a person has published that release. PyPI knows this workflow by its name
+# and by the environment "pypi" (trusted publishing), so there is no password anywhere. When it fails halfway, run it again.
+name: PyPI
+
+on:
+  release:
+    types: [published]
+
+permissions: {}
+
+jobs:
+  upload:
+    name: Upload to PyPI
+    if: ${{ !github.event.release.prerelease }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: pypi
+      url: https://pypi.org/project/geotiffy/
+    permissions:
+      contents: read
+      id-token: write # says to PyPI which workflow this is
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - name: Get the packages of the release
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.whl' --pattern SHA256SUMS --dir release
+          cd release
+          sha256sum --check --ignore-missing SHA256SUMS
+          wheels=(geotiffy-"${TAG#v}"-*.whl)
+          test "${#wheels[@]}" = 3
+          # They have to come from the workflow for releases, for this tag, and not from someone's computer.
+          for wheel in "${wheels[@]}"; do
+            gh attestation verify "$wheel" --repo "$GITHUB_REPOSITORY" --source-ref "refs/tags/$TAG" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"
+          done
+          mkdir ../dist && mv "${wheels[@]}" ../dist
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          skip-existing: true
