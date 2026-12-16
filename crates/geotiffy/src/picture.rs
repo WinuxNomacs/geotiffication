@@ -23,6 +23,10 @@ pub struct Arguments {
     /// of another service with {z}, {x} and {y} where the level, column and row of a tile go
     #[arg(long, value_name = "SERVICE")]
     basemap: Option<String>,
+    /// Open the files of a project that lie on other computers, which Windows offers your login. Only for a project
+    /// you trust
+    #[arg(long)]
+    other_computers: bool,
     /// Replace the result if it exists
     #[arg(long)]
     overwrite: bool,
@@ -49,6 +53,15 @@ pub fn run(arguments: &Arguments) -> Result<(), Box<dyn Error>> {
             );
         }
         let mut project = Project::load(&arguments.file)?;
+        let computers = project.other_computers(&std::path::absolute(&arguments.file)?);
+        if !computers.is_empty() && !arguments.other_computers {
+            return Err(format!(
+                "the project {} names files on other computers: {}. If you trust it, give --other-computers",
+                arguments.file.display(),
+                computers.join(", ")
+            )
+            .into());
+        }
         project.layers.extend(basemap.map(below));
         let picture = project.draw(size, &web(), &own, &mut |_| ControlFlow::Continue(()))?;
         let files = project.layers.iter().filter_map(ProjectLayer::file);

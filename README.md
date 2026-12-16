@@ -42,8 +42,8 @@ renamed and made see-through. Layers in other coordinate systems are placed wher
 "Save project" in the same menu keeps the layers, their order, names and styles, the map's coordinate system and the view in one
 file (`map.geotiffy`), which opens in place of the map again, by "Open", a drop or a double-click (`geotiffy map.geotiffy`). Files in
 the project's folder are named relative to it, so the folder can be moved or sent. A layer whose file is missing keeps its place and
-style, and "Find the file" brings it back. The window asks before it opens files on other computers, and before changes to a project
-are lost. "New" empties the map.
+style, and "Find the file" brings it back. The window asks before it opens files on other computers (`picture` needs
+`--other-computers`), and before changes to a project are lost. "New" empties the map.
 
 The window remembers its size and place, where its panels are, the folder each file dialog was last in, and the 10 files and
 projects opened last ("Recent" in the menu "File", and a list on the empty map). They are kept in `%APPDATA%\geotiffy\data` on
