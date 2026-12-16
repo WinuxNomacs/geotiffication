@@ -81,3 +81,9 @@ geotiffy.Layer(5)
     assert done.returncode == 0, done.stdout + done.stderr
     done = run("mypy", "--strict", "wrong.py", folder=tmp_path)
     assert done.stdout.count("error:") == 11, done.stdout + done.stderr
+
+
+def test_the_package_carries_the_notices_of_everything_inside():
+    text = geotiffy.licences()
+    for expected in ["MIT License", "GDAL/OGR Licensing", "Independent JPEG Group", "pyo3 0."]:
+        assert expected in text

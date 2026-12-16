@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use super::super::basemaps::KeptService;
 use super::super::open_dialog::Folders;
-use super::super::settings::{KEY, MOST_RECENT, Settings, Side, chosen_file};
+use super::super::settings::{KEY, MOST_RECENT, Settings, Side, problem_with};
 use super::*;
 
 /// Keeps settings as eframe does, without a file.
@@ -142,14 +142,51 @@ fn recent_files_come_first_and_one_that_cannot_be_opened_is_forgotten() {
 }
 
 #[test]
-fn geotiffy_settings_names_the_settings_file_and_an_empty_one_is_ignored() {
-    assert_eq!(chosen_file(None), None);
-    assert_eq!(chosen_file(Some("".into())), None);
-    let file = chosen_file(Some("portable/settings.ron".into())).unwrap();
-    assert!(file.is_absolute(), "{}", file.display());
-    assert!(
-        file.ends_with("portable/settings.ron"),
-        "{}",
-        file.display()
+fn a_settings_file_that_cannot_be_written_is_reported_and_one_that_can_is_left_as_it_is() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("new").join("settings.ron");
+    assert_eq!(problem_with(&file), None);
+    std::fs::write(&file, "kept").unwrap();
+    assert_eq!(problem_with(&file), None);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "kept");
+
+    // A file stands where a folder would have to be.
+    let problem = problem_with(&file.join("settings.ron")).unwrap();
+    assert!(problem.contains("cannot be kept in"), "{problem}");
+
+    let mut permissions = std::fs::metadata(&file).unwrap().permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(&file, permissions).unwrap();
+    // The administrator of a Linux system, as in a container, may write it all the same.
+    if std::fs::OpenOptions::new()
+        .append(true)
+        .open(&file)
+        .is_err()
+    {
+        assert!(problem_with(&file).is_some());
+    }
+}
+
+#[test]
+fn about_names_the_versions_and_shows_the_licences_of_everything_inside() {
+    let mut window = window();
+    click(&mut window, "File");
+    click(&mut window, "About geotiffy");
+    window.get_by_label(&format!("geotiffy {}", env!("CARGO_PKG_VERSION")));
+    let engines = format!(
+        "With GDAL {} and PROJ {}",
+        geotiffy_core::engine_version(),
+        geotiffy_core::proj_version()
     );
+    window.get_by_label(&engines);
+
+    let line = "Permission is hereby granted, free of charge, to any person obtaining a copy";
+    assert!(window.query_by_label(line).is_none());
+    click(&mut window, "Licences");
+    window.get_by_label(line);
+    // Only what is in sight is laid out.
+    assert!(window.query_by_label("SQLite").is_none());
+
+    click(&mut window, "Close");
+    assert!(window.query_by_label(&engines).is_none());
 }

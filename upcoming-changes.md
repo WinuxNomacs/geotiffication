@@ -8,11 +8,11 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Up next, up to the first release**
 
-1. Packaging and first release (Windows, Linux)
+1. Packaging and first release (Windows, Linux and the bare program for macOS): in progress, [plan and state below](#in-progress-packaging-and-first-release)
 
 **Later**
 
-2. macOS
+2. macOS as an app: in the Dock, with file associations and approved by Apple
 3. Vector layers: viewing
 4. Vector layers: editing and analysis
 5. Remote files (cloud-optimized GeoTIFF over HTTP)
@@ -203,6 +203,162 @@ UI.
   distribution version to choose.
 - Upstream's CI config does not cover 64-bit ARM Linux, so treat it as untested.
 - GEOS is LGPL, and linking it statically affects the program's licence. Leave it out unless a feature needs it.
+
+## In progress: packaging and first release
+
+Planned with the user on 2026-12-16.
+
+### What there is now
+
+Everything planned before the first release is built, but there is nothing to download yet. The user asked (2026-12-16) that each release
+comes with a portable tarball for Linux and macOS, a portable zip for Windows, and an MSI installer for Windows that sets up
+shortcuts and file associations. The Python package goes to PyPI in the same phase, as decided earlier.
+
+Found while planning:
+- The program has no icon of its own, no "About", and no version details in its Windows file.
+- A program built on this computer names the folder `C:\Users\<user>` 1,594 times. Releases must not.
+- `NOTICES.md` covers only the correction grids. GDAL, PROJ, the Rust libraries and the fonts need theirs too.
+- The names `geotiffy` on PyPI and crates.io are free today.
+
+### Decided by the user, 2026-12-16
+
+- **macOS is in the first release,** and the user checks the window on a Mac before it is published.
+- **Signing:** the first release is unsigned, and the README explains Windows' warning. Afterwards the user applies to the SignPath
+  Foundation (free for open source, but only for projects that have been released).
+- **MSI tool:** WiX Toolset 7. The user accepts its terms (EULA `wix7`). The fee applies only to users who earn money with WiX and have a
+  yearly revenue of US$10,000 or more.
+- **Portable settings:** in the user profile as now, or in a folder `geotiffy-settings` beside the program if there is one.
+
+### What a release holds
+
+| File | Holds |
+|---|---|
+| `geotiffy-0.1.0-windows-x64.msi` | The installer |
+| `geotiffy-0.1.0-windows-x64.zip` | Program, licences, notices |
+| `geotiffy-0.1.0-linux-x64.tar.gz` | The same, plus menu entry, icon and file type for Linux desktops |
+| `geotiffy-0.1.0-macos-arm64.tar.gz` | Program, licences, notices |
+| `SHA256SUMS` | Checksums of all of them |
+
+PyPI gets one wheel each for Windows, Linux and macOS.
+
+### Choices made in the plan
+
+- **Version 0.1.0,** so that the commands' JSON and the Python interface may still change after the first outside use.
+- **Apple silicon only.** If the user's Mac has an Intel processor, that needs its own build.
+- **macOS gets the bare program,** started from the Terminal. An app for the Dock, with file associations and Apple's approval
+  (a paid Apple developer account), stays in the macOS phase.
+- **GitHub Actions builds releases,** free for public repositories. Its machines are empty before each build, so nobody's user name is in a
+  file. The workflow starts only with a version tag or by hand, never on an ordinary push.
+- **The user publishes.** The workflow makes a draft release. Pressing "Publish" there puts the files online and starts the upload to PyPI. A version
+  on PyPI can never be replaced, so nothing goes there earlier.
+
+### The installer
+
+- **Only for me** (first choice, no administrator prompt) **or for everyone,** chosen in the installer.
+- **Shortcuts:** Start menu always, desktop if ticked. `geotiffy` also works in a terminal (`PATH`), unless unticked.
+- **File types:** `.geotiffy` projects get the icon and open with a double-click. For `.tif` and `.tiff`, geotiffy appears under "Open
+  with" and in Windows' "Default apps". Windows lets only the user make it the default, so the README shows how.
+- **A new version replaces the old one.** Uninstalling removes the program, shortcuts and associations, and leaves settings and projects.
+
+### Parts
+
+**Where the work stands (2026-12-16):** part 1 is done and merged ([results](#results-of-packaging-part-1)). Part 2 is next.
+
+Each part is a branch, merged when tested, with `README.md` and `upcoming-changes.md` kept current.
+
+#### 1. What the program carries
+
+- **Icon:** three proposals, **the user chooses one**. SVG in `assets/`, with `.ico` and `.png` made from it. Used by the window
+  (`crates/geotiffy/src/app/mod.rs`), the Windows file, and the Linux desktop.
+- **Version details and icon in the Windows file:** `crates/geotiffy/build.rs`, with `winresource` 0.1.34 (2026-10-12, MIT).
+- **Notices:** `cargo-about` 0.9.3 (2026-10-26, MIT or Apache-2.0) collects those of the Rust libraries. Those of GDAL, PROJ and the C
+  libraries inside them, the fonts, the colour ramps, the EPSG data and the Independent JPEG Group's sentence are listed by hand, checked
+  against what `crates/gdal-src/build.rs` builds. A check fails when a library is missing.
+- **"About geotiffy"** in the menu "File" (version, GDAL and PROJ, licences), and a command `geotiffy licences`: the program
+  file alone must carry its notices too. The wheel gets the same text.
+- **Settings beside the program:** `settings.rs` in the app and `usual_cache` in `crates/core/src/web.rs` use one shared rule.
+  `GEOTIFFY_SETTINGS` still wins.
+
+#### 2. Packages for Windows and Linux
+
+- **`cargo xtask package`** makes zip, tarball and checksums, so that the logic lives in the repo and not in the workflow. It refuses a
+  program that holds a user's folder name, needs a library that Windows or Linux does not bring, or needs a glibc newer than 2.34.
+- **Linux tarball:** one folder with `bin/` and `share/`, so it runs where it is unpacked, or is unpacked into `~/.local` to get the
+  menu entry and file types.
+- **MSI:** `installer/geotiffy.wxs`, with WiX's own pages (its source has a page for the scope and the scope `perUserOrMachine`).
+- WiX needs the .NET SDK, which the development computer does not have. A portable copy goes into the ignored folder `ignored/`, with nothing installed.
+
+#### 3. The workflow, and macOS
+
+- **`.github/workflows/release.yml`:** builds, tests and packages on Windows, on Linux in the container of `docker/build-el9`, and on macOS.
+  Actions are pinned by commit, and each job gets only the permissions it needs. Downloads get GitHub's proof of origin
+  (attestation).
+- **Trial runs by hand** until all three are green. Claude starts them, and they publish nothing.
+- **macOS:** the first build ever, so faults are likely: compiler flags, the oldest macOS supported, shortcuts with Cmd, tests that
+  need a graphics card. If it takes more than small fixes, the user decides.
+- **The installer is tested there,** on a throwaway machine: install, check shortcuts and associations, upgrade, uninstall, both scopes.
+
+#### 4. The release
+
+1. Review of all code since the start for bugs, breakdowns in the interface and leaked secrets (skill `package-release`).
+   Also of personal data in the files and in the whole history.
+2. `CHANGELOG.md`, a section "Install" in the README (Windows' warning, first start on macOS, checking a download), version and date.
+3. A full trial run of the release. **The user** tries the MSI and the zip on Windows and the tarball on a Mac, with a short list.
+4. **The user** sets up PyPI once (account, and geotiffy as a "pending publisher", with the exact entries from Claude).
+5. After the user's yes the tag is pushed. **The user** looks at the draft and publishes it. Then every download is checked, and `pip install geotiffy`.
+6. **The user** applies to SignPath. Signing becomes a small phase of its own once they accept.
+
+### What can go wrong (each is tested)
+
+| What | What happens |
+|---|---|
+| An upgrade while the window is open with unsaved edits | The installer asks to close it, and the window asks about the edits as always. Nothing is lost |
+| Installed for me, and then for everyone | Two copies could remain, since Windows keeps the two apart. The installer says so or refuses |
+| An install is cancelled or fails halfway | Windows puts everything back, also the old version |
+| An older version is installed over a newer one | Refused with a message |
+| Folders with spaces or other alphabets | Double-click and shortcuts work |
+| The portable folder cannot be written | The window says that settings are not kept, and works |
+| One of the three builds fails | No draft release, so never one with files missing |
+| The tag does not match the version in `Cargo.toml` | The workflow stops before it builds |
+| Upload to PyPI fails halfway | It can be started again, and skips what is there |
+
+### Verification
+
+- All tests on Windows, Linux and macOS, Python's too, and `clippy`, `fmt`, `cargo deny`. Each new test is seen failing once.
+- Each package is unpacked or installed on a clean machine, and then `--version`, `info`, `convert` and `picture` run from it.
+- The wheel in an empty Python environment on each system, beside rasterio.
+- The real window with the `check-window` skill on Windows and in WSL: icon, "About", a double-click on a project.
+- An upgrade from a trial version 0.0.9 to 0.1.0, with settings and a project written by the older one.
+
+### Not in this phase
+
+Intel Macs, ARM versions of Windows and Linux, deb, rpm, Flatpak, winget, Homebrew, automatic updates, and crates.io (our GDAL build
+replaces a published package, so the engine cannot go there as it is).
+
+### Results of packaging, part 1
+
+2026-12-16, on the branch `phase-packaging-contents`.
+
+- **Icon:** three stacked layers, the upper one with pixels, chosen by the user out of three. `assets/icon.svg`, and `.ico` and `.png` made from
+  it by `assets/make_icons.py`. In the window, in the Windows file with its version details (`winresource`, in `crates/geotiffy/build.rs`),
+  and in "About geotiffy".
+- **Notices:** `cargo xtask notices` writes `THIRD-PARTY.txt` (8,000 lines) with `cargo-about` 0.9.3 for the Rust libraries and a list of our own
+  for the others (`crates/xtask/src/notices.rs`). It fails when the archives of GDAL, PROJ or libpng hold a licence that is on neither
+  of its lists, and a test fails when a Rust library or its version is missing. The program carries the text: "About geotiffy" in the menu
+  "File", the command `licences`, and `geotiffy.licences()` in Python (`crates/core/src/licences.rs`).
+- **Settings beside the program:** in a folder `geotiffy-settings`, if there is one, with the downloaded tiles (`crates/core/src/settings_place.rs`).
+  When they cannot be written there, the window says so.
+- **Found by a test:** the list of licences grew from frame to frame, so that the button "Close" moved away from the pointer. Corrected.
+- **Checked:** 651 tests on Windows, 649 on Linux, 144 of the Python package on Windows. Each new test was seen failing. The real window on Windows
+  with every button of `press-buttons.ps1`, and on Linux in WSL.
+- **Open, before the release:** the terms of the EPSG Dataset, whose data is in PROJ's database, have to be read by a person: its site refuses
+  programs (https://epsg.org/terms-of-use.html). The notices name the source and that page.
+- **The splash image** at the top of the README (added for the user, on `main`) shows commands and Rust code that do not exist, such as
+  `geotiffy describe`, `check` and `Engine::open`, and says "Early Development". To be replaced by the user before the release, if wanted.
+
+**Found out for part 2:** WiX 7.0.1 needs only the .NET runtime (tried with 10.0.16 as an unpacked zip), not the SDK: its package from NuGet is
+unpacked, and `dotnet wix.dll build -acceptEula wix7` runs it. `WixUI_Advanced` has the pages for the licence, "only for me" or "for everyone", the
+folder and the parts to install. Its own notes call it "still in active development", so each way through it is tested.
 
 ## Done: Python SDK
 
@@ -1706,9 +1862,9 @@ Each is planned in detail with the user before it is built.
 
 1. **Python SDK.** The core library is the Rust SDK already, with an API kept easy to wrap. This phase adds the
    Python package. Planned: see [above](#done-python-sdk).
-2. **Packaging and first release.** Downloads, checksums, signing, the association with file types, third-party notices
-    (also the sentence that the Independent JPEG Group asks for) and the release workflow. Signing can cost money, and workflows need the user's approval.
-3. **macOS.** Needs a Mac to check the app by hand.
+2. **Packaging and first release.** Planned: see [above](#in-progress-packaging-and-first-release).
+3. **macOS as an app.** The first release has the bare program. An app for the Dock, the association with file types, and Apple's
+    approval (a paid developer account). Needs a Mac to check it by hand, which the user has.
 4. **Vector layers: viewing.**
 5. **Vector layers: editing and analysis.** Needs GEOS, which is LGPL and left out today, or a replacement. Decide
    before this phase.
@@ -1766,3 +1922,5 @@ QGIS is GPL-2.0 and this program is MIT or Apache-2.0: follow its behaviour, but
   a basemap, and the window asks once before it connects to a service for one ([details](#done-basemap)).
 - 2026-12-15: the Python SDK: a script opens a file and uses its tools, reads and writes numpy arrays, and the package holds only the library
   ([details](#done-python-sdk)).
+- 2026-12-16: the first release: zip and MSI for Windows, tarballs for Linux and macOS, the package on PyPI; unsigned, then signed by the
+  SignPath Foundation; the MSI made with WiX Toolset 7 ([details](#in-progress-packaging-and-first-release)).

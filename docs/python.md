@@ -27,7 +27,8 @@ repository:
 pip install ./crates/python
 ```
 
-This brings numpy along, and only the library: the program with its window and commands is a separate file.
+This brings numpy along, and only the library: the program with its window and commands is a separate file. `geotiffy.licences()` gives
+the licences of geotiffy and of everything inside the package.
 
 ## Open and read
 

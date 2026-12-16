@@ -7,6 +7,7 @@ use std::time::Duration;
 use eframe::egui::{self, Id, Key, Rect, RichText, Ui, vec2};
 use geotiffy_core::{FINEST_LEVEL, LayerData, LayerId};
 
+use super::about::About;
 use super::measuring::{Kind, Measuring};
 use super::tiles::{Division, Seen};
 use super::view::View;
@@ -353,6 +354,11 @@ impl App {
             "Save what the map shows as a PNG file",
         ) {
             self.save_picture(&context, frame);
+        }
+        ui.separator();
+        let hint = "Which version this is, and the licences of everything inside";
+        if item(ui, "About geotiffy", true, hint) {
+            self.about = Some(About::new(&context));
         }
     }
 

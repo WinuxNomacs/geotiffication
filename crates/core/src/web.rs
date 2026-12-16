@@ -132,13 +132,12 @@ impl Web {
         }))
     }
 
-    /// Where tiles are kept: beside the settings when `GEOTIFFY_SETTINGS` names their file, or else in the system's
-    /// folder for such files.
+    /// Where tiles are kept: beside the settings when the user chose a place for those, or else in the system's folder for
+    /// such files.
     pub fn usual_cache() -> Option<PathBuf> {
         let absolute = |path: PathBuf| path.is_absolute().then_some(path);
         let variable = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
-        if let Some(settings) = variable("GEOTIFFY_SETTINGS") {
-            let settings = std::path::absolute(PathBuf::from(settings)).ok()?;
+        if let Some(settings) = crate::settings_file() {
             return Some(settings.parent()?.join("cache").join("tiles"));
         }
         let folder = if cfg!(windows) {

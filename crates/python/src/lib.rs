@@ -150,4 +150,10 @@ mod _engine {
     fn engine_version() -> String {
         geotiffy_core::engine_version()
     }
+
+    /// The licences of geotiffy and the notices of everything inside the package.
+    #[pyfunction]
+    fn licences() -> &'static str {
+        geotiffy_core::LICENCES
+    }
 }

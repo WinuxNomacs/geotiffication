@@ -1,16 +1,25 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::{env, fs};
 
 #[path = "../../gdal-src/downloads.rs"]
 mod downloads;
 
+mod notices;
+
 use downloads::Download;
 
 fn main() -> ExitCode {
-    let result = match env::args().nth(1).as_deref() {
-        Some("fetch") => fetch_all(),
-        _ => Err("usage: cargo xtask fetch    download what is built into the program".into()),
+    let arguments: Vec<String> = env::args().skip(1).collect();
+    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    let result = match arguments[..] {
+        ["fetch"] => fetch_all(),
+        ["notices"] => notices::run(false),
+        ["notices", "--check"] => notices::run(true),
+        _ => Err("\
+usage: cargo xtask fetch              download what is built into the program
+       cargo xtask notices [--check]  write THIRD-PARTY.txt, or only see whether it is up to date"
+            .into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -19,6 +28,11 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// The folder of the repository.
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
 fn fetch_all() -> Result<(), String> {
@@ -34,9 +48,7 @@ fn fetch_all() -> Result<(), String> {
 /// Downloads a file unless a good copy is already there. A failed or wrong download leaves nothing behind.
 fn fetch(download: &Download) -> Result<String, String> {
     let Download { path, url, .. } = download;
-    let target = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .join(path);
+    let target = root().join(path);
     if fs::read(&target).is_ok_and(|bytes| download.is_genuine(&bytes)) {
         return Ok(format!("{path} is already here"));
     }

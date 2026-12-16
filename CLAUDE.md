@@ -22,6 +22,7 @@ cargo nextest run
 cargo clippy --all-targets -- -D warnings
 cargo fmt --all --check
 cargo deny check
+cargo xtask notices                          # after a change of a library: writes THIRD-PARTY.txt (needs cargo-about, and says how to get it)
 uv run --no-editable --project crates/python pytest crates/python    # builds the Python package, and tests it
 uv run --no-editable --project crates/python ruff check crates/python    # and: ruff format crates/python
 uv run --no-editable --project crates/python mypy --config-file crates/python/pyproject.toml crates/python/geotiffy
@@ -52,6 +53,9 @@ After a change to the app, use the `check-window` skill: the tests draw without 
   PROJ's database: after an update of PROJ the build stops once and prints a new checksum for it. After an update of GDAL, check whether it still needs
   `renew_png`, `repair_readers` and `repair_threads` in `build.rs`.
 - `crates/python`: the Python package, with PyO3 and maturin. It only translates between Python and the engine.
+- `THIRD-PARTY.txt`: the notices of everything built in, which every copy of the program carries (`licences.rs` in the core). The lists in
+  `crates/xtask/src/notices.rs` name what is not written in Rust.
+- `assets`: the icon. After a change to `icon.svg`, run `make_icons.py`.
 - `crates/test-files`: writes the synthetic GeoTIFFs the tests use.
 - `crates/xtask`: development commands.
 - `cmake/toolchain.cmake`: settings for every C and C++ library, read through `.cargo/config.toml`.

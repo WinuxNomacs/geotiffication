@@ -72,6 +72,7 @@ try {
   if(-not [Shot]::SaveAs('Open files', (Join-Path (Resolve-Path $Out) 'hills.geotiffy'))){ throw 'no dialog to open a project with' }
   Start-Sleep -Seconds 3; [Shot]::Save($h,"$Out\project.png")
   Press 'Actual size'; [Shot]::Save($h,"$Out\actual.png")
+  Press 'File'; Press 'About geotiffy'; [Shot]::Save($h,"$Out\about.png"); Press 'Licences'; [Shot]::Save($h,"$Out\licences.png"); Press 'Close'
   Press 'Move the panel Results'; [Shot]::Save($h,"$Out\menu.png"); Press 'Float'; [Shot]::Save($h,"$Out\float.png")
   Press 'File'; Press 'Open'; Start-Sleep -Seconds 2
   $c=New-Object Windows.Automation.PropertyCondition($A::NameProperty,'Open files')

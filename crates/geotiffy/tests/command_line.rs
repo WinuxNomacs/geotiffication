@@ -1547,6 +1547,35 @@ fn pixels(file: &Path) -> (usize, usize, Vec<u8>) {
 }
 
 #[test]
+fn a_folder_beside_the_program_keeps_what_it_downloads() {
+    use test_files::tile_server::TileServer;
+
+    let (folder, path) = sample("sample.tif");
+    let program = Path::new(env!("CARGO_BIN_EXE_geotiffy"));
+    let portable = folder.path().join("USB stick é");
+    fs::create_dir_all(portable.join("geotiffy-settings")).unwrap();
+    let copy = portable.join(program.file_name().unwrap());
+    fs::copy(program, &copy).unwrap();
+
+    let server = TileServer::of_tiles();
+    let output = Command::new(&copy)
+        .env_remove("GEOTIFFY_SETTINGS")
+        // Where the tiles would go if the folder were overlooked: not among the user's own.
+        .env("LOCALAPPDATA", folder.path())
+        .env("XDG_CACHE_HOME", folder.path())
+        .env("HOME", folder.path())
+        .arg("picture")
+        .arg(&path)
+        .arg(folder.path().join("map.png"))
+        .args(["--basemap", &server.url()])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let tiles = portable.join("geotiffy-settings/cache/tiles");
+    assert!(fs::read_dir(tiles).unwrap().next().is_some());
+}
+
+#[test]
 fn picture_draws_a_basemap_under_a_file_from_tiles_it_downloads_once() {
     use test_files::tile_server::TileServer;
 
@@ -1746,4 +1775,60 @@ fn picture_of_a_project_leaves_out_a_service_it_names_but_draws_one_it_is_given(
     );
     let (_, _, under) = pixels(&at("under.png"));
     assert_eq!(under[3], 255, "the basemap given shows beside the file");
+}
+
+#[test]
+fn licences_prints_the_terms_of_geotiffy_and_the_notices_of_what_is_inside() {
+    let output = geotiffy().arg("licences").output().unwrap();
+    assert!(output.status.success());
+    let text = stdout(&output);
+    for expected in [
+        "MIT License\n",
+        "Apache License\n",
+        "GDAL/OGR Licensing\n",
+        "Essentially all work was\ndone by Gerald Evenden",
+        "This software is based in part on the work of the Independent JPEG Group.",
+        "Sam Leffler",
+        "Natural Resources Canada",
+        "UBUNTU FONT LICENCE",
+        "Fabio Crameri",
+        "egui 0.",
+    ] {
+        assert!(text.contains(expected), "{expected:?} is missing");
+    }
+}
+
+/// `cargo xtask notices` writes them, and is easily forgotten when a library changes.
+#[test]
+fn every_rust_library_in_the_program_has_a_notice_for_its_version() {
+    let tree = Command::new(env!("CARGO"))
+        .args(["tree", "--locked", "--offline", "--package", "geotiffy"])
+        .args(["--edges", "normal", "--prefix", "none", "--format", "{p}"])
+        .output()
+        .unwrap();
+    assert!(tree.status.success(), "{tree:?}");
+    let tree = stdout(&tree);
+    // "name v1.2.3", and the folder behind it when it is one of ours.
+    let libraries = tree
+        .lines()
+        .filter(|line| !line.contains(" (/") && !line.contains(":\\"));
+    let names: std::collections::BTreeSet<String> = libraries
+        .filter_map(|line| {
+            let mut words = line.split(' ');
+            let name = words.next()?;
+            Some(format!("{name} {}", words.next()?.strip_prefix('v')?))
+        })
+        .collect();
+    assert!(names.len() > 100, "{names:?}");
+    let notices = geotiffy_core::LICENCES.replace('\n', " ");
+    let missing: Vec<&String> = names
+        .iter()
+        .filter(|name| {
+            !notices.contains(&format!("{name},")) && !notices.contains(&format!("{name} ="))
+        })
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "run `cargo xtask notices`: {missing:?} are missing"
+    );
 }

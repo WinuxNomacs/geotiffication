@@ -18,13 +18,21 @@ pub const KEY: &str = "geotiffy";
 /// The most files and projects in "Recent".
 pub const MOST_RECENT: usize = 10;
 
-/// Names the file the settings are kept in, instead of the usual place: to carry them with the program, or to try the
-/// program without touching them.
-pub const FILE_VARIABLE: &str = "GEOTIFFY_SETTINGS";
-
-/// The file that `GEOTIFFY_SETTINGS` names, if it names one. An empty name cannot be made absolute, so it names none.
-pub fn chosen_file(value: Option<std::ffi::OsString>) -> Option<PathBuf> {
-    std::path::absolute(value?).ok()
+/// What to tell the user when the settings cannot be kept in the file they chose, such as one on a write-protected USB
+/// stick: eframe says nothing.
+pub fn problem_with(file: &Path) -> Option<String> {
+    let folder = file.parent().unwrap_or(file);
+    let outcome = std::fs::create_dir_all(folder).and_then(|()| {
+        std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(file)
+    });
+    let error = outcome.err()?;
+    Some(format!(
+        "What geotiffy remembers cannot be kept in {}: {error}",
+        file.display()
+    ))
 }
 
 #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]

@@ -1,3 +1,4 @@
+mod about;
 mod analysing;
 mod background;
 mod basemaps;
@@ -42,6 +43,7 @@ use geotiffy_core::{
     Reclassification, Row, Ruler, STYLE_SUFFIX, Style, Table, Within,
 };
 
+use about::About;
 use analysing::Analysing;
 use basemaps::Basemaps;
 use editing::Editor;
@@ -62,12 +64,15 @@ use view::{History, View};
 /// Opens the window, with a file or empty, and ends the program when it is closed.
 pub fn run(file: Option<PathBuf>) -> Result<(), Box<dyn Error>> {
     crate::console::close_if_ours();
+    let settings_file = geotiffy_core::settings_file();
+    let problem = settings_file.as_deref().and_then(settings::problem_with);
     let mut options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("geotiffy")
+            .with_icon(icon())
             .with_inner_size([1200.0, 800.0])
             .with_min_inner_size([480.0, 320.0]),
-        persistence_path: settings::chosen_file(std::env::var_os(settings::FILE_VARIABLE)),
+        persistence_path: settings_file,
         ..Default::default()
     };
     choose_graphics(&mut options);
@@ -79,6 +84,7 @@ pub fn run(file: Option<PathBuf>) -> Result<(), Box<dyn Error>> {
             let settings =
                 (context.storage).and_then(|storage| eframe::get_value(storage, settings::KEY));
             app.use_settings(settings.unwrap_or_default());
+            app.messages.extend(problem);
             app.waiting.extend(file);
             Ok(Box::new(app))
         }),
@@ -88,6 +94,12 @@ pub fn run(file: Option<PathBuf>) -> Result<(), Box<dyn Error>> {
     // PROJ while it uses them, which can crash.
     // SAFETY: ends the program at once.
     unsafe { libc::_exit(0) }
+}
+
+/// On Windows the taskbar, on Linux without Wayland the title bar. Wayland takes it from the menu entry instead.
+fn icon() -> egui::IconData {
+    eframe::icon_data::from_png_bytes(include_bytes!("../../../../assets/icon.png"))
+        .expect("a picture of our own")
 }
 
 /// By default every graphics system is started, to pick the best. On Windows that can crash inside a graphics driver (seen
@@ -167,6 +179,7 @@ struct App {
     renaming: layers::Renaming,
     crs_choice: Option<CrsChoice>,
     messages: Vec<String>,
+    about: Option<About>,
 
     /// Measures in the coordinate system beside it, which is that of the map in the last frame.
     ruler: Option<(Option<Crs>, Ruler)>,
@@ -310,6 +323,7 @@ impl App {
             renaming: None,
             crs_choice: None,
             messages: Vec::new(),
+            about: None,
             ruler: None,
             world: None,
             scale: None,
@@ -381,6 +395,7 @@ impl App {
         }
         self.ask_before_leaving(&context);
         self.ask_about_project(&context);
+        self.show_about(&context);
         self.show_basemap_windows(&context);
         actions.extend(self.editing_key(&context));
         for action in actions {
