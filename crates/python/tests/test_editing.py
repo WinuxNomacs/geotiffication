@@ -78,7 +78,9 @@ def test_each_way_to_say_which_pixels(hills, heights, tmp_path):
 def test_pixels_get_a_value_or_lose_their_data(photo):
     pixels = geotiffy.open(photo).read(None)
     with geotiffy.open(photo).edit() as edit:
-        edit.set((1, 2, 3), pixel=(5, 6))
+        edit.set(np.array(4), pixel=(5, 6))
+        assert edit.view().read(None)[:, 6, 5].tolist() == [4, 4, 4]
+        edit.set(np.array([1, 2, 3]), pixel=np.array([5, 6]))
         assert edit.view().read(None)[:, 6, 5].tolist() == [1, 2, 3]
         edited = edit.set(9, pixel=(5, 6), bands=2)
         assert edited.values == [9] and edit.view().read(None)[:, 6, 5].tolist() == [1, 9, 3]
@@ -322,6 +324,8 @@ def test_mistakes_are_refused_and_change_nothing(hills, photo, tmp_path):
             (lambda: edit.set(1, bands=0, **here), ValueError, "counted from 1"),
             (lambda: edit.set(1, bands=[], **here), ValueError, "no band is asked for"),
             (lambda: edit.set([], **here), ValueError, "no value"),
+            (lambda: edit.set("15", **here), TypeError, "not a text"),
+            (lambda: edit.describe(metadata={"pilot": ""}), geotiffy.Error, "cannot keep the text of pilot"),
             (lambda: edit.set((1, 2), **here), geotiffy.Error, "2 values are given for 1 bands"),
             (lambda: edit.set(-9999, **here), geotiffy.Error, "stands for no data"),
             (lambda: edit.add(np.nan, **here), geotiffy.Error, "not a number"),

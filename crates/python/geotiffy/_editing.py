@@ -179,7 +179,9 @@ class Editing:
             "units": for_bands("units", units, count, str),
             "scales": for_bands("scale", scale, count, float),
             "offsets": for_bands("offset", offset, count, float),
-            "metadata": [(str(name), None if text is None else str(text)) for name, text in (metadata or {}).items()],
+            "metadata": [
+                (str(name), None if text is None else str(text)) for name, text in dict(metadata or {}).items()
+            ],
         }
         if isinstance(names, str):
             raise TypeError("the names are a list with one for each band")
@@ -283,6 +285,10 @@ def give_up(engine: _engine.Editing, views: weakref.WeakSet[Raster]) -> None:
 
 
 def to_values(value: float | Iterable[float]) -> list[float]:
+    if isinstance(value, (str, bytes)):
+        raise TypeError("a value is a number, and not a text")
+    if isinstance(value, np.ndarray):
+        value = value.reshape(-1) if value.ndim < 2 else value
     values = [float(it) for it in (value if isinstance(value, Iterable) else [value])]
     if not values:
         raise ValueError("no value is given")

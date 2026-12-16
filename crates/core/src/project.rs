@@ -252,6 +252,11 @@ impl Project {
         if self.layers.len() > MOST_LAYERS {
             return Err(Error::new(format!("it has more than {MOST_LAYERS} layers")));
         }
+        if let Some(view) = self.view
+            && !([view.west, view.south, view.east, view.north].iter()).all(|it| it.is_finite())
+        {
+            return Err(Error::new("its view has no end"));
+        }
         let is_too_long = |layer: &ProjectLayer| layer.name.chars().count() > LONGEST_NAME;
         if let Some(place) = self.layers.iter().position(is_too_long) {
             return Err(Error::new(format!(

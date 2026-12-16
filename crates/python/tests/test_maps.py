@@ -324,6 +324,8 @@ def test_mistakes_in_a_project_are_refused(tiles, hills, tmp_path):
         geotiffy.Project([geotiffy.Layer(hills, style=geotiffy.open(hills).style())] * 1001).save(path)
     with pytest.raises(geotiffy.Error, match="layer 2 has too long a name"):
         geotiffy.Project([layer, geotiffy.Layer(hills, name="x" * 1001)]).save(path)
+    with pytest.raises(geotiffy.Error, match="its view has no end"):
+        geotiffy.Project([layer], view=(0, 0, float("inf"), 1)).save(path)
     with pytest.raises(geotiffy.Error, match="cannot open the project"):
         geotiffy.open_project(path)
     with pytest.raises(geotiffy.Error, match=r"cannot open the project .* damaged"):
