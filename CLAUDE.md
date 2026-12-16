@@ -1,7 +1,7 @@
 # CLAUDE.md
 
 geotiffy: one cross-platform program to view, edit and analyse GeoTIFF files, as a native desktop app, a CLI
-and an SDK (Rust, then Python). Windows and Linux come first, then macOS.
+and an SDK (Rust and Python). Windows and Linux come first, then macOS.
 
 Stack: Rust, with GDAL and PROJ linked statically, and egui for the app.
 
