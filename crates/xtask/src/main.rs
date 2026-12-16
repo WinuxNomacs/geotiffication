@@ -43,15 +43,16 @@ fn package(options: &[&str]) -> Result<(), String> {
     while let Some(option) = options.next() {
         match *option {
             "--trial" => is_trial = true,
-            "--program" => program = options.next().map(PathBuf::from),
+            "--program" => {
+                let file = options.next().ok_or("--program needs a file")?;
+                program = Some(PathBuf::from(file));
+            }
             other => return Err(format!("package has no option {other}")),
         }
     }
     let built = format!("release/geotiffy{}", env::consts::EXE_SUFFIX);
-    let target =
-        env::var_os("CARGO_TARGET_DIR").map_or_else(|| root().join("target"), PathBuf::from);
     package::run_package(&package::Options {
-        program: program.unwrap_or_else(|| target.join(built)),
+        program: program.unwrap_or_else(|| target().join(built)),
         is_trial,
     })
 }
@@ -68,7 +69,13 @@ fn run(command: &mut Command) -> Result<(), String> {
 
 /// The folder of the repository.
 fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    let mut folders = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors();
+    folders.nth(2).expect("crates/xtask is in it").to_owned()
+}
+
+/// Where cargo puts what it builds.
+fn target() -> PathBuf {
+    env::var_os("CARGO_TARGET_DIR").map_or_else(|| root().join("target"), PathBuf::from)
 }
 
 fn fetch_all() -> Result<(), String> {

@@ -1,6 +1,6 @@
 //! Makes the files of a release from the built program: a zip and an installer for Windows, a tarball for Linux and macOS.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -9,7 +9,7 @@ use std::process::Command;
 use object::Object as _;
 
 use crate::downloads::Download;
-use crate::{fetch, root, run};
+use crate::{fetch, root, run, target};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -49,6 +49,7 @@ const OF_WINDOWS: &[&str] = &[
     "shlwapi.dll",
     "uiautomationcore.dll",
     "user32.dll",
+    "userenv.dll",
     "uxtheme.dll",
     "ws2_32.dll",
     "api-ms-win-core-synch-l1-2-0.dll",
@@ -91,7 +92,7 @@ pub fn run_package(options: &Options) -> Result<(), String> {
     let dist = root().join("dist");
     let trial = if options.is_trial { "trial-" } else { "" };
     let name = format!("{trial}geotiffy-{VERSION}-{system}");
-    let stage = root().join("target/package").join(&name);
+    let stage = target().join("package").join(&name);
     if stage.exists() {
         fs::remove_dir_all(&stage).map_err(|error| cannot("empty", &stage, &error))?;
     }
@@ -149,13 +150,22 @@ pub fn run_package(options: &Options) -> Result<(), String> {
 
 /// Writes `SHA256SUMS` for all files in `dist`, in the form that `sha256sum --check` reads.
 pub fn write_checksums() -> Result<(), String> {
+    let dist = root().join("dist");
+    let sums = dist.join("SHA256SUMS");
+    fs::write(&sums, checksums_of(&dist)?).map_err(|error| cannot("write", &sums, &error))?;
+    println!("made {}", sums.display());
+    Ok(())
+}
+
+fn checksums_of(folder: &Path) -> Result<String, String> {
     use sha2::{Digest as _, Sha256};
 
-    let dist = root().join("dist");
-    let entries = fs::read_dir(&dist).map_err(|error| cannot("read", &dist, &error))?;
-    let mut lines = BTreeSet::new();
+    let entries = fs::read_dir(folder).map_err(|error| cannot("read", folder, &error))?;
+    let mut digests = BTreeMap::new();
     for entry in entries {
-        let file = entry.map_err(|error| cannot("read", &dist, &error))?.path();
+        let file = entry
+            .map_err(|error| cannot("read", folder, &error))?
+            .path();
         let name = file.file_name().and_then(OsStr::to_str).unwrap_or_default();
         if !file.is_file() || name == "SHA256SUMS" {
             continue;
@@ -163,16 +173,13 @@ pub fn write_checksums() -> Result<(), String> {
         let bytes = fs::read(&file).map_err(|error| cannot("read", &file, &error))?;
         let digest = Sha256::digest(bytes);
         let digest: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
-        lines.insert(format!("{digest}  {name}\n"));
+        digests.insert(name.to_owned(), digest);
     }
-    if lines.is_empty() {
-        return Err("there is nothing in dist".into());
+    if digests.is_empty() {
+        return Err(format!("there is nothing in {}", folder.display()));
     }
-    let sums = dist.join("SHA256SUMS");
-    fs::write(&sums, lines.into_iter().collect::<String>())
-        .map_err(|error| cannot("write", &sums, &error))?;
-    println!("made {}", sums.display());
-    Ok(())
+    let lines = (digests.iter()).map(|(name, digest)| format!("{digest}  {name}\n"));
+    Ok(lines.collect())
 }
 
 /// Says what the program is built for, unless it needs something that a user may not have.
@@ -261,7 +268,7 @@ fn names_of_people(program: &[u8]) -> BTreeSet<String> {
             let name = String::from_utf8_lossy(&rest[..length]).into_owned();
             // A folder follows the name. Otherwise it is a part of some text.
             let is_folder = (rest.get(length)).is_some_and(|byte| b"\\/".contains(byte));
-            if is_folder && !name.is_empty() && !NOBODY.contains(&name.as_str()) {
+            if is_folder && !name.trim().is_empty() && !NOBODY.contains(&name.as_str()) {
                 names.insert(name);
             }
         }
@@ -344,7 +351,7 @@ fn set_mode(_: &Path, _: u32) -> Result<(), String> {
 }
 
 fn make_installer(stage: &Path, result: &Path) -> Result<(), String> {
-    let work = root().join("target/package/wix");
+    let work = target().join("package/wix");
     make_folder(&work)?;
     let mut folders = Vec::new();
     for (name, sha256) in WIX {
@@ -387,19 +394,14 @@ fn make_installer(stage: &Path, result: &Path) -> Result<(), String> {
         true => portable,
         false => "dotnet".into(),
     };
-    run(Command::new(dotnet)
-        .env("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
-        .env("DOTNET_NOLOGO", "1")
-        .arg(folders[0].join("tools/net8.0/any/wix.dll"))
-        .args([
-            "build",
-            "-acceptEula",
-            WIX_TERMS,
-            "-arch",
-            "x64",
-            "-pdbtype",
-            "none",
-        ])
+    let wix = || {
+        let mut wix = Command::new(&dotnet);
+        wix.arg(folders[0].join("tools/net8.0/any/wix.dll"));
+        wix
+    };
+    run(wix()
+        .args(["build", "-acceptEula", WIX_TERMS])
+        .args(["-arch", "x64", "-pdbtype", "none"])
         .arg("-ext")
         .arg(folders[1].join("wixext7/WixToolset.UI.wixext.dll"))
         .args(["-d", &format!("Version={VERSION}")])
@@ -411,6 +413,11 @@ fn make_installer(stage: &Path, result: &Path) -> Result<(), String> {
         .arg("-out")
         .arg(result)
         .arg(root().join("installer/geotiffy.wxs")))?;
+    // Windows Installer's own rules. ICE57 does not know of packages that can be installed for one user or for everyone.
+    run(wix()
+        .args(["msi", "validate", "-acceptEula", WIX_TERMS])
+        .args(["-sice", "ICE57"])
+        .arg(result))?;
     println!("made {}", result.display());
     Ok(())
 }
@@ -456,4 +463,112 @@ fn copy(from: &Path, to: &Path) -> Result<(), String> {
 
 fn cannot(what: &str, file: &Path, error: &std::io::Error) -> String {
     format!("cannot {what} {}: {error}", file.display())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The running test is a program like any other.
+    fn this_program() -> Vec<u8> {
+        fs::read(std::env::current_exe().unwrap()).unwrap()
+    }
+
+    fn with_other_text(program: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
+        assert_eq!(from.len(), to.len());
+        let mut changed = program.to_vec();
+        let places = places_of(program, from);
+        assert!(!places.is_empty(), "the program has no {from:?}");
+        for place in places {
+            changed[place..place + to.len()].copy_from_slice(to);
+        }
+        changed
+    }
+
+    #[test]
+    fn a_program_that_needs_a_library_users_may_not_have_is_refused() {
+        let program = this_program();
+        let (system, known, strange) = match std::env::consts::OS {
+            "windows" => ("windows-x64", "KERNEL32.dll", "KERNEL99.dll"),
+            "macos" => ("macos-arm64", "/usr/lib/libSystem", "/opt/lib/libSystem"),
+            _ => ("linux-x64", "libc.so.6", "libx.so.6"),
+        };
+        assert_eq!(check_needs(&program), Ok(system));
+
+        let changed = with_other_text(&program, known.as_bytes(), strange.as_bytes());
+        let message = check_needs(&changed).unwrap_err();
+        assert!(message.contains(strange), "{message}");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_program_that_needs_a_newer_glibc_is_refused() {
+        let changed = with_other_text(&this_program(), b"GLIBC_2.34\0", b"GLIBC_2.99\0");
+        let message = check_needs(&changed).unwrap_err();
+        assert!(message.contains("glibc 2.99"), "{message}");
+    }
+
+    #[test]
+    fn the_names_of_glibc_versions_are_compared_as_numbers() {
+        assert_eq!(glibc_version("GLIBC_2.34"), Some((2, 34)));
+        assert_eq!(glibc_version("GLIBC_2.17.5"), Some((2, 17)));
+        assert_eq!(glibc_version("GCC_3.0"), None);
+        assert_eq!(glibc_version("GLIBC_PRIVATE"), None);
+    }
+
+    #[test]
+    fn names_of_people_are_found_in_every_form_of_a_path() {
+        let found = |text: &str| {
+            names_of_people(text.as_bytes())
+                .into_iter()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(found(r"at C:\Users\ann\.cargo\x.rs"), ["ann"]);
+        assert_eq!(found(r"C:\\Users\\ann\\x.rs"), ["ann"]);
+        assert_eq!(
+            found("C:/Users/Ann Lee/x /home/bo.b/y"),
+            ["Ann Lee", "bo.b"]
+        );
+        assert_eq!(found("/Users/Zoë/x"), ["Zoë"]);
+        // The machines of GitHub, and text that only looks like a path.
+        let nobody = "/home/runner/x C:\\Users\\runneradmin\\x /Users/ /home/? see /home/page";
+        assert!(found(nobody).is_empty());
+    }
+
+    #[test]
+    fn the_checksums_are_in_the_form_that_sha256sum_reads() {
+        let folder = tempfile::tempdir().unwrap();
+        assert!(checksums_of(folder.path()).is_err());
+
+        fs::write(folder.path().join("b.zip"), "abc").unwrap();
+        fs::write(folder.path().join("a.msi"), "").unwrap();
+        // From an earlier time. It cannot hold its own.
+        fs::write(folder.path().join("SHA256SUMS"), "old").unwrap();
+        assert_eq!(
+            checksums_of(folder.path()).unwrap(),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  a.msi\n\
+             ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  b.zip\n"
+        );
+    }
+
+    #[test]
+    fn the_texts_name_the_version_and_the_licences_stay_as_they_are() {
+        let folder = tempfile::tempdir().unwrap();
+        put_texts(folder.path(), "\r\n").unwrap();
+        let text = |name: &str| fs::read_to_string(folder.path().join(name)).unwrap();
+        assert!(text("README.txt").starts_with(&format!("geotiffy {VERSION}\r\n")));
+        let notices = fs::read_to_string(root().join("THIRD-PARTY.txt")).unwrap();
+        let lines = |text: &str| text.lines().map(str::to_owned).collect::<Vec<_>>();
+        assert_eq!(lines(&text("THIRD-PARTY.txt")), lines(&notices));
+    }
+
+    #[test]
+    fn the_licence_keeps_its_characters_as_rich_text() {
+        let rich = rich_text("One\nline {a\\b}\r\n\r\nZoë 地");
+        let (_, text) = rich.split_once("\\fs18\n").unwrap();
+        assert_eq!(
+            text,
+            "One line \\{a\\\\b\\}\\par\\par\nZo\\u235? \\u22320?\\par\\par\n}"
+        );
+    }
 }

@@ -12,3 +12,6 @@ publish.workspace = true
 object = "=0.41.1"
 serde_json.workspace = true
 sha2 = "=0.11.3"
+
+[dev-dependencies]
+tempfile.workspace = true

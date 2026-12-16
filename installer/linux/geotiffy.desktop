@@ -6,6 +6,6 @@ Comment=View, edit and analyse GeoTIFF files
 Exec=geotiffy %f
 Icon=geotiffy
 Terminal=false
-Categories=Science;Geoscience;Graphics;RasterGraphics;Viewer;
+Categories=Science;Geoscience;
 Keywords=GIS;map;raster;elevation;orthophoto;
 MimeType=image/tiff;application/x-geotiffy;

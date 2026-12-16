@@ -25,6 +25,8 @@
     <Property Id="WixAppFolder" Value="WixPerUserFolder" />
     <!-- Where Windows itself puts the programs of one user. WiX would take the folder "Apps". -->
     <SetProperty Id="WixPerUserFolder" Value="[LocalAppDataFolder]Programs\geotiffy" After="WixSetDefaultPerUserFolder" Sequence="both" />
+    <!-- Not ProgramFiles64Folder, as WiX has it: Windows points that to the folder of the user until everyone is chosen. -->
+    <SetProperty Id="WixPerMachineFolder" Value="[%ProgramW6432]\geotiffy" After="WixSetDefaultPerMachine64Folder" Sequence="both" />
 
     <!-- Windows keeps the programs of a user and those of everyone apart, so it would let both be installed side by side. -->
     <Property Id="FORUSER" Secure="yes">
@@ -100,7 +102,7 @@
       <File Source="$(Stage)\THIRD-PARTY.txt" />
       <Component Id="StartMenu" Directory="ProgramMenuFolder">
         <RegistryValue Root="HKMU" Key="Software\geotiffy" Name="StartMenu" Value="1" Type="integer" KeyPath="yes" />
-        <Shortcut Id="StartMenu" Name="geotiffy" Target="[#geotiffy.exe]" WorkingDirectory="PersonalFolder"
+        <Shortcut Id="StartMenu" Name="geotiffy" Target="[APPLICATIONFOLDER]geotiffy.exe" WorkingDirectory="PersonalFolder"
                   Description="View, edit and analyse GeoTIFF files" />
       </Component>
     </ComponentGroup>
@@ -118,7 +120,7 @@
 
     <Component Id="Desktop" Directory="DesktopFolder">
       <RegistryValue Root="HKMU" Key="Software\geotiffy" Name="Desktop" Value="1" Type="integer" KeyPath="yes" />
-      <Shortcut Id="Desktop" Name="geotiffy" Target="[#geotiffy.exe]" WorkingDirectory="PersonalFolder"
+      <Shortcut Id="Desktop" Name="geotiffy" Target="[APPLICATIONFOLDER]geotiffy.exe" WorkingDirectory="PersonalFolder"
                 Description="View, edit and analyse GeoTIFF files" />
     </Component>
 
