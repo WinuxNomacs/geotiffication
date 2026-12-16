@@ -2,7 +2,7 @@ use crate::crs::{Conversion, Crs};
 use crate::error::{Error, Result};
 use crate::identify::Pixel;
 use crate::map_picture::{Drawn, draw_map};
-use crate::picture::{MAX_DECODED, Picture};
+use crate::picture::Picture;
 use crate::raster::{Raster, Window};
 use crate::style::Style;
 
@@ -283,18 +283,18 @@ impl PlacedRaster {
     }
 
     fn net(&self, area: Area, width: usize, height: usize) -> Net {
-        // Without a conversion everything is a straight line.
+        // Without a conversion everything is a straight line, and one cell covers exactly what is drawn.
         let step = match self.to_raster {
-            Some(_) => STEP,
-            None => width.max(height),
+            Some(_) => (STEP, STEP),
+            None => (width, height),
         };
-        let (columns, rows) = (width.div_ceil(step) + 1, height.div_ceil(step) + 1);
+        let (columns, rows) = (width.div_ceil(step.0) + 1, height.div_ceil(step.1) + 1);
         let mut points: Vec<_> = (0..rows)
             .flat_map(|row| (0..columns).map(move |column| (column, row)))
             .map(|(column, row)| {
                 (
-                    area.west + area.width() * (column * step) as f64 / width as f64,
-                    area.north - area.height() * (row * step) as f64 / height as f64,
+                    area.west + area.width() * (column * step.0) as f64 / width as f64,
+                    area.north - area.height() * (row * step.1) as f64 / height as f64,
                 )
             })
             .collect();
@@ -366,7 +366,7 @@ impl PlacedRaster {
 
         let width = window.width.div_ceil(1 << power);
         let height = window.height.div_ceil(1 << power);
-        let source = if self.raster.decoded_pixels(window, width, height) <= MAX_DECODED {
+        let source = if self.raster.is_worth_reading(window, width, height) {
             self.raster.draw_window(style, window, width, height)?
         } else {
             drawing.is_rough = true;
@@ -378,8 +378,8 @@ impl PlacedRaster {
         let row_length = drawing.picture.width;
         let to = drawing.picture.rgba.as_chunks_mut::<4>().0;
         for cell in &cells {
-            for row in cell.y.max(part.y)..(cell.y + net.step).min(part.y + part.height) {
-                for column in cell.x.max(part.x)..(cell.x + net.step).min(part.x + part.width) {
+            for row in cell.y.max(part.y)..(cell.y + net.step.1).min(part.y + part.height) {
+                for column in cell.x.max(part.x)..(cell.x + net.step.0).min(part.x + part.width) {
                     let (x, y) = cell.at(column, row, net.step);
                     let is_inside =
                         x >= 0.0 && y >= 0.0 && x < info.width as f64 && y < info.height as f64;
@@ -423,7 +423,8 @@ fn quarters(part: Window) -> [Window; 4] {
 struct Net {
     points: Vec<(f64, f64)>,
     columns: usize,
-    step: usize,
+    /// The width and height of a cell, in pixels of the drawing.
+    step: (usize, usize),
     /// Cells that stretch further than this lie across a seam of the map, such as the 180th meridian.
     longest: f64,
 }
@@ -438,7 +439,7 @@ struct Cell {
 }
 
 impl Net {
-    fn new(points: Vec<(f64, f64)>, columns: usize, step: usize) -> Self {
+    fn new(points: Vec<(f64, f64)>, columns: usize, step: (usize, usize)) -> Self {
         let mut net = Net {
             points,
             columns,
@@ -467,8 +468,8 @@ impl Net {
                 ]
                 .map(|index| self.points[index]);
                 corners.iter().all(is_real).then_some(Cell {
-                    x: column * self.step,
-                    y: row * self.step,
+                    x: column * self.step.0,
+                    y: row * self.step.1,
                     corners,
                 })
             })
@@ -478,9 +479,9 @@ impl Net {
     fn cells(&self, part: Window) -> impl Iterator<Item = Cell> {
         self.all_cells().filter(move |cell| {
             cell.x < part.x + part.width
-                && cell.x + self.step > part.x
+                && cell.x + self.step.0 > part.x
                 && cell.y < part.y + part.height
-                && cell.y + self.step > part.y
+                && cell.y + self.step.1 > part.y
                 && cell.length() <= self.longest
         })
     }
@@ -495,16 +496,17 @@ impl Cell {
     }
 
     /// Pixels of the raster for each pixel of the drawing.
-    fn scale(&self, step: usize) -> f64 {
+    fn scale(&self, step: (usize, usize)) -> f64 {
         let [a, b, c, _] = self.corners;
         let (across, down) = ((b.0 - a.0, b.1 - a.1), (c.0 - a.0, c.1 - a.1));
-        (across.0 * down.1 - across.1 * down.0).abs().sqrt() / step as f64
+        let pixels = step.0 as f64 * step.1 as f64;
+        ((across.0 * down.1 - across.1 * down.0).abs() / pixels).sqrt()
     }
 
     /// The place in the raster that the middle of a pixel of the drawing shows.
-    fn at(&self, column: usize, row: usize, step: usize) -> (f64, f64) {
-        let across = ((column - self.x) as f64 + 0.5) / step as f64;
-        let down = ((row - self.y) as f64 + 0.5) / step as f64;
+    fn at(&self, column: usize, row: usize, step: (usize, usize)) -> (f64, f64) {
+        let across = ((column - self.x) as f64 + 0.5) / step.0 as f64;
+        let down = ((row - self.y) as f64 + 0.5) / step.1 as f64;
         let between = |from: f64, to: f64, part: f64| from + (to - from) * part;
         let [a, b, c, d] = self.corners;
         (

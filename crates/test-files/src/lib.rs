@@ -172,6 +172,29 @@ pub fn write_large(path: &Path) {
     dataset.close().unwrap();
 }
 
+/// What [`write_rows`] writes in a pixel.
+pub fn value_in_rows(x: usize, y: usize) -> u8 {
+    ((x / 3 + y * 5) % 256) as u8
+}
+
+/// Writes 8-bit pixels in blocks of this many whole rows, as many large images on the web are stored.
+pub fn write_rows(path: &Path, (width, height): (usize, usize), rows_in_block: usize) {
+    let block = format!("BLOCKYSIZE={rows_in_block}");
+    let options = RasterCreationOptions::from_iter([&block, "COMPRESS=DEFLATE", "ZLEVEL=1"]);
+    let driver = DriverManager::get_driver_by_name("GTiff").unwrap();
+    let dataset = driver
+        .create_with_band_type_with_options::<u8, _>(path, width, height, 1, &options)
+        .unwrap();
+    let mut band = dataset.rasterband(1).unwrap();
+    for y in 0..height {
+        let row = (0..width).map(|x| value_in_rows(x, y)).collect();
+        let size = (width, 1);
+        band.write((0, y as isize), size, &mut Buffer::new(size, row))
+            .unwrap();
+    }
+    dataset.close().unwrap();
+}
+
 /// The side of the raster that [`write_survey`] writes.
 pub const SURVEY_SIDE: usize = 8192;
 
