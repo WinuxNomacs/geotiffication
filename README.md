@@ -49,8 +49,9 @@ style, and "Find the file" brings it back. The window asks before it opens files
 
 The window remembers its size and place, where its panels are, the folder each file dialog was last in, and the 10 files and
 projects opened last ("Recent" in the menu "File", and a list on the empty map). They are kept in `%APPDATA%\geotiffy\data` on
-Windows and `~/.local/share/geotiffy` on Linux; deleting that folder starts afresh. To keep them elsewhere, for example beside the
-program on a USB stick, name a file in the variable `GEOTIFFY_SETTINGS`.
+Windows and `~/.local/share/geotiffy` on Linux; deleting that folder starts afresh. To carry them
+along with the program, for example on a USB stick, make a folder `geotiffy-settings` beside it: everything that geotiffy keeps
+then goes there. The variable `GEOTIFFY_SETTINGS` can name any other file for them.
 
 - Drag to move, turn the wheel to zoom. The arrow keys, `+`, `-` and Home (show everything) work too.
 - Click to see the values of every layer at that place. "Measure length" and "Measure area" measure on the curved earth, not on
@@ -112,8 +113,8 @@ read the services added in the window.
 - Each service asks for its credit (for OpenStreetMap, "© OpenStreetMap contributors") to be shown with its tiles. A picture carries
   it in its `Copyright` text, and `picture` and "Save picture" remind of it. The window shows it at the bottom right of the map.
 - Tiles are kept on the disk while their service says they are fresh, up to 500 MB, in `%LOCALAPPDATA%\geotiffy\tiles` on Windows,
-  `~/.cache/geotiffy/tiles` on Linux and `~/Library/Caches/geotiffy/tiles` on macOS, or in `cache/tiles` beside the file that
-  `GEOTIFFY_SETTINGS` names. Without a network, kept tiles are still used. Deleting the folder is safe.
+  `~/.cache/geotiffy/tiles` on Linux and `~/Library/Caches/geotiffy/tiles` on macOS, or in `cache/tiles` beside the
+  settings if those are kept elsewhere. Without a network, kept tiles are still used. Deleting the folder is safe.
 - A service is asked for at most two tiles at once, and left alone as long as it asks to be, as
   OpenStreetMap's tile usage policy asks.
 - A key in the address of a service is never written into a project or an error message. The settings do hold it, as it was typed.
@@ -195,10 +196,8 @@ takes several minutes. The program is then in `target/release`.
 
 ## Licence
 
-The correction grids come from the survey agencies of their countries: see [NOTICES.md](NOTICES.md).
-
-The colour ramps viridis, magma, inferno and plasma are by Nathaniel Smith and Stefan van der Walt (CC0), the others by Fabio
-Crameri ([Scientific colour maps 9.0.0](https://doi.org/10.5281/zenodo.24343380), MIT). Their notices are in
-[ramps.txt](crates/core/src/ramps.txt).
-
 Licensed under either the [Apache License 2.0](LICENSE-APACHE) or the [MIT licence](LICENSE-MIT), at your option.
+
+The program contains the work of many others, such as GDAL and PROJ, the correction grids of the survey agencies
+([NOTICES.md](NOTICES.md)), the colour ramps of Fabio Crameri, Nathaniel Smith and Stefan van der Walt, and egui. Their notices are in
+[THIRD-PARTY.txt](THIRD-PARTY.txt), and inside the program: "About geotiffy" in the menu "File", or `geotiffy licences`.

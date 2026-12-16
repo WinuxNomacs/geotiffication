@@ -446,8 +446,8 @@ the project itself lies on does not count.
 
 Tiles of a basemap are kept on the disk and used again while their service says they are fresh, so a tile is downloaded once:
 in `%LOCALAPPDATA%\geotiffy\tiles` on Windows, `~/Library/Caches/geotiffy/tiles` on macOS and `$XDG_CACHE_HOME/geotiffy/tiles`
-(or `~/.cache/geotiffy/tiles`) on Linux, or in `cache/tiles` beside the settings file that `GEOTIFFY_SETTINGS` names. The oldest
-are deleted past 500 MB. Without a network, kept tiles are used however old they are. A tile that cannot be had leaves its place
+(or `~/.cache/geotiffy/tiles`) on Linux, or in `cache/tiles` beside the settings if those are kept elsewhere: in a folder
+`geotiffy-settings` beside the program, or in the file that `GEOTIFFY_SETTINGS` names. The oldest are deleted past 500 MB. Without a network, kept tiles are used however old they are. A tile that cannot be had leaves its place
 see-through, with a coarser tile enlarged when there is one, and a note on stderr says how many are missing; the exit code is still 0.
 The picture carries the credit its services ask for in its `Copyright` text, and a note on stderr asks to show it wherever the
 picture is shown. A service is asked for at most two tiles at once, and left alone as long as it asks to be, or for a minute

@@ -262,7 +262,7 @@ PyPI gets one wheel each for Windows, Linux and macOS.
 
 ### Parts
 
-**Where the work stands (2026-12-16):** part 1 has begun, on the branch `phase-packaging-contents`.
+**Where the work stands (2026-12-16):** part 1 is done and merged ([results](#results-of-packaging-part-1)). Part 2 is next.
 
 Each part is a branch, merged when tested, with `README.md` and `upcoming-changes.md` kept current.
 
@@ -334,6 +334,31 @@ Each part is a branch, merged when tested, with `README.md` and `upcoming-change
 
 Intel Macs, ARM versions of Windows and Linux, deb, rpm, Flatpak, winget, Homebrew, automatic updates, and crates.io (our GDAL build
 replaces a published package, so the engine cannot go there as it is).
+
+### Results of packaging, part 1
+
+2026-12-16, on the branch `phase-packaging-contents`.
+
+- **Icon:** three stacked layers, the upper one with pixels, chosen by the user out of three. `assets/icon.svg`, and `.ico` and `.png` made from
+  it by `assets/make_icons.py`. In the window, in the Windows file with its version details (`winresource`, in `crates/geotiffy/build.rs`),
+  and in "About geotiffy".
+- **Notices:** `cargo xtask notices` writes `THIRD-PARTY.txt` (8,000 lines) with `cargo-about` 0.9.3 for the Rust libraries and a list of our own
+  for the others (`crates/xtask/src/notices.rs`). It fails when the archives of GDAL, PROJ or libpng hold a licence that is on neither
+  of its lists, and a test fails when a Rust library or its version is missing. The program carries the text: "About geotiffy" in the menu
+  "File", the command `licences`, and `geotiffy.licences()` in Python (`crates/core/src/licences.rs`).
+- **Settings beside the program:** in a folder `geotiffy-settings`, if there is one, with the downloaded tiles (`crates/core/src/settings_place.rs`).
+  When they cannot be written there, the window says so.
+- **Found by a test:** the list of licences grew from frame to frame, so that the button "Close" moved away from the pointer. Corrected.
+- **Checked:** 651 tests on Windows, 649 on Linux, 144 of the Python package on Windows. Each new test was seen failing. The real window on Windows
+  with every button of `press-buttons.ps1`, and on Linux in WSL.
+- **Open, before the release:** the terms of the EPSG Dataset, whose data is in PROJ's database, have to be read by a person: its site refuses
+  programs (https://epsg.org/terms-of-use.html). The notices name the source and that page.
+- **The splash image** at the top of the README (added for the user, on `main`) shows commands and Rust code that do not exist, such as
+  `geotiffy describe`, `check` and `Engine::open`, and says "Early Development". To be replaced by the user before the release, if wanted.
+
+**Found out for part 2:** WiX 7.0.1 needs only the .NET runtime (tried with 10.0.16 as an unpacked zip), not the SDK: its package from NuGet is
+unpacked, and `dotnet wix.dll build -acceptEula wix7` runs it. `WixUI_Advanced` has the pages for the licence, "only for me" or "for everyone", the
+folder and the parts to install. Its own notes call it "still in active development", so each way through it is tested.
 
 ## Done: Python SDK
 
