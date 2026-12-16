@@ -332,6 +332,49 @@ Each part is a branch, merged when tested, with `README.md` and `upcoming-change
 macOS, ARM versions of Windows and Linux, deb, rpm, Flatpak, winget, Homebrew, automatic updates, and crates.io (our GDAL build
 replaces a published package, so the engine cannot go there as it is).
 
+### Results of the release, part 4.1: the review
+
+2026-12-16. Five reviewers, each with a part of the code, and Claude for the packaging and the workflows. Each finding is checked in the code
+and gets a test that fails without its correction. Open ones are marked `[ ]`.
+
+**Secrets and personal data:** all 216 commits, 1,472 versions of files and all pictures looked through. No keys, tokens, logins, addresses of
+people, names in folders or metadata. Coordinates are those of cities, and of the public Aukerman pieces.
+
+**Edits and projects (window)**
+
+- [ ] E1. Painting while overviews are built makes edits that can never be saved, and the map then shows the file without them
+  (`app/editing.rs`, `app/editing/window.rs`): refuse a change while `why_not_to_edit` says so, and put the brush away.
+- [ ] E2. "Save as" is refused when another program touched the file or only wrote `.aux.xml` beside it, though the message recommends it
+  (`core/src/saving.rs`, `edit.rs`): compare only what pixels are read from, and don't recommend it when the raster itself changed.
+- [ ] E3. After "open project" is given up or its save fails, no file can be opened until a restart (`next_project` stays, `app/mod.rs`).
+- [ ] E4. Changing the map's system while a layer is built, opened, reloaded or edited puts that layer in the wrong place (`Opened.position` is
+  in the old system, `app/mod.rs`). `new_map` has to clear `moving` too.
+- [ ] E5. Logging off or shutting down Windows loses unsaved edits without a question (`WM_QUERYENDSESSION`, `app/helper_window.rs`).
+- [ ] E6. The keyboard focus jumps to the next field when an edit ends, so that typing goes on in the wrong field (`making/form.rs`: ids of its own).
+- [ ] E7. "Save, then close" stays pending when something changed meanwhile, and closes the window much later (`app/editing/window.rs`).
+- [ ] E8. Changes made while the layers of a project are still opening are never asked about (`app/projects.rs`).
+- [ ] E9. Closing does not wait for a project that is being written (`close()` in `app/mod.rs`).
+- [ ] E10. A project whose saving ends after the map was replaced gives its name to the new map (`app/projects.rs`).
+- [ ] E11. Many messages cover the map and can only be closed one by one (`app/canvas.rs`): scroll, and "Close all".
+
+**Map, styles and analysis (window)**
+
+- [ ] M1. Counts and zones take the names of classes from another band's style (`app/summing.rs`, `value_names`).
+- [ ] M2. When overviews are done or a layer is reloaded, running counts stop and clicked values vanish without a word (`refresh` in `app/mod.rs`).
+- [ ] M3. The legend and "Style" show stored numbers where everything else shows what they stand for (scale and offset; `app/legend.rs`, `styling.rs`).
+- [ ] M4. Escape and Enter in a text field also act on what is drawn on the map (`app/measuring.rs`, `canvas.rs`).
+- [ ] M5. After a change of system, "Results" shows the clicked place in the old coordinates (`app/identify.rs`).
+- [ ] M6. The window repaints without pause while a drawing tool waits (`app/canvas.rs`).
+- [ ] M7. Results of sums cannot be closed, and stay when their outline is replaced (`app/summing.rs`).
+- [ ] M8. Limits of classes are rounded by the whole spread: "0 to 0" in the legend, and typed limits are dropped (`app/legend.rs`, `styling.rs`).
+- [ ] M9. A wrongly typed range stays in its fields after another rule or band is chosen (`app/styling.rs`).
+- [ ] M10. The fourth panel at one side can lie below the window's edge (`app/panels.rs`). To be confirmed.
+- [ ] M11. Drawing an area for "Export" or "Analyse" leaves "Measure" switched on (`app/mod.rs`).
+
+**Packaging**
+
+- [ ] P1. `pypi.yml` reads the proof of origin without asking for the permission `attestations: read`.
+
 ### Results of packaging, part 1
 
 2026-12-16, on the branch `phase-packaging-contents`.
