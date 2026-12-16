@@ -8,7 +8,7 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Up next, up to the first release**
 
-1. Python SDK ([in work](#up-next-python-sdk): parts 1 and 2, the trial and files and pixels, are done; part 3, the tools, is next)
+1. Python SDK ([in work](#up-next-python-sdk): parts 1 to 3, the trial, files and pixels, and the tools, are done; part 4, editing and projects, is next)
 2. Packaging and first release (Windows, Linux)
 
 **Later**
@@ -232,7 +232,7 @@ dsm.crs, dsm.width, dsm.bands[0].unit
 heights = dsm.read(band=1, window=(0, 0, 512, 512))
 
 dsm.convert("small.tif", pixel_size=0.5, compression="zstd")
-geotiffy.calculate("A - B", dsm, "dtm.tif", "height.tif")
+geotiffy.calculate("A - B", [dsm, "dtm.tif"], "height.tif")
 for zone in dsm.zones("fields.geojson"):
     print(zone.name, zone.mean, zone.area)
 
@@ -326,6 +326,29 @@ with dsm.edit() as edit:
   memory at most; read in parts in 6.7 s, or 4.7 s raw; read whole in 6.9 s. rasterio reads the parts in 4.4 s, and in 1.3 s with all threads.
 - **An idea for later:** reading with several threads, as rasterio can.
 - **The tests run on** Python 3.11, 3.12 and 3.14 on Linux, and 3.14 on Windows.
+
+### Results of the Python SDK, part 3
+
+- **What a script can do now:** all that the commands do, with their options, apart from `edit` and pictures of projects or with a basemap. A raster has `convert`, `fill`, `reclassify`, `sieve`, `terrain`, `colours`,
+  `contours`, `build_overviews`, `stats`, `histogram`, `count_values`, `profile`, `zones`, `volume`, `volumes` and `validate`. `merge`, `stack` and
+  `calculate` take several files.
+- **Where it is:** `crates/python/src` (`options.rs`, `making.rs`, `measuring.rs`) and `crates/python/geotiffy` (`_options.py`, `_tools.py`, `_results.py`,
+  `_raster.py`). Tests: `test_tools.py` and `test_measuring.py`. The engine only got `Statistics::converted`.
+- **Rules chosen** (to be changed if the user disagrees):
+  - `calculate`, `merge` and `stack` take a list of files, then the result: `calculate("A - B", [dsm, "dtm.tif"], "height.tif")`. The first design had them
+    one after the other, where a forgotten result would have been a source. `calculate` also takes a dictionary with names for the formula.
+  - The kind of number is `dtype`, as in numpy and `create`, and not `numbers`, as in the commands.
+  - `stats`, `histogram` and `count_values` give what the numbers stand for, as `read` does. The command `stats` gives the stored ones, which are here `raw=True`.
+  - Where the commands print a note that places can be off, there is a warning, `InexactConversion`, which a script can turn into an error.
+  - `volume` is for one outline or everything, and `volumes` for each polygon of a file.
+  - `reclassify` also takes a dictionary from old values to new ones, and an array.
+- **Threads:** tools that take a second file open it anew, so that two threads that compare the same two files can't wait for each other. A progress function
+  that used the raster being worked on waited forever: now it gets an error.
+- **Checked against** numpy (values, statistics, histograms, zones) and geometry (slopes, light, volumes, distances). 155 deliberate mistakes in the
+  Python and Rust code made a test fail, after tests were added for the 17 that did not at first.
+- **The tests run on** Python 3.11, 3.12 and 3.14 on Linux, and 3.14 on Windows, where they take 34 s.
+- **An idea for later:** a change of coordinate system between two datums takes 0.8 s for a tiny file, half of it to say how far places can be off. It looks up
+  the ways from one to the other twice, as the command does.
 
 ### What can go wrong (each gets a test that makes it happen)
 

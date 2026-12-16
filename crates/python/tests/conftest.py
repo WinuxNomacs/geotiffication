@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import numpy as np
@@ -29,6 +30,20 @@ def hills(tmp_path, heights):
     path = tmp_path / "hills.tif"
     geotiffy.write(path, heights, crs=32631, bounds=(500000, 4982000, 503000, 4983000), nodata=-9999)
     return path
+
+
+def write_polygons(path, *features, epsg=32631, column="name"):
+    """A GeoJSON file. Each feature has its corners, and a name in this column."""
+    system = {"type": "name", "properties": {"name": f"urn:ogc:def:crs:EPSG::{epsg}"}}
+    written = [
+        {
+            "type": "Feature",
+            "properties": {column: feature["name"]},
+            "geometry": {"type": "Polygon", "coordinates": [[*feature["corners"], feature["corners"][0]]]},
+        }
+        for feature in features
+    ]
+    path.write_text(json.dumps({"type": "FeatureCollection", "crs": system, "features": written}))
 
 
 def names(folder):

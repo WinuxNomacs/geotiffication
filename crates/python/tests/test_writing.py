@@ -282,6 +282,7 @@ def test_options_that_contradict_each_other_are_refused(hills, tmp_path):
         ({"crs": "somewhere"}, "EPSG"),
         ({"crs": "EPSG:abc"}, "give its EPSG code"),
         ({"crs": 0}, "EPSG"),
+        ({"compression": "jpeg", "quality": 0}, "quality"),
     ]:
         with pytest.raises(ValueError, match=message):
             geotiffy.write(tmp_path / "no.tif", pixels, **options)
@@ -289,7 +290,6 @@ def test_options_that_contradict_each_other_are_refused(hills, tmp_path):
         ({"crs": 999999}, "EPSG:999999"),
         ({"geotransform": (0, 0, 0, 0, 0, 0)}, "no size"),
         ({"geotransform": (0, float("inf"), 0, 0, 0, 1)}, "no size"),
-        ({"compression": "jpeg", "quality": 0}, "quality"),
         ({"opacity": True}, "only band"),
         ({"scale": 0}, "scale"),
     ]:

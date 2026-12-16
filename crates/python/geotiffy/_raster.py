@@ -1,64 +1,50 @@
 from __future__ import annotations
 
+import math
 import operator
 import os
 import warnings
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from types import TracebackType
-from typing import Any, NamedTuple, TypeAlias
+from typing import Any, Literal, TypeAlias, Unpack
 
 import numpy as np
 import numpy.typing as npt
 
 from . import _engine
+from ._basics import (
+    DTYPES,
+    MOST_BYTES,
+    PIXELS_AT_ONCE,
+    Bounds,
+    Path,
+    Progress,
+    Window,
+    tell,
+    to_bounds,
+    to_path,
+    to_range,
+    to_size,
+    to_window,
+)
 from ._crs import AnyCrs, Crs, definition
+from ._options import Changes, Place, wanted
+from ._results import Check, Contours, Damage, Histogram, Profile, Stats, ValueCounts, Volume, Zone, arrays
 
-Path: TypeAlias = "str | os.PathLike[str]"
-Progress: TypeAlias = Callable[[float], object]
-"""Called during long work with the part that is done, from 0 to 1. An error that it raises stops the work."""
-
-DTYPES: dict[str, np.dtype[Any]] = {
-    "Byte": np.dtype(np.uint8),
-    "Int8": np.dtype(np.int8),
-    "UInt16": np.dtype(np.uint16),
-    "Int16": np.dtype(np.int16),
-    "UInt32": np.dtype(np.uint32),
-    "Int32": np.dtype(np.int32),
-    "UInt64": np.dtype(np.uint64),
-    "Int64": np.dtype(np.int64),
-    "Float32": np.dtype(np.float32),
-    "Float64": np.dtype(np.float64),
-}
-"""What numpy calls the kinds of number that files hold."""
-
-MOST_BYTES = 4 * 1024**3
-"""The largest array that `read` makes without being told to."""
-
-PIXELS_AT_ONCE = 4 * 1024 * 1024
-"""Read and written in one step. Between them Ctrl+C works."""
+Terrain: TypeAlias = Literal["slope", "aspect", "hillshade", "ruggedness", "roughness", "position"]
+Base: TypeAlias = Literal["plane", "lowest", "mean"]
+Rows: TypeAlias = (
+    Mapping[float, float | None]
+    | Mapping[int, float | None]
+    | Iterable[tuple[float | None, float | None, float | None]]
+    | npt.NDArray[Any]
+)
+"""Old values and their new ones: as in {1: 10, 2: None}, or as rows of a lower limit, an upper limit and a new value."""
 
 
 class RoughPicture(UserWarning):
     """A picture was drawn from samples, since the file is large and has no overviews."""
-
-
-class Window(NamedTuple):
-    """A rectangle of pixels."""
-
-    column: int
-    row: int
-    width: int
-    height: int
-
-
-class Bounds(NamedTuple):
-    """A rectangle in the coordinates of a map."""
-
-    west: float
-    south: float
-    east: float
-    north: float
 
 
 @dataclass(frozen=True)
@@ -103,7 +89,10 @@ class Raster:
     """An open raster file. Threads can share it, and take turns."""
 
     def __init__(self, path: Path) -> None:
-        self._engine = _engine.Raster(os.fspath(path))
+        self._engine = _engine.Raster(to_path(path))
+        self._look()
+
+    def _look(self) -> None:
         about = self._engine.info()
         self._about = about
         self._bands = tuple(Band(**band) for band in about["bands"])
@@ -112,6 +101,7 @@ class Raster:
 
     @property
     def path(self) -> str:
+        """Whole, also when it was opened by a shorter one."""
         return str(self._about["path"])
 
     @property
@@ -274,18 +264,305 @@ class Raster:
         overwrite: bool = False,
     ) -> None:
         """Writes what `picture` draws to a PNG file."""
-        warn_if_rough(self._engine.save_picture(os.fspath(path), *drawing(size, area, crs, style), overwrite))
+        warn_if_rough(self._engine.save_picture(to_path(path), *drawing(size, area, crs, style), overwrite))
 
-    def convert(
+    def convert(self, path: Path, *, bands: Iterable[int] | None = None, **options: Unpack[Changes]) -> None:
+        """Makes a new GeoTIFF file of it. Without options, a copy with Deflate compression.
+
+            dsm.convert("small.tif", pixel_size=0.5, compression="zstd")
+            dsm.convert("field.tif", polygons="field.geojson", crs=25832)
+
+        All changes happen in one go, so that pixels are resampled once at most. The file gets its name after it was checked.
+
+        bands: those to keep, counted from 1, in their new order.
+        options: see `Changes`.
+        """
+        request, progress = wanted("convert", options, self._some(bands))
+        tell(_engine.convert(self._engine, to_path(path), request, None, progress))
+
+    def fill(
         self,
         path: Path,
         *,
-        crs: AnyCrs | None = None,
-        overwrite: bool = False,
-        progress: Progress | None = None,
+        distance: int = 100,
+        smooth: int | None = None,
+        bands: Iterable[int] | None = None,
+        **options: Unpack[Changes],
     ) -> None:
-        """Writes it to a new GeoTIFF file."""
-        self._engine.convert(os.fspath(path), definition(crs), overwrite, progress)
+        """Makes a new file in which pixels without data get a value from those around them.
+
+        distance: how far away those may lie, in pixels of the result, from 1 to 1000. Gaps that are farther from data stay.
+        smooth: each filled pixel gets the mean of those at most this many pixels away, from 1 to 50. It evens out the seams
+            in large gaps.
+        options: see `Changes`.
+        """
+        request, progress = wanted("fill", options, self._some(bands))
+        filling = (to_count(distance), None if smooth is None else to_count(smooth))
+        tell(_engine.convert(self._engine, to_path(path), request, filling, progress))
+
+    def reclassify(
+        self,
+        path: Path,
+        rows: Path | Rows,
+        *,
+        others: Literal["keep", "nodata"] = "keep",
+        band: int = 1,
+        **options: Unpack[Changes],
+    ) -> None:
+        """Makes a new file in which the values of a band become others.
+
+            heights.reclassify("classes.tif", [(None, 100, 1), (100, 200, 2), (200, None, 3)])
+            classes.reclassify("fewer.tif", {4: 3, 5: 3, 9: None})
+
+        rows: for each the lowest value, the value that they end before, and the new one. `None` is no limit, or no data for the
+            new value. Where both limits are the same, the row is about that value alone. Or a dictionary from old values to
+            new ones, or a CSV file with such rows.
+        others: what happens to values that no row is about.
+        options: see `Changes`. Without `dtype`, the smallest kind of number that holds the new values, and the old ones too
+            where others are kept.
+        """
+        if others not in ("keep", "nodata"):
+            raise ValueError(f'others are "keep" or "nodata", and not "{others}"')
+        table = to_path(rows) if isinstance(rows, (str, os.PathLike)) else to_rows(rows)
+        request, progress = wanted("reclassify", options)
+        keeps = others == "keep"
+        tell(_engine.reclassify(self._engine, to_path(path), table, keeps, self._one(band), request, progress))
+
+    def sieve(
+        self, path: Path, smallest: int, *, corners: bool = False, band: int = 1, **options: Unpack[Changes]
+    ) -> None:
+        """Makes a new file without small patches of equal values. Each gets the value of the largest patch beside it.
+
+        smallest: patches with fewer pixels than this go.
+        corners: pixels that share only a corner belong to one patch too.
+        options: see `Changes`.
+        """
+        request, progress = wanted("sieve", options)
+        size = to_count(smallest)
+        tell(_engine.sieve(self._engine, to_path(path), size, bool(corners), self._one(band), request, progress))
+
+    def terrain(
+        self,
+        what: Terrain,
+        path: Path,
+        *,
+        percent: bool = False,
+        direction: float | None = None,
+        height: float | None = None,
+        exaggeration: float | None = None,
+        band: int = 1,
+        **options: Unpack[Changes],
+    ) -> None:
+        """Makes a new file with the shape of the ground, from the heights in a band.
+
+        what: "slope", how steep it is in degrees, or in `percent`; "aspect", the direction in which it falls, in degrees
+            clockwise from the top of the map; "hillshade", light and shadow from 1 to 255; "ruggedness", how much the heights
+            around a pixel differ from its own (Riley, 1999); "roughness", the highest of the nine heights less the lowest; or
+            "position", how much higher a pixel lies than the mean of those around it.
+        direction, height, exaggeration: for "hillshade". Where the light comes from (315 degrees, the top left), how high it
+            stands above the horizon (45 degrees), and how many times higher the ground is made (1).
+        options: see `Changes`.
+        """
+        if percent and what != "slope":
+            raise ValueError('percent belongs to "slope"')
+        if what != "hillshade" and (direction, height, exaggeration) != (None, None, None):
+            raise ValueError('direction, height and exaggeration belong to "hillshade"')
+        light = (
+            315.0 if direction is None else float(direction),
+            45.0 if height is None else float(height),
+            1.0 if exaggeration is None else float(exaggeration),
+        )
+        request, progress = wanted("terrain", options)
+        result = to_path(path)
+        tell(_engine.terrain(self._engine, what, result, percent, light, self._one(band), request, progress))
+
+    def colours(self, path: Path, style: Path | None = None, **options: Unpack[Changes]) -> None:
+        """Makes a new file that holds it as it looks on the map, in red, green and blue, with every pixel that it has.
+
+        style: a file saved by the window. Without it, the one kept beside the raster, or else the first look.
+        options: see `Changes`.
+        """
+        request, progress = wanted("colours", options)
+        look = None if style is None else to_path(style)
+        tell(_engine.colours(self._engine, to_path(path), look, request, progress))
+
+    def contours(
+        self,
+        path: Path,
+        interval: float | None = None,
+        *,
+        base: float = 0.0,
+        at: Iterable[float] | None = None,
+        band: int = 1,
+        **options: Unpack[Place],
+    ) -> Contours:
+        """Draws lines of equal height into a new file: GeoJSON (.geojson), a Shapefile (.shp) or a drawing (.dxf).
+
+        interval: the height from one line to the next.
+        base: a height that has a line, from which the others are counted.
+        at: lines at these heights alone, in place of an interval.
+        options: see `Place`. A larger `pixel_size` gives smoother and fewer lines.
+        """
+        if (interval is None) == (at is None):
+            raise ValueError("give either an interval or the heights of the lines")
+        request, progress = wanted("contours", options)
+        step = None if interval is None else float(interval)
+        heights = [float(it) for it in at or ()]
+        number = self._one(band)
+        drawn = _engine.contours(self._engine, to_path(path), number, step, float(base), heights, request, progress)
+        if drawn["has_lost_degrees"]:
+            message = (
+                "the drawing is in degrees, which nothing in a DXF file says: crs= chooses another coordinate system"
+            )
+            warnings.warn(message, UserWarning, stacklevel=2)
+        tell(drawn["note"])
+        return Contours(drawn["lines"], drawn["lowest"], drawn["highest"])
+
+    def build_overviews(self, *, overwrite: bool = False, progress: Progress | None = None) -> None:
+        """Keeps smaller copies beside the file, with `.ovr` added to its name, so that programs show it quickly at every size.
+        The file itself is not changed.
+
+        overwrite: whether those that are beside it already may be replaced.
+        """
+        _engine.build_overviews(self._engine, overwrite, progress)
+        self._look()
+
+    def stats(self, band: int = 1, *, raw: bool = False, progress: Progress | None = None) -> Stats:
+        """Reads a whole band, part by part, and sums up its values. Pixels without data do not count.
+
+        raw: the numbers as the file holds them, without the scale and offset of the band.
+        """
+        return Stats(**_engine.stats(self._engine, self._one(band), raw, progress))
+
+    def histogram(
+        self,
+        steps: int = 256,
+        band: int = 1,
+        *,
+        range: tuple[float, float] | None = None,
+        raw: bool = False,
+        progress: Progress | None = None,
+    ) -> Histogram | None:
+        """Counts the pixels in equal steps. `None` when there is no data.
+
+        steps: at most 65,536.
+        range: the lowest and the highest value to count. Without it, those of the band, which takes reading it twice.
+        raw: as for `stats`.
+        """
+        ends = None if range is None else to_range(range)
+        found = _engine.histogram(self._engine, self._one(band), to_count(steps), ends, raw, progress)
+        if found is None:
+            return None
+        edges, pixels = found
+        return Histogram(np.array(edges, np.float64), np.array(pixels, np.uint64))
+
+    def count_values(self, band: int = 1, *, raw: bool = False, progress: Progress | None = None) -> ValueCounts:
+        """Counts the pixels of each value, and the ground that they cover. At most 100,000 different values.
+
+        raw: as for `stats`.
+        """
+        return ValueCounts(**arrays(_engine.count_values(self._engine, self._one(band), raw, progress)))
+
+    def profile(self, line: Iterable[tuple[float, float]], crs: AnyCrs | None = None, *, band: int = 1) -> Profile:
+        """The values along a line.
+
+            along = dsm.profile([(500000, 4980000), (501000, 4981000)])
+            plt.plot(along.distances, along.values)
+
+        line: its corners, each with its x and y, in the coordinates of the file or in those of `crs`.
+        """
+        corners = to_corners(line, 2)
+        return Profile(**arrays(_engine.profile(self._engine, corners, definition(crs), self._one(band))))
+
+    def zones(
+        self,
+        polygons: Path | None = None,
+        *,
+        name: str | None = None,
+        zones: Raster | Path | None = None,
+        zones_band: int = 1,
+        band: int = 1,
+        progress: Progress | None = None,
+    ) -> list[Zone]:
+        """Sums up the values inside each of several zones.
+
+            for zone in dsm.zones("fields.geojson", name="field"):
+                print(zone.name, zone.mean, zone.area)
+
+        polygons: a GeoJSON file or a Shapefile. Each of its polygons is a zone, and a pixel belongs to it when its middle lies
+            inside. `name` is the column that names them. Without it they are called "1", "2" and so on.
+        zones: or a raster in which the pixels of a zone have the same value, in `zones_band`.
+        """
+        if (polygons is None) == (zones is None):
+            raise ValueError("give either a file with polygons or a raster whose values are the zones")
+        if name is not None and polygons is None:
+            raise ValueError("a name is a column of the file with polygons")
+        outlines = None if polygons is None else to_path(polygons)
+        other = None if zones is None else to_source(zones)
+        number = self._one(band)
+        found = _engine.zones(self._engine, number, outlines, name, other, to_count(zones_band), progress)
+        return [Zone(**zone) for zone in found]
+
+    def volume(
+        self,
+        level: float | None = None,
+        *,
+        base: Base | None = None,
+        against: Raster | Path | None = None,
+        against_band: int = 1,
+        outline: Iterable[tuple[float, float]] | None = None,
+        outline_crs: AnyCrs | None = None,
+        band: int = 1,
+        progress: Progress | None = None,
+    ) -> Volume:
+        """How much lies above a base and how much is missing below it, in cubic metres. The base is one of:
+
+        level: the same height everywhere, in the unit of the surface.
+        base: from the heights along the outline. "plane" is the tilted plane that comes closest to them, "lowest" the lowest of
+            them, and "mean" their mean.
+        against: another surface, such as the ground or an earlier survey, with its `against_band`.
+
+        outline: the corners of the part to measure, each with its x and y, in the coordinates of the file or in those of
+            `outline_crs`. Without it, everything.
+        """
+        if outline is None and base is not None:
+            raise ValueError("this base follows from the heights along an outline, and there is none")
+        if outline is None and outline_crs is not None:
+            raise ValueError("outline_crs is the coordinate system of an outline, and there is none")
+        place = None if outline is None else (to_corners(outline, 3), definition(outline_crs))
+        compared = to_base(level, base, against, against_band)
+        [found] = _engine.volumes(self._engine, self._one(band), compared, None, place, progress)
+        return Volume(**{**found, "name": None})
+
+    def volumes(
+        self,
+        polygons: Path,
+        level: float | None = None,
+        *,
+        name: str | None = None,
+        base: Base | None = None,
+        against: Raster | Path | None = None,
+        against_band: int = 1,
+        band: int = 1,
+        progress: Progress | None = None,
+    ) -> list[Volume]:
+        """The same as `volume`, for each polygon of a GeoJSON file or a Shapefile on its own.
+
+        name: the column that names the polygons. Without it they are called "1", "2" and so on.
+        """
+        compared = to_base(level, base, against, against_band)
+        place = (to_path(polygons), name)
+        found = _engine.volumes(self._engine, self._one(band), compared, place, None, progress)
+        return [Volume(**volume) for volume in found]
+
+    def validate(self, *, progress: Progress | None = None) -> Check:
+        """Reads every block of the file, its overviews and its mask, and lists the damaged ones.
+
+        With Deflate compression and in PNG files nearly any change is found, through checksums. Other kinds have none, so
+        that a changed pixel can go unnoticed.
+        """
+        blocks, damaged, damage = _engine.validate(self._engine, progress)
+        return Check(blocks, damaged, [Damage(**{**it, "window": Window(*it["window"])}) for it in damage])
 
     def close(self) -> None:
         """Lets go of the file. What it says about itself can still be asked for."""
@@ -317,6 +594,13 @@ class Raster:
             if not 1 <= number <= len(self.bands):
                 raise ValueError(f"there is no band {number}: the file has {len(self.bands)}, counted from 1")
         return numbers
+
+    def _one(self, band: int) -> int:
+        [number] = self._numbers(operator.index(band))
+        return number
+
+    def _some(self, bands: Iterable[int] | None) -> list[int]:
+        return [] if bands is None else self._numbers(bands)
 
     def _dtype(self, number: int, raw: bool) -> np.dtype[Any]:
         band = self.bands[number - 1]
@@ -357,7 +641,7 @@ def drawing(
     if min(sides if isinstance(sides, tuple) else (sides,)) < 1:
         raise ValueError("a picture has at least one pixel")
     corners = None if area is None else to_bounds(area)
-    return sides, corners, definition(crs), None if style is None else os.fspath(style)
+    return sides, corners, definition(crs), None if style is None else to_path(style)
 
 
 def warn_if_rough(is_rough: bool) -> None:
@@ -366,29 +650,46 @@ def warn_if_rough(is_rough: bool) -> None:
         warnings.warn(message, RoughPicture, stacklevel=3)
 
 
-def to_whole(numbers: Iterable[int], count: int, what: str) -> list[int]:
-    whole = [operator.index(number) for number in numbers]
-    if len(whole) != count:
-        raise ValueError(f"{what} has {count} numbers, and not {len(whole)}")
-    if any(number < 0 for number in whole):
-        raise ValueError(f"{what} has no negative numbers")
-    return whole
+def to_source(source: Raster | Path) -> str:
+    """The engine opens it again, so that no thread waits for another that has it."""
+    return source.path if isinstance(source, Raster) else to_path(source)
 
 
-def to_size(size: Iterable[int]) -> tuple[int, int]:
-    width, height = to_whole(size, 2, "a size")
-    return width, height
+def to_count(number: int) -> int:
+    count = operator.index(number)
+    if count < 1:
+        raise ValueError(f"{count} is not a number from 1 on")
+    return count
 
 
-def to_window(window: Iterable[int]) -> Window:
-    return Window(*to_whole(window, 4, "a window"))
+def to_corners(corners: Iterable[tuple[float, float]], least: int) -> list[tuple[float, float]]:
+    places = [(float(x), float(y)) for x, y in corners]
+    if len(places) < least:
+        raise ValueError(f"it takes {least} corners or more, and there are {len(places)}")
+    if not np.isfinite(places).all():
+        raise ValueError("the corners are not all numbers")
+    return places
 
 
-def to_bounds(bounds: Iterable[float]) -> Bounds:
-    corners = [float(corner) for corner in bounds]
-    if len(corners) != 4:
-        raise ValueError(f"an area is its west, south, east and north, and not {len(corners)} numbers")
-    area = Bounds(*corners)
-    if not (area.west < area.east and area.south < area.north):
-        raise ValueError("an area is its west, south, east and north, in this order")
-    return area
+def to_rows(rows: Rows) -> list[tuple[float | None, float | None, float | None]]:
+    def number(value: float | None, none: float = math.nan) -> float | None:
+        return None if value is None or value != value or value == none else float(value)
+
+    if isinstance(rows, Mapping):
+        if any(old is None or old != old for old in rows):
+            raise ValueError("an old value is a number")
+        return [(number(old), number(old), number(new)) for old, new in rows.items()]
+    triples = [*rows]
+    if any(not isinstance(row, (Sequence, np.ndarray)) or len(row) != 3 for row in triples):
+        raise ValueError("a row has a lower limit, an upper limit and a new value")
+    return [(number(low, -math.inf), number(high, math.inf), number(new)) for low, high, new in triples]
+
+
+def to_base(
+    level: float | None, base: Base | None, against: Raster | Path | None, against_band: int
+) -> float | str | tuple[str, int]:
+    if [level, base, against].count(None) != 2:
+        raise ValueError("give one of level, base and against")
+    if against is not None:
+        return to_source(against), to_count(against_band)
+    return float(level) if level is not None else str(base)

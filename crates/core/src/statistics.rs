@@ -23,6 +23,24 @@ pub struct Values {
     pub standard_deviation: f64,
 }
 
+impl Statistics {
+    /// The same for what the values stand for: each times the first number plus the second one, as
+    /// [`BandInfo::conversion`](crate::BandInfo::conversion) has them. Stays as it is when these numbers make no sense.
+    pub fn converted(mut self, (scale, offset): (f64, f64)) -> Self {
+        let is_possible = scale.is_finite() && offset.is_finite() && scale != 0.0;
+        if let Some(values) = self.values.as_mut().filter(|_| is_possible) {
+            let ends = [values.lowest, values.highest].map(|end| end * scale + offset);
+            *values = Values {
+                lowest: ends[0].min(ends[1]),
+                highest: ends[0].max(ends[1]),
+                mean: values.mean * scale + offset,
+                standard_deviation: values.standard_deviation * scale.abs(),
+            };
+        }
+        self
+    }
+}
+
 impl Raster {
     /// Reads a whole band, counted from 1, part by part, and sums it up.
     pub fn statistics(&self, band: usize, on_progress: OnProgress) -> Result<Statistics> {
@@ -135,6 +153,37 @@ impl Sum {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_negative_scale_turns_the_lowest_into_the_highest_and_a_senseless_one_changes_nothing() {
+        let stored = || Statistics {
+            pixels: 5,
+            pixels_with_data: 4,
+            values: Some(Values {
+                lowest: 1.0,
+                highest: 5.0,
+                mean: 2.0,
+                standard_deviation: 1.5,
+            }),
+        };
+        let numbers = |found: Statistics| {
+            let values = found.values.unwrap();
+            let Values {
+                lowest,
+                highest,
+                mean,
+                standard_deviation,
+            } = values;
+            [lowest, highest, mean, standard_deviation]
+        };
+        assert_eq!(
+            numbers(stored().converted((-2.0, 10.0))),
+            [0.0, 8.0, 6.0, 3.0]
+        );
+        for senseless in [(0.0, 1.0), (f64::NAN, 1.0), (1.0, f64::INFINITY)] {
+            assert_eq!(numbers(stored().converted(senseless)), [1.0, 5.0, 2.0, 1.5]);
+        }
+    }
 
     #[test]
     fn the_mean_and_spread_stay_exact_far_from_zero() {

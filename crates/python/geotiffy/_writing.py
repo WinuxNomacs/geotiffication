@@ -1,21 +1,17 @@
 from __future__ import annotations
 
-import os
 from collections.abc import Iterable, Mapping
 from types import TracebackType
-from typing import Any, Final, Literal, TypeAlias, TypedDict, Unpack
+from typing import Any, Final, TypedDict, Unpack
 
 import numpy as np
 import numpy.typing as npt
 
 from . import _engine
+from ._basics import PIXELS_AT_ONCE, Path, Progress, Window, to_bounds, to_kind, to_path, to_window
 from ._crs import AnyCrs, definition
-from ._raster import DTYPES, PIXELS_AT_ONCE, Path, Progress, Raster, Window, to_bounds, to_window
-
-Compression: TypeAlias = Literal["none", "lzw", "deflate", "zstd", "jpeg", "lerc"]
-Layout: TypeAlias = Literal["tiles", "strips", "cog"]
-
-KINDS: Final = {dtype: kind for kind, dtype in DTYPES.items()}
+from ._options import Compression, Layout, storing
+from ._raster import Raster
 
 
 class Unset:
@@ -32,7 +28,7 @@ class NewRaster:
     """A new file that is given its pixels in parts. See `create`."""
 
     def __init__(self, path: Path, wanted: dict[str, Any], dtype: np.dtype[Any], progress: Progress | None) -> None:
-        self._engine = _engine.NewRaster(os.fspath(path), wanted)
+        self._engine = _engine.NewRaster(to_path(path), wanted)
         self._shape = (len(wanted["bands"]), wanted["height"], wanted["width"])
         self._nodata: float | None = wanted["nodata"]
         self._dtype = dtype
@@ -114,7 +110,7 @@ def create(
     metadata: Mapping[str, str] | None = None,
     opacity: bool = False,
     compression: Compression = "deflate",
-    quality: int = 90,
+    quality: int | None = None,
     tolerance: float | None = None,
     layout: Layout = "tiles",
     overwrite: bool = False,
@@ -137,12 +133,12 @@ def create(
     names, units: of the bands.
     scale, offset: the pixels stand for themselves times the scale plus the offset.
     opacity: the last band says how opaque pixels are.
-    compression: `quality`, from 1 to 100, is for "jpeg", and `tolerance`, the most that a value may change, for "lerc".
+    compression: `quality`, from 1 to 100 and usually 90, is for "jpeg", and `tolerance`, the most that a value may change,
+        for "lerc".
     layout: "tiles", "strips", or "cog" for a cloud-optimized file.
     """
+    name = to_kind(dtype)
     kind = np.dtype(dtype).newbyteorder("=")
-    if kind not in KINDS:
-        raise ValueError(f"no file holds numbers of the kind {kind}: {advice(kind)}")
     if bands < 1:
         raise ValueError("a file has at least one band")
     if window is not None and like is None:
@@ -167,8 +163,6 @@ def create(
         position = (west, (east - west) / width, 0.0, north, 0.0, (south - north) / height)
     if position is not None and len(position) != 6:
         raise ValueError(f"a geotransform has 6 numbers, and not {len(position)}")
-    if (tolerance is None) == (compression == "lerc"):
-        raise ValueError('a tolerance, the most that a value may change, belongs to the compression "lerc"')
     labels = [""] * bands if names is None else list(names)
     measures = [units or ""] * bands if units is None or isinstance(units, str) else list(units)
     if len(labels) != bands or len(measures) != bands:
@@ -176,18 +170,14 @@ def create(
     wanted = {
         "width": int(width),
         "height": int(height),
-        "kind": KINDS[kind],
+        "kind": name,
         "crs": definition(crs),
         "geotransform": None if position is None else tuple(float(number) for number in position),
         "nodata": choose_nodata(nodata, like, kind),
         "bands": [(name, unit, float(scale), float(offset)) for name, unit in zip(labels, measures, strict=True)],
         "metadata": [(str(key), str(value)) for key, value in (metadata or {}).items()],
         "opacity": opacity,
-        "compression": compression,
-        "quality": quality,
-        "tolerance": 0.0 if tolerance is None else float(tolerance),
-        "layout": layout,
-        "overwrite": overwrite,
+        **storing(compression, quality, tolerance, layout, overwrite),
         "sources": [] if like is None else [like.path],
     }
     return NewRaster(path, wanted, kind, progress)
@@ -209,7 +199,7 @@ class Options(TypedDict, total=False):
     metadata: Mapping[str, str] | None
     opacity: bool
     compression: Compression
-    quality: int
+    quality: int | None
     tolerance: float | None
     layout: Layout
     overwrite: bool
@@ -275,11 +265,3 @@ def to_pixels(pixels: npt.ArrayLike, nodata: float | None) -> npt.NDArray[Any]:
             array = array.data
     # In the byte order of this machine.
     return np.asarray(array, array.dtype.newbyteorder("="))
-
-
-def advice(kind: np.dtype[Any]) -> str:
-    if kind.kind == "b":
-        return 'use astype("uint8")'
-    if kind == np.float16:
-        return 'use astype("float32")'
-    return "they are whole numbers of 8 to 64 bits, or fractions of 32 or 64"

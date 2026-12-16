@@ -119,8 +119,8 @@ read the services added in the window.
 
 ## From Python
 
-The package `geotiffy` brings the same engine to scripts, for Python 3.11 and later. So far it describes, reads, draws, converts
-and writes files; the other tools follow. It is not on PyPI yet: after "Build it" below, `pip install ./crates/python` (or
+The package `geotiffy` brings the same engine to scripts, for Python 3.11 and later: it describes, reads, draws and writes files, and
+has the tools of the command line. Editing and projects follow. It is not on PyPI yet: after "Build it" below, `pip install ./crates/python` (or
 `uv pip install ./crates/python`) builds and installs it, along with numpy.
 
 ```python
@@ -137,8 +137,29 @@ with geotiffy.open("surface.tif") as surface, geotiffy.open("ground.tif") as gro
     part = surface.read(window=(0, 0, 512, 512))         # column, row, width, height
     small = surface.read(size=(800, 600))                # samples of everything
     surface.save_picture("surface.png", 2000)            # as it looks on the map
-    surface.convert("degrees.tif", crs=4326)
 ```
+
+Each tool makes a new file or returns numbers, with the options that the command of the same name has:
+
+```python
+with geotiffy.open("surface.tif") as surface:
+    surface.convert("small.tif", crs=4326, compression="zstd")
+    surface.fill("filled.tif", distance=50)
+    surface.terrain("slope", "slope.tif")
+    surface.contours("lines.geojson", 5)
+    surface.reclassify("classes.tif", [(None, 100, 1), (100, 200, 2), (200, None, 3)])
+
+    print(surface.stats().mean)
+    heap = [(391100, 5818900), (391200, 5818900), (391200, 5818800), (391100, 5818800)]
+    print(surface.volume(base="plane", outline=heap).above)                # cubic metres
+    for field in surface.zones("fields.geojson", name="field"):
+        print(field.name, field.mean, field.area)
+
+geotiffy.calculate("A - B", ["surface.tif", "ground.tif"], "difference.tif")
+geotiffy.merge(["west.tif", "east.tif"], "both.tif")
+```
+
+The others are `colours`, `sieve`, `build_overviews`, `histogram`, `count_values`, `profile`, `volumes`, `validate` and `stack`.
 
 A file larger than the memory is read and written in parts:
 
@@ -155,7 +176,10 @@ with geotiffy.open("surface.tif") as surface:
   stored. More than 4 GiB at once is refused unless `limit` allows it.
 - A new file gets its name once all of its pixels were stored and checked. An error or Ctrl+C leaves nothing behind, and an existing
   file is replaced only with `overwrite=True`.
-- What goes wrong is a `geotiffy.Error` that says why. `help(geotiffy)` describes everything, and editors know the types.
+- What goes wrong is a `geotiffy.Error` that says why. A change of coordinate system that has no exact way gives a warning,
+  `geotiffy.InexactConversion`, with how far places can be off. `help(geotiffy)` describes everything, and editors know the types.
+- Numbers of the tools are also those that the file stands for, unless `raw=True`. Long work takes `progress`, a function that is
+  told how much is done, from 0 to 1; Ctrl+C, or an error in that function, stops the work.
 - It works beside rasterio in one script, takes coordinate systems from pyproj, and lets threads share a file. A process made by
   `multiprocessing` opens its files itself.
 

@@ -36,6 +36,14 @@ with geotiffy.open("a.tif") as dsm:
     geotiffy.write("b.tif", np.sqrt(heights), like=dsm, window=(0, 0, 5, 5), nodata=None, compression="zstd")
     with geotiffy.create("c.tif", dtype="uint8", width=5, height=5) as new:
         new.write(np.zeros((5, 5), "uint8"))
+    dsm.convert("d.tif", bands=[1], area=dsm.bounds, dtype=np.uint8, fit="cut-off", layout="cog", overwrite=True)
+    dsm.reclassify("e.tif", {1: 2, 3: None}, others="nodata", progress=print)
+    dsm.reclassify("f.tif", [(None, 5, 1), (5, None, None)])
+    lines: int = dsm.contours("g.shp", 5, crs=4326).lines
+    volume: float = dsm.volume(base="plane", outline=[(0, 0), (5, 0), (5, 5)]).net
+    names = [zone.name for zone in dsm.zones(zones="h.tif")]
+    geotiffy.calculate("A - low", {"high": dsm, "low": "i.tif"}, "j.tif", compression="zstd")
+    geotiffy.merge([dsm, "i.tif"], "k.tif", resampling="cubic")
 """
     )
     (tmp_path / "wrong.py").write_text(
@@ -46,9 +54,13 @@ dsm = geotiffy.open("a.tif")
 dsm.at("here", 2)
 geotiffy.create("c.tif", dtype="uint8", compression="gzip")
 geotiffy.write("b.tif", dsm.read(), compresion="zstd")
+dsm.convert("d.tif", compresion="zstd")
+dsm.terrain("depth", "e.tif")
+dsm.contours("f.shp", 5, dtype="uint8")
+geotiffy.calculate("A", [dsm], "g.tif", fit="squeeze")
 """
     )
     done = run("mypy", "--strict", "right.py", folder=tmp_path)
     assert done.returncode == 0, done.stdout + done.stderr
     done = run("mypy", "--strict", "wrong.py", folder=tmp_path)
-    assert done.stdout.count("error:") == 3, done.stdout + done.stderr
+    assert done.stdout.count("error:") == 7, done.stdout + done.stderr
