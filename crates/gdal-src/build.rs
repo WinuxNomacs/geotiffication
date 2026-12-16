@@ -43,6 +43,7 @@ fn main() {
 
     renew_png(&out, &gdal);
     repair_readers(&gdal);
+    refuse_named_files(&gdal);
     repair_threads(&gdal);
 
     let system = required_env("CARGO_CFG_TARGET_OS");
@@ -204,6 +205,46 @@ CPLErr HFABand::ReadBlockInfo()
             return CE_Failure;
         }
 ",
+            ),
+        ],
+    );
+}
+
+/// A raster can name any other file as its overviews, and GDAL opens that: on another computer, which then learns who the user
+/// is, and for writing when the raster is edited. Overviews and masks are only ever those in the raster or beside it, and
+/// they are GeoTIFF files. Others, such as VRT, name files of their own.
+fn refuse_named_files(gdal: &Path) {
+    change(
+        &gdal.join("gcore/gdaldefaultoverviews.cpp"),
+        &[
+            (
+                "            poODS = GDALDataset::Open(
+                osOvrFilename,
+                GDAL_OF_RASTER |
+                    (poDS->GetAccess() == GA_Update ? GDAL_OF_UPDATE : 0),
+                nullptr, nullptr, papszInitSiblingFiles);",
+                "            const char *const apszOnlyTiff[] = {\"GTiff\", nullptr};
+            poODS = GDALDataset::Open(
+                osOvrFilename,
+                GDAL_OF_RASTER |
+                    (poDS->GetAccess() == GA_Update ? GDAL_OF_UPDATE : 0),
+                apszOnlyTiff, nullptr, papszInitSiblingFiles);",
+            ),
+            (
+                "        const char *pszProxyOvrFilename =
+            poDS->GetMetadataItem(\"OVERVIEW_FILE\", \"OVERVIEWS\");",
+                "        const char *pszProxyOvrFilename = nullptr;",
+            ),
+            (
+                "    poMaskDS = GDALDataset::Open(
+        osMskFilename,
+        GDAL_OF_RASTER | (poDS->GetAccess() == GA_Update ? GDAL_OF_UPDATE : 0),
+        nullptr, nullptr, papszInitSiblingFiles);",
+                "    const char *const apszOnlyTiff[] = {\"GTiff\", nullptr};
+    poMaskDS = GDALDataset::Open(
+        osMskFilename,
+        GDAL_OF_RASTER | (poDS->GetAccess() == GA_Update ? GDAL_OF_UPDATE : 0),
+        apszOnlyTiff, nullptr, papszInitSiblingFiles);",
             ),
         ],
     );
@@ -378,6 +419,8 @@ fn build_proj(workspace: &Path, out: &Path, gdal: &Path, msvc: bool) -> PathBuf 
         ("ENABLE_TIFF", "ON"),
         ("NLOHMANN_JSON_ORIGIN", "internal"),
         ("EMBED_RESOURCE_FILES", "ON"),
+        // So that a coordinate system cannot name a grid on the disk or on another computer.
+        ("USE_ONLY_EMBEDDED_RESOURCE_FILES", "ON"),
     ] {
         config.define(name, value);
     }

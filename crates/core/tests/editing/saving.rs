@@ -622,3 +622,23 @@ fn a_file_that_another_program_holds_open_stays_and_so_do_the_edits() {
     save(&mut editing);
     assert_eq!(saved(&path, 1)[40 * WIDTH + 50], 1.0);
 }
+
+#[test]
+fn a_raster_that_names_another_one_as_its_overviews_never_changes_that_one() {
+    let (folder, path) = heights();
+    let (width, height) = (WIDTH / 2, HEIGHT / 2);
+    let other = folder.path().join("other.tif");
+    test_files::write_numbers(&other, (width, height), &vec![77_f32; width * height]);
+    test_files::name_overviews(&path, &other);
+    let before = fs::read(&other).unwrap();
+    let mut editing = start(&path);
+    edit(&mut editing, &set(Spot::Everywhere, &[5.0]));
+    let new = folder.path().join("new.tif");
+    editing.save_as(&new, false, &mut go_on).unwrap();
+    save(&mut editing);
+    assert_eq!((saved(&path, 1)[0], saved(&new, 1)[0]), (5.0, 5.0));
+    assert!(
+        fs::read(&other).unwrap() == before,
+        "the other file has changed"
+    );
+}

@@ -937,6 +937,21 @@ pub fn describe(path: &Path, entries: &[(&str, &str)]) {
     dataset.close().unwrap();
 }
 
+/// Has a GeoTIFF file say that its overviews are in some other file.
+pub fn name_overviews(path: &Path, other: &Path) {
+    let mut dataset = Dataset::open_ex(
+        path,
+        DatasetOptions {
+            open_flags: GdalOpenFlags::GDAL_OF_UPDATE,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let other = other.to_str().unwrap();
+    (dataset.set_metadata_item("OVERVIEW_FILE", other, "OVERVIEWS")).unwrap();
+    dataset.close().unwrap();
+}
+
 /// An entry in the description of a raster.
 pub fn description(path: &Path, key: &str) -> Option<String> {
     Dataset::open(path).unwrap().metadata_item(key, "")
