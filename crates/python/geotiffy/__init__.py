@@ -7,6 +7,9 @@
         heights = dsm.read()                       # a numpy array, with NaN where there is no data
         geotiffy.write("doubled.tif", heights * 2, like=dsm)
         dsm.contours("lines.shp", 5)               # its tools make files, or return numbers
+        with dsm.edit() as edit:                   # edits with undo
+            edit.fill(polygons="cars.geojson")
+            edit.save()
 
     geotiffy.calculate("A - B", ["dsm.tif", "dtm.tif"], "height.tif")
 

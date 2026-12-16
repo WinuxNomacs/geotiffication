@@ -1,10 +1,10 @@
 # geotiffy
 
 View, edit and analyse GeoTIFF files, and read PNG, JPEG, ERDAS Imagine and ASCII grid files, from one self-contained program: a native desktop app, a command line for
-automation, and an SDK for Rust and then Python, all on the same engine.
+automation, and an SDK for Rust and Python, all on the same engine.
 
 **Status: early development.** There are no downloads yet. So far it can describe, measure, check,
-convert, edit, merge, draw and calculate with rasters from the command line, and show several on a map. A Python package is in work. The design and the order of work are in
+convert, edit, merge, draw and calculate with rasters from the command line, and show several on a map. The same is there for Python. The design and the order of work are in
 [upcoming-changes.md](upcoming-changes.md).
 
 ```
@@ -119,9 +119,9 @@ read the services added in the window.
 
 ## From Python
 
-The package `geotiffy` brings the same engine to scripts, for Python 3.11 and later: it describes, reads, draws and writes files, and
-has the tools of the command line. Editing and projects follow. It is not on PyPI yet: after "Build it" below, `pip install ./crates/python` (or
-`uv pip install ./crates/python`) builds and installs it, along with numpy.
+The package `geotiffy` brings the same engine to scripts, for Python 3.11 and later: it describes, reads, writes, edits and draws files, and
+has the tools of the command line. It is not on PyPI yet: after "Build it" below, `pip install ./crates/python` (or
+`uv pip install ./crates/python`) builds and installs it, along with numpy. [The guide](docs/python.md) goes through all of it.
 
 ```python
 import geotiffy
@@ -144,10 +144,8 @@ Each tool makes a new file or returns numbers, with the options that the command
 ```python
 with geotiffy.open("surface.tif") as surface:
     surface.convert("small.tif", crs=4326, compression="zstd")
-    surface.fill("filled.tif", distance=50)
     surface.terrain("slope", "slope.tif")
     surface.contours("lines.geojson", 5)
-    surface.reclassify("classes.tif", [(None, 100, 1), (100, 200, 2), (200, None, 3)])
 
     print(surface.stats().mean)
     heap = [(391100, 5818900), (391200, 5818900), (391200, 5818800), (391100, 5818800)]
@@ -159,29 +157,20 @@ geotiffy.calculate("A - B", ["surface.tif", "ground.tif"], "difference.tif")
 geotiffy.merge(["west.tif", "east.tif"], "both.tif")
 ```
 
-The others are `colours`, `sieve`, `build_overviews`, `histogram`, `count_values`, `profile`, `volumes`, `validate` and `stack`.
-
-A file larger than the memory is read and written in parts:
+Edits can be undone, and the file stays as it is until they are saved. Projects are those of the window:
 
 ```python
-with geotiffy.open("surface.tif") as surface:
-    with geotiffy.create("feet.tif", dtype="float32", like=surface, units="ft") as feet:
-        for row in range(0, surface.height, 1024):
-            rows = min(1024, surface.height - row)
-            window = (0, row, surface.width, rows)
-            feet.write((surface.read(window=window) / 0.3048).astype("float32"), window=window)
-```
+with geotiffy.open("surface.tif") as surface, surface.edit() as edit:
+    edit.set(98.5, polygons="lake.geojson")              # a level lake
+    edit.fill(outline=heap, smooth=10)                   # the heap is gone, and the ground goes on
+    print(edit.view().stats().mean)                      # before anything is saved
+    edit.save(keep_old=True)
 
-- `read` applies the scale and offset of the file and gives NaN where there is no data. `raw=True` gives the numbers as they are
-  stored. More than 4 GiB at once is refused unless `limit` allows it.
-- A new file gets its name once all of its pixels were stored and checked. An error or Ctrl+C leaves nothing behind, and an existing
-  file is replaced only with `overwrite=True`.
-- What goes wrong is a `geotiffy.Error` that says why. A change of coordinate system that has no exact way gives a warning,
-  `geotiffy.InexactConversion`, with how far places can be off. `help(geotiffy)` describes everything, and editors know the types.
-- Numbers of the tools are also those that the file stands for, unless `raw=True`. Long work takes `progress`, a function that is
-  told how much is done, from 0 to 1; Ctrl+C, or an error in that function, stops the work.
-- It works beside rasterio in one script, takes coordinate systems from pyproj, and lets threads share a file. A process made by
-  `multiprocessing` opens its files itself.
+layers = [geotiffy.Layer("slope.tif", opacity=0.5), geotiffy.Layer("surface.tif")]
+project = geotiffy.Project(layers)
+project.save_picture("site.png", 2000)
+project.save("site.geotiffy")
+```
 
 ## Build it
 
