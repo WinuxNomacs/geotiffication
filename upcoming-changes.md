@@ -263,7 +263,13 @@ PyPI gets one wheel each for Windows, Linux and macOS.
 ### Parts
 
 **Where the work stands (2026-12-16):** parts 1 and 2 are done and merged (results of [part 1](#results-of-packaging-part-1) and
-[part 2](#results-of-packaging-part-2)). Part 3 is next.
+[part 2](#results-of-packaging-part-2)). Part 3 is in progress on the branch `phase-release-workflow`. Written, and not run yet:
+
+- `.github/workflows/release.yml`, with the tools it gets (`.github/get-tools.sh`).
+- `installer/test-installer.ps1`, which installs, upgrades and uninstalls on GitHub's machines only, and `installer/try-program.sh`.
+- `cargo xtask package --trial --as-version 0.0.1`, for the older installer that an upgrade starts from.
+
+It is on `main` already, since GitHub starts a workflow by hand only when it is there. Next: trial runs until all of it is green.
 
 Each part is a branch, merged when tested, with `README.md` and `upcoming-changes.md` kept current.
 

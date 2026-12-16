@@ -1,0 +1,275 @@
+# Builds, tests and packages geotiffy. A version tag also makes a draft of the release, which a person looks at and publishes.
+# Started by hand, it publishes nothing.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+
+env:
+  RUSTUP_TOOLCHAIN: "1.100.1"
+  SAMPLE: crates/core/tests/data/aukerman/dsm.tif
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: version
+        name: The tag has to be that of the version in Cargo.toml
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          echo "version $version"
+          test -n "$version"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME, and Cargo.toml says $version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  windows:
+    name: Windows
+    needs: version
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Get the tools
+        run: .github/get-tools.sh
+      - name: Get the sources of GDAL and PROJ
+        run: cargo xtask fetch
+      - name: Build
+        run: cargo build --release --locked
+      - name: Test
+        run: cargo nextest run --release --locked --workspace --no-fail-fast
+      - name: Package
+        run: |
+          cargo xtask package
+          cargo xtask package --trial --as-version 0.0.1
+      - name: Package for Python
+        run: uv build --wheel --out-dir dist crates/python
+      - name: Test the package for Python
+        run: |
+          uv sync --locked --no-install-project --project crates/python
+          uv pip install --python crates/python/.venv dist/*.whl
+          uv run --no-sync --project crates/python pytest crates/python
+      - name: Try the program
+        run: |
+          mkdir "$RUNNER_TEMP/new folder" && cd "$RUNNER_TEMP/new folder"
+          unzip -q "$GITHUB_WORKSPACE/dist/geotiffy-$VERSION-windows-x64.zip"
+          PATH="/usr/bin:/c/Windows/System32" sh "$GITHUB_WORKSPACE/installer/try-program.sh" \
+            "./geotiffy-$VERSION-windows-x64/geotiffy.exe" "$GITHUB_WORKSPACE/$SAMPLE" "$VERSION"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows
+          path: |
+            dist/geotiffy-*
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: older-installer
+          path: dist/trial-*.msi
+          if-no-files-found: error
+          retention-days: 3
+
+  linux:
+    name: Linux
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Make the container of the oldest supported system
+        run: docker build -t geotiffy-build:el9 docker/build-el9
+      - name: Build, test and package
+        run: |
+          mkdir dist third_party
+          docker run --rm -v "$PWD:/src:ro" -v "$PWD/dist:/src/dist" -v "$PWD/third_party:/src/third_party" \
+            -v geotiffy-cargo-el9:/cache geotiffy-build:el9 sh -euxc '
+              cargo xtask fetch
+              cargo build --release --locked
+              cargo nextest run --release --locked --workspace --no-fail-fast
+              cargo xtask package
+              uv build --wheel --out-dir dist crates/python
+              export UV_PROJECT_ENVIRONMENT=/cache/test-environment
+              uv sync --locked --no-install-project --project crates/python
+              uv pip install --python /cache/test-environment dist/*.whl
+              uv run --no-sync --project crates/python pytest crates/python
+            '
+      - name: Try the program on systems that have just been set up
+        run: |
+          tar -xzf "dist/geotiffy-$VERSION-linux-x64.tar.gz" -C "$RUNNER_TEMP"
+          for system in ubuntu:24.04 debian:12 almalinux:9; do
+            echo "== $system"
+            docker run --rm -v "$RUNNER_TEMP/geotiffy-$VERSION-linux-x64:/program:ro" -v "$PWD:/src:ro" "$system" \
+              sh /src/installer/try-program.sh /program/bin/geotiffy "/src/$SAMPLE" "$VERSION"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux
+          path: dist/geotiffy-*
+          if-no-files-found: error
+          retention-days: 14
+
+  macos:
+    name: macOS
+    needs: version
+    runs-on: macos-15
+    timeout-minutes: 150
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Get the tools
+        run: .github/get-tools.sh
+      - name: Get the sources of GDAL and PROJ
+        run: cargo xtask fetch
+      - name: Build
+        run: cargo build --release --locked
+      - name: Test
+        run: cargo nextest run --release --locked --workspace --no-fail-fast
+      - name: Package
+        run: cargo xtask package
+      - name: Package for Python
+        run: uv build --wheel --out-dir dist crates/python
+      - name: Test the package for Python
+        run: |
+          uv sync --locked --no-install-project --project crates/python
+          uv pip install --python crates/python/.venv dist/*.whl
+          uv run --no-sync --project crates/python pytest crates/python
+      - name: Try the program
+        run: |
+          mkdir "$RUNNER_TEMP/new folder" && cd "$RUNNER_TEMP/new folder"
+          tar -xzf "$GITHUB_WORKSPACE/dist/geotiffy-$VERSION-macos-arm64.tar.gz"
+          PATH=/usr/bin:/bin sh "$GITHUB_WORKSPACE/installer/try-program.sh" \
+            "./geotiffy-$VERSION-macos-arm64/geotiffy" "$GITHUB_WORKSPACE/$SAMPLE" "$VERSION"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos
+          path: dist/geotiffy-*
+          if-no-files-found: error
+          retention-days: 14
+
+  installer:
+    name: Installer for Windows
+    needs: [version, windows]
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: older-installer
+          path: dist
+      - name: Install, upgrade and uninstall
+        shell: pwsh
+        run: installer/test-installer.ps1 -Version "${env:VERSION}" -Out pictures
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: pictures-of-the-installer
+          path: pictures
+          retention-days: 7
+
+  together:
+    name: All files with their checksums
+    needs: [version, windows, linux, macos, installer]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: "{windows,linux,macos}"
+          merge-multiple: true
+          path: dist
+      - name: Are all of them there
+        run: |
+          cd dist && ls -l
+          for file in windows-x64.msi windows-x64.zip linux-x64.tar.gz macos-arm64.tar.gz; do
+            test -s "geotiffy-$VERSION-$file"
+          done
+          wheels=(geotiffy-"$VERSION"-*.whl) all=(*)
+          test "${#wheels[@]}" = 3
+          test "${#all[@]}" = 7
+      - run: cargo xtask checksums
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+  draft:
+    name: Draft of the release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: together
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write # makes the draft
+      id-token: write # says who signs the proof of origin
+      attestations: write # keeps the proof of origin
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: dist
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/*
+      - name: Make the draft
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "geotiffy ${GITHUB_REF_NAME#v}"
+        env:
+          GH_TOKEN: ${{ github.token }}
