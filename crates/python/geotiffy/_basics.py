@@ -12,7 +12,8 @@ import numpy as np
 
 Path: TypeAlias = "str | os.PathLike[str]"
 Progress: TypeAlias = Callable[[float], object]
-"""Called during long work with the part that is done, from 0 to 1. An error that it raises stops the work."""
+"""Called during long work with the part that is done, from 0 to 1. An error that it raises stops the work. It
+cannot use the raster that is being worked on."""
 
 DTYPES: dict[str, np.dtype[Any]] = {
     "Byte": np.dtype(np.uint8),
@@ -93,9 +94,16 @@ def to_bounds(bounds: Iterable[float]) -> Bounds:
     return area
 
 
+def to_range(ends: Iterable[float]) -> tuple[float, float]:
+    numbers = [float(end) for end in ends]
+    if len(numbers) != 2:
+        raise ValueError(f"a range is two numbers, and not {len(numbers)}")
+    return numbers[0], numbers[1]
+
+
 def to_path(path: Path) -> str:
-    """Whole, so that it still names the same file when the script goes to another folder."""
-    return os.path.abspath(os.fspath(path))
+    """As text. The engine makes it whole, so that it still names the same file when the script goes to another folder."""
+    return os.fspath(path)
 
 
 def to_kind(dtype: Any) -> str:

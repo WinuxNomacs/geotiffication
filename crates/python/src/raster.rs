@@ -63,7 +63,7 @@ impl Raster {
         })
     }
 
-    fn close(&self, py: Python) -> bool {
+    fn close(&self, py: Python) -> PyResult<()> {
         self.open.close(py)
     }
 

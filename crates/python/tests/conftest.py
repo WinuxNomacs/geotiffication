@@ -32,13 +32,13 @@ def hills(tmp_path, heights):
     return path
 
 
-def write_polygons(path, *features, epsg=32631):
-    """A GeoJSON file. Each feature has a name and its corners."""
+def write_polygons(path, *features, epsg=32631, column="name"):
+    """A GeoJSON file. Each feature has its corners, and a name in this column."""
     system = {"type": "name", "properties": {"name": f"urn:ogc:def:crs:EPSG::{epsg}"}}
     written = [
         {
             "type": "Feature",
-            "properties": {"name": feature["name"]},
+            "properties": {column: feature["name"]},
             "geometry": {"type": "Polygon", "coordinates": [[*feature["corners"], feature["corners"][0]]]},
         }
         for feature in features

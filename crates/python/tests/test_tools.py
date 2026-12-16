@@ -80,6 +80,29 @@ def test_pixels_change_their_size_by_the_chosen_rule(hills, heights, tmp_path):
             assert (chosen == blocks.transpose(0, 2, 1, 3)).any(axis=(2, 3)).all()
 
 
+def test_each_rule_for_new_pixels_is_the_one_that_was_named(tmp_path):
+    """Seen at an edge between two values, and on larger pixels of which three quarters have one value."""
+    edge = np.zeros((20, 20), "float32")
+    edge[:, 10:] = 100
+    place = {"crs": 32631, "bounds": (WEST, NORTH - 20, WEST + 20, NORTH)}
+    geotiffy.write(tmp_path / "edge.tif", edge, **place)
+    most = np.tile(np.array([[1, 5], [1, 1]], "uint8"), (10, 10))
+    geotiffy.write(tmp_path / "most.tif", most, **place)
+
+    def result(name, size, resampling):
+        geotiffy.open(tmp_path / name).convert(
+            tmp_path / "result.tif", pixel_size=size, resampling=resampling, overwrite=True
+        )
+        return geotiffy.open(tmp_path / "result.tif").read()
+
+    assert set(np.unique(result("edge.tif", 0.4, "nearest"))) == {0, 100}
+    smooth = result("edge.tif", 0.4, "bilinear")
+    assert len(np.unique(smooth)) > 2 and (smooth.min(), smooth.max()) == (0, 100)
+    assert result("edge.tif", 0.4, "cubic").max() > 101
+    assert (result("most.tif", 2, "most-common") == 1).all()
+    assert (result("most.tif", 2, "average") == 2).all()
+
+
 def test_another_coordinate_system_comes_with_a_warning_when_places_can_be_off(hills, tmp_path):
     raster = geotiffy.open(hills)
     with pytest.warns(geotiffy.InexactConversion, match="off by") as told:
@@ -91,6 +114,15 @@ def test_another_coordinate_system_comes_with_a_warning_when_places_can_be_off(h
         warnings.simplefilter("error")
         raster.convert(tmp_path / "degrees.tif", crs="EPSG:4326")
         raster.convert(tmp_path / "same.tif")
+        geotiffy.calculate("A", [hills], tmp_path / "also.tif")
+    for tool in [
+        lambda: raster.terrain("slope", tmp_path / "slope.tif", crs=25831),
+        lambda: geotiffy.merge([hills, hills], tmp_path / "merged.tif", crs=25831),
+        lambda: geotiffy.calculate("A", [hills], tmp_path / "more.tif", crs=25831),
+    ]:
+        with pytest.warns(geotiffy.InexactConversion, match="off by") as told:
+            tool()
+        assert told[0].filename == __file__
     place = (3.01, 44.995)
     near = geotiffy.open(tmp_path / "degrees.tif").at(*place).values[0]
     # Within a pixel, which is 0.75 m to the east and 1.75 m to the south.
@@ -102,8 +134,55 @@ def test_bands_are_chosen_and_put_in_order(tmp_path):
     geotiffy.write(tmp_path / "three.tif", pixels)
     geotiffy.open(tmp_path / "three.tif").convert(tmp_path / "two.tif", bands=[3, 1])
     assert np.array_equal(geotiffy.open(tmp_path / "two.tif").read(None), pixels[[2, 0]])
-    with pytest.raises(ValueError, match="no band 4"):
-        geotiffy.open(tmp_path / "three.tif").convert(tmp_path / "no.tif", bands=[4])
+    for bands, message in [([4], "no band 4"), ([], "no band is asked for")]:
+        with pytest.raises(ValueError, match=message):
+            geotiffy.open(tmp_path / "three.tif").convert(tmp_path / "no.tif", bands=bands)
+    geotiffy.write(tmp_path / "placed.tif", pixels, crs=32631, bounds=(500000, 4999960, 500050, 5000000))
+    sources = [tmp_path / "placed.tif"] * 2
+    geotiffy.merge(sources, tmp_path / "merged.tif", bands=[2])
+    assert np.array_equal(geotiffy.open(tmp_path / "merged.tif").read(None), pixels[[1]])
+    with pytest.raises(ValueError, match="no band is asked for"):
+        geotiffy.merge(sources, tmp_path / "no.tif", bands=[])
+
+
+def test_every_tool_takes_the_band_that_was_named(hills, heights, tmp_path):
+    """It gives the same as for a file that holds nothing else."""
+    other = np.where(np.isnan(heights), 7, np.round(heights[::-1] / 60))
+    other[100, 100:102] = 50
+    other[150, 200] = np.nan
+    raster = geotiffy.open(hills)
+    geotiffy.write(tmp_path / "both.tif", np.stack([heights, other]).astype("float32"), like=raster)
+    geotiffy.write(tmp_path / "alone.tif", other.astype("float32"), like=raster)
+    both, alone = geotiffy.open(tmp_path / "both.tif"), geotiffy.open(tmp_path / "alone.tif")
+    for name, tool in {
+        "reclassify": lambda it, path, band: it.reclassify(path, [(None, 4, 1)], band=band),
+        "sieve": lambda it, path, band: it.sieve(path, 3, band=band, dtype="uint8", fit="cut-off"),
+        "terrain": lambda it, path, band: it.terrain("roughness", path, band=band),
+        "fill": lambda it, path, band: it.fill(path, bands=[band]),
+    }.items():
+        if name == "sieve":
+            # It takes whole numbers alone.
+            whole = np.nan_to_num(np.stack([heights, other])).astype("int16")
+            geotiffy.write(tmp_path / "whole.tif", whole)
+            geotiffy.write(tmp_path / "one.tif", whole[1])
+            two, one = geotiffy.open(tmp_path / "whole.tif"), geotiffy.open(tmp_path / "one.tif")
+        else:
+            two, one = both, alone
+        tool(two, tmp_path / f"{name}2.tif", 2)
+        tool(one, tmp_path / f"{name}1.tif", 1)
+        found, expected = (geotiffy.open(tmp_path / f"{name}{number}.tif").read(None) for number in (2, 1))
+        assert np.array_equal(found, expected, equal_nan=True) and found.std() != 0, name
+    assert both.contours(tmp_path / "a.shp", 2, band=2) == alone.contours(tmp_path / "b.shp", 2)
+    assert both.stats(2) == alone.stats() != both.stats()
+    assert np.array_equal(both.histogram(9, 2).pixels, alone.histogram(9).pixels)
+    assert np.array_equal(both.count_values(2).values, alone.count_values().values)
+    line = [(WEST, NORTH), (WEST + 3000, NORTH - 1000)]
+    assert np.array_equal(both.profile(line, band=2).values, alone.profile(line).values, equal_nan=True)
+    assert both.volume(3, band=2) == alone.volume(3) != both.volume(3)
+    corners = [(WEST + 100, NORTH - 100), (WEST + 500, NORTH - 100), (WEST + 500, NORTH - 600)]
+    write_polygons(tmp_path / "corner.geojson", {"name": "one", "corners": corners})
+    places = tmp_path / "corner.geojson"
+    assert both.volumes(places, 3, band=2) == alone.volumes(places, 3) != both.volumes(places, 3)
 
 
 def test_numbers_become_another_kind_as_was_said(hills, heights, tmp_path):
@@ -120,10 +199,15 @@ def test_numbers_become_another_kind_as_was_said(hills, heights, tmp_path):
     stretched = geotiffy.open(tmp_path / "stretched.tif").read()
     assert np.abs(stretched[data] - np.clip(heights, 100, 400)[data]).max() < 0.01
     assert np.isnan(stretched[~data]).all()
+    raster.convert(tmp_path / "all.tif", dtype="uint16", fit="stretch")
+    assert np.abs(geotiffy.open(tmp_path / "all.tif").read() - heights)[data].max() < 0.01
 
 
 def test_every_way_to_store_reaches_the_file(hills, heights, tmp_path):
     raster = geotiffy.open(hills)
+    for compression, name in [("none", None), ("deflate", "DEFLATE"), ("zstd", "ZSTD")]:
+        raster.convert(tmp_path / f"{compression}.tif", compression=compression)
+        assert geotiffy.open(tmp_path / f"{compression}.tif").compression == name
     raster.convert(tmp_path / "strips.tif", compression="lzw", layout="strips")
     strips = geotiffy.open(tmp_path / "strips.tif")
     assert (strips.compression, strips.bands[0].block_size[0]) == ("LZW", 300)
@@ -136,7 +220,12 @@ def test_every_way_to_store_reaches_the_file(hills, heights, tmp_path):
         options = {"compression": "jpeg", "quality": quality}
         geotiffy.open(tmp_path / "photo.tif").convert(tmp_path / f"{quality}.tif", **options)
     assert (tmp_path / "20.tif").stat().st_size * 2 < (tmp_path / "95.tif").stat().st_size
+    geotiffy.open(tmp_path / "photo.tif").convert(tmp_path / "usual.tif", compression="jpeg")
+    geotiffy.open(tmp_path / "photo.tif").convert(tmp_path / "90.tif", compression="jpeg", quality=90)
+    assert same(tmp_path / "usual.tif", geotiffy.open(tmp_path / "90.tif").read())
     raster.convert(tmp_path / "cog.tif", layout="cog")
+    # What such a file says about itself at its start.
+    assert b"LAYOUT=IFDS_BEFORE_DATA" in (tmp_path / "cog.tif").read_bytes()[:200]
     with pytest.raises(geotiffy.Error, match="exists already"):
         raster.convert(tmp_path / "cog.tif")
     raster.convert(tmp_path / "cog.tif", overwrite=True)
@@ -230,6 +319,9 @@ def test_values_become_others_by_a_table(hills, heights, tmp_path):
     assert geotiffy.open(tmp_path / "rows.tif").bands[0].dtype == np.float32
     raster.reclassify(tmp_path / "small.tif", rows, others="nodata")
     assert same(tmp_path / "small.tif", expected)
+    table = np.array([(-np.inf, 100, 1), (100, 300, 2), (300, np.inf, np.nan)])
+    raster.reclassify(tmp_path / "array.tif", table, others="nodata")
+    assert same(tmp_path / "array.tif", expected)
     assert geotiffy.open(tmp_path / "small.tif").bands[0].dtype == np.uint8
     (tmp_path / "table.csv").write_text("from,to,new\n,100,1\n100,300,2\n300,,nodata\n")
     raster.reclassify(tmp_path / "table.tif", tmp_path / "table.csv")
@@ -329,6 +421,8 @@ def test_contours_lie_at_the_heights_that_were_asked_for(hills, tmp_path):
         raster.contours(tmp_path / "metres.dxf", 100)
     with pytest.warns(UserWarning, match="in degrees"):
         raster.contours(tmp_path / "degrees.dxf", 100, crs=4326)
+    with pytest.warns(geotiffy.InexactConversion, match="off by"):
+        raster.contours(tmp_path / "etrs.geojson", 100, crs=25831)
     for options in [{}, {"interval": 5, "at": [5]}]:
         with pytest.raises(ValueError, match="either an interval"):
             raster.contours(tmp_path / "no.dxf", **options)
@@ -364,6 +458,7 @@ def test_options_that_make_no_sense_are_refused(hills, tmp_path):
         ({"area_crs": 4326}, ValueError, "there is none"),
         ({"range": (0, 1)}, ValueError, "stretch"),
         ({"fit": "stretch", "dtype": "uint8", "range": (1, 0)}, ValueError, "lower one"),
+        ({"fit": "stretch", "dtype": "uint8", "range": (1, 2, 3)}, ValueError, "two numbers, and not 3"),
         ({"fit": "squeeze"}, ValueError, "choose refuse, cut-off or stretch"),
         ({"resampling": "magic"}, ValueError, "choose nearest"),
         ({"quality": 50}, ValueError, "jpeg"),
@@ -441,6 +536,15 @@ def test_every_tool_tells_its_progress_and_can_be_stopped(hills, classes, tmp_pa
         for file in names(tmp_path):
             if file not in before:
                 (tmp_path / file).unlink()
+
+
+def test_a_function_for_the_progress_cannot_use_the_raster_itself(hills):
+    """It would wait for the work that waits for it."""
+    raster, other = geotiffy.open(hills), geotiffy.open(hills)
+    for use in [raster.stats, raster.close]:
+        with pytest.raises(geotiffy.Error, match="is being worked on"):
+            raster.stats(progress=lambda _, use=use: use())
+    assert raster.stats(progress=lambda _: other.stats()) == raster.stats()
 
 
 def test_a_result_never_replaces_its_source(hills, tmp_path):

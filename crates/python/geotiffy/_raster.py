@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import operator
 import os
 import warnings
@@ -23,6 +24,7 @@ from ._basics import (
     tell,
     to_bounds,
     to_path,
+    to_range,
     to_size,
     to_window,
 )
@@ -32,7 +34,12 @@ from ._results import Check, Contours, Damage, Histogram, Profile, Stats, ValueC
 
 Terrain: TypeAlias = Literal["slope", "aspect", "hillshade", "ruggedness", "roughness", "position"]
 Base: TypeAlias = Literal["plane", "lowest", "mean"]
-Rows: TypeAlias = Mapping[float, float | None] | Iterable[tuple[float | None, float | None, float | None]]
+Rows: TypeAlias = (
+    Mapping[float, float | None]
+    | Mapping[int, float | None]
+    | Iterable[tuple[float | None, float | None, float | None]]
+    | npt.NDArray[Any]
+)
 """Old values and their new ones: as in {1: 10, 2: None}, or as rows of a lower limit, an upper limit and a new value."""
 
 
@@ -442,7 +449,7 @@ class Raster:
         range: the lowest and the highest value to count. Without it, those of the band, which takes reading it twice.
         raw: as for `stats`.
         """
-        ends = None if range is None else (float(range[0]), float(range[1]))
+        ends = None if range is None else to_range(range)
         found = _engine.histogram(self._engine, self._one(band), to_count(steps), ends, raw, progress)
         if found is None:
             return None
@@ -665,17 +672,17 @@ def to_corners(corners: Iterable[tuple[float, float]], least: int) -> list[tuple
 
 
 def to_rows(rows: Rows) -> list[tuple[float | None, float | None, float | None]]:
-    def number(value: float | None) -> float | None:
-        return None if value is None or value != value else float(value)
+    def number(value: float | None, none: float = math.nan) -> float | None:
+        return None if value is None or value != value or value == none else float(value)
 
     if isinstance(rows, Mapping):
         if any(old is None or old != old for old in rows):
             raise ValueError("an old value is a number")
         return [(number(old), number(old), number(new)) for old, new in rows.items()]
     triples = [*rows]
-    if any(not isinstance(row, Sequence) or len(row) != 3 for row in triples):
+    if any(not isinstance(row, (Sequence, np.ndarray)) or len(row) != 3 for row in triples):
         raise ValueError("a row has a lower limit, an upper limit and a new value")
-    return [(number(low), number(high), number(new)) for low, high, new in triples]
+    return [(number(low, -math.inf), number(high, math.inf), number(new)) for low, high, new in triples]
 
 
 def to_base(

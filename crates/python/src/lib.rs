@@ -9,6 +9,9 @@ mod options;
 mod raster;
 mod writing;
 
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::thread::ThreadId;
+
 use pyo3::create_exception;
 use pyo3::exceptions::PyException;
 use pyo3::prelude::*;
@@ -28,14 +31,30 @@ fn failed(error: geotiffy_core::Error) -> PyErr {
 pub struct Open<T> {
     /// The process that opened it.
     process: u32,
-    inner: std::sync::Mutex<Option<T>>,
+    inner: Mutex<Option<T>>,
+    /// Whose turn it is.
+    user: Mutex<Option<ThreadId>>,
+}
+
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Ends the turn, also when the work panics.
+struct Turn<'a>(&'a Mutex<Option<ThreadId>>);
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        *locked(self.0) = None;
+    }
 }
 
 impl<T: Send> Open<T> {
     fn new(inner: T) -> Self {
         Open {
             process: std::process::id(),
-            inner: std::sync::Mutex::new(Some(inner)),
+            inner: Mutex::new(Some(inner)),
+            user: Mutex::new(None),
         }
     }
 
@@ -48,9 +67,15 @@ impl<T: Send> Open<T> {
         self.reach(py, Option::take)
     }
 
-    /// Returns whether it was open.
-    fn close(&self, py: Python) -> bool {
-        self.take(py).is_ok()
+    /// Does nothing when it is closed already, and to what belongs to another process.
+    fn close(&self, py: Python) -> PyResult<()> {
+        if self.process == std::process::id() {
+            self.reach(py, |inner| {
+                *inner = None;
+                Some(())
+            })?;
+        }
+        Ok(())
     }
 
     fn reach<R: Send>(
@@ -64,9 +89,17 @@ impl<T: Send> Open<T> {
                 "the file was opened before this process was forked: open it again in this one",
             ));
         }
+        let this = std::thread::current().id();
+        if *locked(&self.user) == Some(this) {
+            return Err(Error::new_err(
+                "the file is being worked on: the function that is told about the progress cannot use it",
+            ));
+        }
         // Waiting for a turn while holding on to Python would stop the thread that has it.
         py.detach(|| {
-            let mut inner = (self.inner.lock()).unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut inner = locked(&self.inner);
+            *locked(&self.user) = Some(this);
+            let _turn = Turn(&self.user);
             work(&mut inner)
         })
         .ok_or_else(|| Error::new_err("the file is closed"))
@@ -78,7 +111,7 @@ impl<T> Drop for Open<T> {
     /// unfinished files that the first one is still writing. So it is left alone, and goes with the forked process.
     fn drop(&mut self) {
         if self.process != std::process::id() {
-            let inner = (self.inner.get_mut()).unwrap_or_else(std::sync::PoisonError::into_inner);
+            let inner = (self.inner.get_mut()).unwrap_or_else(PoisonError::into_inner);
             std::mem::forget(inner.take());
         }
     }

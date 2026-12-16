@@ -4,7 +4,7 @@ from typing import Any, Literal, TypeAlias, TypedDict
 
 import numpy.typing as npt
 
-from ._basics import Path, Progress, to_bounds, to_kind, to_path
+from ._basics import Path, Progress, to_bounds, to_kind, to_path, to_range
 from ._crs import AnyCrs, definition
 
 Compression: TypeAlias = Literal["none", "lzw", "deflate", "zstd", "jpeg", "lerc"]
@@ -110,7 +110,7 @@ def wanted(
         "bands": bands or [],
         "kind": None if dtype is None else to_kind(dtype),
         "fit": fit,
-        "range": None if values is None else tuple(float(value) for value in values),
+        "range": None if values is None else to_range(values),
         **storing(
             given.get("compression", "deflate"),
             given.get("quality"),

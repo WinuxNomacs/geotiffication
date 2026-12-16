@@ -91,7 +91,7 @@ impl NewRaster {
     }
 
     /// Nothing stays of it.
-    fn give_up(&self, py: Python) -> bool {
+    fn give_up(&self, py: Python) -> PyResult<()> {
         self.open.close(py)
     }
 }

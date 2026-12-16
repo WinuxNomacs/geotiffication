@@ -155,6 +155,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_negative_scale_turns_the_lowest_into_the_highest_and_a_senseless_one_changes_nothing() {
+        let stored = || Statistics {
+            pixels: 5,
+            pixels_with_data: 4,
+            values: Some(Values {
+                lowest: 1.0,
+                highest: 5.0,
+                mean: 2.0,
+                standard_deviation: 1.5,
+            }),
+        };
+        let numbers = |found: Statistics| {
+            let values = found.values.unwrap();
+            let Values {
+                lowest,
+                highest,
+                mean,
+                standard_deviation,
+            } = values;
+            [lowest, highest, mean, standard_deviation]
+        };
+        assert_eq!(
+            numbers(stored().converted((-2.0, 10.0))),
+            [0.0, 8.0, 6.0, 3.0]
+        );
+        for senseless in [(0.0, 1.0), (f64::NAN, 1.0), (1.0, f64::INFINITY)] {
+            assert_eq!(numbers(stored().converted(senseless)), [1.0, 5.0, 2.0, 1.5]);
+        }
+    }
+
+    #[test]
     fn the_mean_and_spread_stay_exact_far_from_zero() {
         let mut sum = Sum::default();
         for step in 0..1_000_000 {

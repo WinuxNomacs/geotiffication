@@ -57,6 +57,7 @@ def test_bands_without_data_have_no_statistics(tmp_path):
 def test_histograms_are_those_of_numpy(hills, heights, scaled):
     raster = geotiffy.open(hills)
     values = heights[~np.isnan(heights)].astype("f8")
+    assert len(raster.histogram().pixels) == 256
     for steps, limits in [(256, None), (7, None), (10, (100, 200))]:
         pixels, edges = np.histogram(values, steps, limits)
         found = raster.histogram(steps, range=limits)
@@ -71,6 +72,8 @@ def test_histograms_are_those_of_numpy(hills, heights, scaled):
         assert np.array_equal(found.pixels, pixels) and np.allclose(found.edges, edges)
     with pytest.raises(ValueError, match="lower one"):
         raster.histogram(range=(2, 1))
+    with pytest.raises(ValueError, match="two numbers, and not 3"):
+        raster.histogram(range=(1, 2, 3))
     with pytest.raises(geotiffy.Error, match="65536"):
         raster.histogram(70_000)
 
@@ -107,6 +110,10 @@ def test_a_profile_has_the_values_along_its_line(hills, heights):
     place = len(degrees.xs) // 2
     expected = raster.at(degrees.xs[place], degrees.ys[place], crs=4326)
     assert degrees.values[place] == expected.values[0] and degrees.ys[place] == 44.995
+    # Along a parallel of the ellipsoid, which is hardly longer than the shortest way.
+    latitude = math.radians(44.995)
+    radius = 6378137 * math.cos(latitude) / math.sqrt(1 - 0.00669438 * math.sin(latitude) ** 2)
+    assert degrees.distances[-1] == pytest.approx(math.radians(0.019) * radius, rel=1e-6)
     for line in [[], [(1, 2)], [(1, 2), (3, math.nan)], [(1, 2, 3), (1, 2, 3)]]:
         with pytest.raises(ValueError):
             raster.profile(line)
@@ -178,7 +185,7 @@ def test_volumes_are_those_of_a_box(tmp_path):
     for base in ["plane", "lowest", "mean"]:
         found = raster.volume(base=base, outline=outline)
         assert (found.above, found.below) == (box, pytest.approx(0, abs=1e-6)), base
-        assert found.outline_with_data == 1 and found.area == box
+        assert found.outline_with_data == 1 and found.area == box and found.name is None
     degrees = [(2.9999, 45.0005), (3.0002, 45.0005), (3.0002, 44.9), (2.9999, 44.9)]
     assert raster.volume(50, outline=degrees, outline_crs=4326).area_without_data > 0
 
@@ -188,6 +195,20 @@ def test_volumes_are_those_of_a_box(tmp_path):
     heap, hole = raster.volumes(tmp_path / "places.geojson", base="mean", name="name")
     assert (heap.name, heap.above, hole.name, hole.below) == ("heap", box, "pit", pit)
     assert [it.name for it in raster.volumes(tmp_path / "places.geojson", 50)] == ["1", "2"]
+
+
+def test_each_base_follows_from_the_outline_in_its_own_way(hills, heights):
+    """On an even slope the tilted plane is the ground itself, and as much lies above the mean as is missing below it."""
+    raster = geotiffy.open(hills)
+    outline = box(100, 60, 200, 160)
+    plane, lowest, mean = (raster.volume(base=base, outline=outline) for base in ("plane", "lowest", "mean"))
+    inside = heights[60:160, 100:200]
+    ground = 10_000 * 50 * GROUND
+    assert plane.above + plane.below < ground * 0.01 and plane.base[1] > plane.base[0] + 200
+    assert lowest.base[0] == lowest.base[1] == pytest.approx(inside.min(), abs=3)
+    assert lowest.above == pytest.approx((inside.mean() - lowest.base[0]) * ground, rel=1e-3)
+    assert mean.base[0] == pytest.approx(inside.mean(), abs=3)
+    assert mean.above == pytest.approx(mean.below, rel=0.1) and mean.above > ground * 10
 
 
 def test_bases_that_make_no_sense_are_refused(hills):
