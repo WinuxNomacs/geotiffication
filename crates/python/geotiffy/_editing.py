@@ -84,7 +84,7 @@ class Editing:
         self._raster = raster
         self._engine = _engine.Editing(raster._engine)
         self._views: weakref.WeakSet[Raster] = weakref.WeakSet()
-        # Whether what was changed last has been written somewhere.
+        # Whether `save_as` has written what was changed last.
         self._is_kept = False
         # Also at the end of the script, so that no temporary files stay.
         self._finish = weakref.finalize(self, give_up, self._engine, self._views)
@@ -236,7 +236,6 @@ class Editing:
             view.close()
         old = self._engine.finish_save(copy, self._raster._engine, bool(keep_old))
         self._raster._refresh()
-        self._is_kept = True
         if is_lossy:
             message = "the file is a JPEG inside, so a little detail is lost where pixels changed"
             warnings.warn(message, LossySave, stacklevel=2)

@@ -177,7 +177,8 @@ def test_steps_are_undone_and_redone(hills, heights, tmp_path):
         assert edit.can_redo and edit.redo() and edit.view().read()[0, 0] == 2
         # Also after saving.
         edit.save()
-        assert raster.read()[0, 0] == 2 and not edit.has_unsaved and edit.save() is None
+        assert raster.read()[0, 0] == 2 and edit.can_undo and not edit.has_unsaved
+        assert edit.save(keep_old=True) is None and names(tmp_path) == ["hills.tif"]
         assert edit.undo() and edit.undo() and edit.has_unsaved
         edit.save()
         assert same(raster.read(), heights)
@@ -357,10 +358,10 @@ def test_leaving_unsaved_edits_is_told(hills, heights, tmp_path):
             with raster.edit() as edit:
                 for step in work:
                     step(edit)
-            # It can be closed again, and cannot be used any more.
-            edit.close()
             with pytest.raises(geotiffy.Error, match="closed"):
                 edit.undo()
+            # It can be closed again.
+            edit.close()
         assert all(it.category is geotiffy.UnsavedEdits and it.filename == __file__ for it in told)
         return len(told)
 
@@ -389,19 +390,24 @@ def test_leaving_unsaved_edits_is_told(hills, heights, tmp_path):
     assert leaves(change, geotiffy.Editing.save) == 0
 
 
-def test_saving_tells_what_a_file_loses(tmp_path):
+@pytest.mark.parametrize(
+    "compression, layout, lost",
+    [
+        ("jpeg", "tiles", ["the file is a JPEG inside"]),
+        # It is written anew, and stays so.
+        ("deflate", "cog", []),
+        ("jpeg", "cog", ["the file is a JPEG inside", "the file is not cloud-optimized"]),
+    ],
+)
+def test_saving_tells_what_a_file_loses(tmp_path, recwarn, compression, layout, lost):
     photo = np.random.default_rng(1).integers(0, 255, (3, 600, 600), "uint8")
     path = tmp_path / "photo.tif"
-    geotiffy.write(path, photo, compression="jpeg", layout="cog")
+    geotiffy.write(path, photo, compression=compression, layout=layout)
     with geotiffy.open(path).edit() as edit:
         edit.set((255, 0, 0), area=(10, -40, 30, -20))
-        with pytest.warns(geotiffy.LossySave) as told:
-            edit.save()
-    assert [str(it.message)[:34] for it in told] == [
-        "the file is a JPEG inside, so a li",
-        "the file is not cloud-optimized an",
-    ]
-    assert all(it.filename == __file__ for it in told)
+        edit.save()
+    assert all(str(it.message).startswith(what) for it, what in zip(recwarn, lost, strict=True))
+    assert all((it.category, it.filename) == (geotiffy.LossySave, __file__) for it in recwarn)
 
 
 def test_other_kinds_of_file_are_saved_as_new_ones(tmp_path):
@@ -468,7 +474,7 @@ assert len(os.listdir(sys.argv[2])) == 1
     for ending in endings:
         environment = {**os.environ, "TMP": str(folder), "TEMP": str(folder), "TMPDIR": str(folder)}
         command = [sys.executable, "-c", script + ending, str(hills), str(folder)]
-        done = subprocess.run(command, env=environment, capture_output=True, text=True, timeout=60)
+        done = subprocess.run(command, cwd=tmp_path, env=environment, capture_output=True, text=True, timeout=60)
         assert done.returncode == 0, ending + done.stderr
         assert names(folder) == [], ending
 

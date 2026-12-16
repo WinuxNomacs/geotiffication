@@ -178,7 +178,7 @@ fn a_service_that_takes_too_long_is_given_up() {
 #[test]
 fn getting_tiles_can_be_stopped_while_a_service_does_not_answer() {
     let server =
-        TileServer::start(|_| Reply::new(200, tile_png(3, 4, 5)).after(Duration::from_secs(5)));
+        TileServer::start(|_| Reply::new(200, tile_png(3, 4, 5)).after(Duration::from_secs(1)));
     let tiles: Vec<TileNumber> = (0..8).map(|x| TileNumber { x, ..TILE }).collect();
     let web = Web::with_timeout(None, Duration::from_secs(5));
     let start = Instant::now();
@@ -189,7 +189,9 @@ fn getting_tiles_can_be_stopped_while_a_service_does_not_answer() {
         false => ControlFlow::Break(()),
     });
     assert!(stopped.unwrap_err().is_cancelled());
-    assert!(start.elapsed() < Duration::from_secs(3));
+    assert!(start.elapsed() < Duration::from_millis(900));
+    // The two that were under way end, and no other begins.
+    thread::sleep(Duration::from_millis(1500));
     assert_eq!(server.requests().len(), 2);
 }
 

@@ -130,6 +130,8 @@ def test_a_basemap_is_drawn_under_a_raster(tiles, island, tmp_path):
         edit.close()
     turned = raster.picture((50, 50), area=(2.82, 45.0, 2.83, 45.01), crs=4326, basemap=basemap)
     assert (turned[..., 3] == 255).all()
+    level = int(turned[25, 25, 0]) // 10
+    assert level > 10 and turned[25, 25, 1] == int((2.82505 + 180) / 360 * 2**level) % 256
 
 
 def test_a_picture_without_all_its_tiles_is_told(tiles, island, hills, tmp_path):
@@ -152,12 +154,17 @@ def test_waiting_for_tiles_ends_with_an_interruption(tiles, island):
     """As Ctrl+C does. A server that does not answer must not hold a script."""
     tiles.delay = 3
     raster = geotiffy.open(island)
-    timer = threading.Timer(0.5, signal.raise_signal, [signal.SIGINT])
-    start = time.monotonic()
-    with pytest.raises(KeyboardInterrupt):
-        timer.start()
-        raster.picture((256, 256), area=tile_area(12, 2000, 1300), basemap=service(tiles))
-    assert time.monotonic() - start < 2
+    layers, area = [geotiffy.Layer(basemap=service(tiles))], tile_area(12, 2000, 1300)
+    for draw in [
+        lambda: raster.picture((256, 256), area=area, basemap=service(tiles)),
+        geotiffy.Project(layers, crs=3857, view=area).picture,
+    ]:
+        timer = threading.Timer(0.5, signal.raise_signal, [signal.SIGINT])
+        start = time.monotonic()
+        with pytest.raises(KeyboardInterrupt):
+            timer.start()
+            draw()
+        assert time.monotonic() - start < 2
     assert raster.read().shape == (128, 128)
 
 
@@ -213,6 +220,10 @@ def test_a_project_shows_its_layers_over_each_other(tiles, island, tmp_path):
     assert np.array_equal(project.picture((256, 256)), expected)
     project.save_picture(tmp_path / "map.png", (256, 256))
     assert np.array_equal(geotiffy.open(tmp_path / "map.png").picture((256, 256)), expected)
+    with pytest.raises(geotiffy.Error, match="exists already"):
+        project.save_picture(tmp_path / "map.png")
+    project.save_picture(tmp_path / "map.png", 60, overwrite=True)
+    assert geotiffy.open(tmp_path / "map.png").width == 60
     # The longer side, and no finer than the finest layer: the view is twice as wide as the island, with its 128 pixels.
     assert project.picture(100).shape == (100, 100, 4) and project.picture(9000).shape == (256, 256, 4)
 
@@ -246,7 +257,9 @@ def test_a_project_is_saved_and_opened_again(tiles, hills, island, tmp_path, mon
     assert [layer.get("file") for layer in json.loads(text)["layers"]] == ["hills.tif", "island.tif", None, None]
 
     # From another folder too.
+    expected = geotiffy.Project([layers[1]]).picture(50)
     monkeypatch.chdir(tmp_path.parent)
+    assert np.array_equal(geotiffy.Project([layers[1]]).picture(50), expected)
     opened = geotiffy.open_project(tmp_path / "site.geotiffy")
     assert opened.crs.epsg == 3857 and opened.view == pytest.approx(project.view)
     found = [(layer.name, layer.visible, layer.opacity, layer.file) for layer in opened.layers]
@@ -337,4 +350,6 @@ def test_mistakes_in_a_project_are_refused(tiles, hills, tmp_path):
     for source in [hills, style]:
         with pytest.raises(geotiffy.Error, match="the file being read"):
             project.save_picture(source, overwrite=True)
+        with pytest.raises(geotiffy.Error, match="the file being read"):
+            geotiffy.open(hills).save_picture(source, style=style, overwrite=True)
     assert names(tmp_path) == ["hills.tif", "style.json"]
