@@ -8,7 +8,7 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Up next, up to the first release**
 
-1. Python SDK ([in work](#up-next-python-sdk): parts 1 to 3, the trial, files and pixels, and the tools, are done; part 4, editing and projects, is next)
+1. Python SDK ([in work](#up-next-python-sdk): parts 1 to 3, the trial, files and pixels, and the tools, are done; part 4, editing, projects and documentation, is in work)
 2. Packaging and first release (Windows, Linux)
 
 **Later**
@@ -349,6 +349,40 @@ with dsm.edit() as edit:
 - **The tests run on** Python 3.11, 3.12 and 3.14 on Linux, and 3.14 on Windows, where they take 34 s.
 - **An idea for later:** a change of coordinate system between two datums takes 0.8 s for a tiny file, half of it to say how far places can be off. It looks up
   the ways from one to the other twice, as the command does.
+
+### Part 4: design and progress
+
+On the branch `phase-python-editing`. Design, made from what the command `edit`, the panel "Edit" and projects do:
+
+```python
+with dsm.edit() as edit:
+    edit.set(312.5, polygons="lake.geojson")             # None takes the data away
+    edit.fill(outline=[(0, 0), (9, 0), (9, 9)], smooth=10)
+    edit.undo()
+    print(edit.view().stats())                           # every tool works on the unsaved edits
+    edit.save()                                          # or edit.save_as("fixed.tif")
+
+project = geotiffy.open_project("site.geotiffy")         # or geotiffy.Project([geotiffy.Layer("dsm.tif", opacity=0.5)])
+project.layers.append(geotiffy.Layer(basemap="openstreetmap"))
+project.save_picture("site.png", 2000)
+```
+
+- **Which pixels:** one of `polygons`, `area`, `outline` (corners from the script), `line` with a `radius` (the brush), `pixel` or `everywhere=True`, with
+  `crs` for their coordinates. To forget them is an error, not a change to everything.
+- **What they get:** `set`, `fill`, `add`, `multiply`, `smooth`. `describe` changes what the file says about itself, with the names that `create` has.
+- **`view()`** gives a `Raster` that shows the unsaved edits. It stays as it is when more edits follow, and ends when they are saved or given up.
+- **Leaving `with` without saving** gives the edits up, with a warning, `UnsavedEdits`.
+- **Styles** are dictionaries with what a style file holds, so that a script can read, change and pass them on.
+- **Basemaps:** `picture` and `save_picture` take `basemap=`. Nothing is downloaded without it, or a layer that the script or a project shows. A service
+  that only a project names is left out, as in the command, until the script itself gives it.
+
+Steps:
+
+- [ ] Engine: styles as text, a picture of an exact size, the metadata helper shared with the command
+- [ ] Editing in Python, with tests
+- [ ] Projects, styles and basemaps in Python, with tests
+- [ ] `docs/python.md`, with examples that a test runs, and the README
+- [ ] Deliberate mistakes, all systems, merge
 
 ### What can go wrong (each gets a test that makes it happen)
 
