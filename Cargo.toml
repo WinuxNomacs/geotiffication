@@ -21,6 +21,7 @@ egui_kittest = { version = "=0.38.0", features = ["wgpu"] }
 windows-sys = { version = "=0.61.2", features = [
     "Win32_Foundation",
     "Win32_System_Console",
+    "Win32_System_Shutdown",
     "Win32_System_Threading",
     "Win32_UI_WindowsAndMessaging",
 ] }

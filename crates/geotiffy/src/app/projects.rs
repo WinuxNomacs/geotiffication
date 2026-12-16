@@ -2,10 +2,12 @@
 //! changed since.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use eframe::egui::{self, Id, Ui, ViewportCommand};
 use geotiffy_core::{
-    BasemapLayer, LayerContent, LayerData, LayerId, MissingLayer, PROJECT_ENDING, Project,
+    BasemapLayer, Layer, LayerContent, LayerData, LayerId, MissingLayer, PROJECT_ENDING, Project,
     ProjectLayer, Style,
 };
 
@@ -26,8 +28,8 @@ pub struct Next {
 /// The project that the map was opened from or saved as.
 pub struct Current {
     pub file: PathBuf,
-    /// As it was saved, or as it was once its layers had opened. `None` while they open.
-    pub saved: Option<Project>,
+    /// As it was saved, or as its file says, with the styles that the layers really opened in.
+    pub saved: Project,
 }
 
 /// A layer of a project that waits to be opened.
@@ -37,6 +39,8 @@ pub struct Queued {
     pub left_out: Option<String>,
     /// The layer whose place it takes: one whose file was missing.
     pub replaces: Option<LayerId>,
+    /// Its place in the project that is being opened, from the top.
+    pub place: Option<usize>,
 }
 
 /// What saving a project ends in: the file and what was saved, or `None` when no file was chosen.
@@ -44,6 +48,10 @@ type Saved = Result<Option<(PathBuf, Project)>, String>;
 
 pub struct Saving {
     pub job: Job<Saved>,
+    /// The user has chosen a file, and it is being written.
+    pub is_writing: Arc<AtomicBool>,
+    /// The map that is saved. Another one may have taken its place since.
+    pub map_number: u64,
     /// What to do once it is saved.
     pub then: Option<Leaving>,
 }
@@ -88,15 +96,15 @@ impl App {
                 Some(Some(Ok(Some((file, project))))) => {
                     self.messages.push(self.saved_text(&file));
                     self.opened(&file);
-                    self.set_project(
-                        Some(Current {
-                            file,
-                            saved: Some(project),
-                        }),
-                        context,
-                    );
-                    if let Some(leaving) = saving.then {
-                        self.leave_at_once(leaving, context);
+                    let is_same = saving.map_number == self.map_number;
+                    if is_same {
+                        let saved = project;
+                        self.set_project(Some(Current { file, saved }), context);
+                    }
+                    match saving.then {
+                        Some(leaving) if is_same => self.leave_at_once(leaving, context),
+                        Some(leaving) => self.leave(leaving, context),
+                        None => {}
                     }
                 }
                 Some(Some(Ok(None))) => {}
@@ -106,20 +114,30 @@ impl App {
                 }
             }
         }
-        // What the project holds once its layers have opened, with their ranges found, is what changes are measured from.
-        let is_settled = self.project_layers.is_empty()
-            && self.opening.is_none()
-            && self.finding.is_none()
-            && self.to_find.is_empty();
-        if is_settled
-            && let Some(current) = &self.project
-            && current.saved.is_none()
-        {
-            let project = self.current_project();
-            if let Some(current) = &mut self.project {
-                current.saved = Some(project);
-            }
+    }
+
+    /// A project that nobody is asked about any more, since the user has changed their mind or something could not be saved,
+    /// would keep every other file from being opened.
+    pub(super) fn give_up_unwanted_project(&mut self) {
+        let is_asking = self
+            .next_project
+            .as_ref()
+            .is_some_and(|next| next.is_asking);
+        let saving = self.saving_project.as_ref().and_then(|saving| saving.then);
+        let pending = [
+            self.question,
+            self.project_question,
+            self.after_saving,
+            saving,
+        ];
+        if !is_asking && !pending.contains(&Some(Leaving::OpenProject)) {
+            self.next_project = None;
         }
+    }
+
+    /// Whether layers of a project are still to come.
+    pub(super) fn is_opening_project(&self) -> bool {
+        self.opening_layer.is_some() || !self.project_layers.is_empty()
     }
 
     /// Opens the next layer of a project: the one at the bottom first, since each new layer goes on top.
@@ -169,6 +187,16 @@ impl App {
                 self.map.move_to(id, place);
             }
             self.map.remove(missing);
+        }
+        // Its style may have been replaced, which is no change by the user.
+        let content = self.map.layer(id).and_then(content);
+        if let (Some(place), Some(content), Some(current)) =
+            (queued.place, content, &mut self.project)
+            && let Some(layer) = current.saved.layers.get_mut(place)
+        {
+            layer.content = content;
+            let crs = &mut current.saved.crs;
+            *crs = crs.take().or_else(|| self.map.crs.clone());
         }
     }
 
@@ -252,6 +280,7 @@ impl App {
             },
             left_out: None,
             replaces: Some(layer),
+            place: None,
         };
         self.project_layers.push_front(queued);
     }
@@ -259,23 +288,17 @@ impl App {
     /// The map as a project.
     pub(super) fn current_project(&self) -> Project {
         let layers = self.map.layers().iter().filter_map(|layer| {
-            let file = |file: &Path, style: &Style| LayerContent::File {
-                file: file.to_owned(),
-                style: style.clone(),
-            };
-            let content = match &layer.data {
-                LayerData::Raster(raster) => file(&raster.info.path, &raster.style),
-                LayerData::Missing(missing) => file(&missing.file, &missing.style),
-                LayerData::Basemap(basemap) => LayerContent::Basemap(basemap.service.clone()),
-                _ => return None,
-            };
             Some(ProjectLayer {
                 name: layer.name.clone(),
                 is_visible: layer.is_visible,
                 opacity: layer.opacity,
-                content,
+                content: content(layer)?,
             })
         });
+        // Those that are still to come go on top, the last one uppermost.
+        let coming = self.project_layers.iter().rev().chain(&self.opening_layer);
+        let coming = coming.filter(|queued| queued.replaces.is_none());
+        let layers = coming.map(|queued| queued.layer.clone()).chain(layers);
         Project {
             crs: self.map.crs.clone(),
             view: self.view.map(|view| view.area(self.canvas)),
@@ -286,10 +309,7 @@ impl App {
     /// Whether the map differs from the project it was opened from or saved as. Moving the view is no change, and neither
     /// are ranges found again for what the map shows.
     pub(super) fn project_has_changes(&self) -> bool {
-        let Some(Current {
-            saved: Some(saved), ..
-        }) = &self.project
-        else {
+        let Some(Current { saved, .. }) = &self.project else {
             return false;
         };
         let now = self.current_project();
@@ -363,20 +383,28 @@ impl App {
         context: &egui::Context,
         ask: impl FnOnce() -> Result<Option<(PathBuf, bool)>, String> + Send + 'static,
     ) {
-        if self.saving_project.is_some() {
+        if self.saving_project.is_some() || self.is_opening_project() {
             return;
         }
         let project = self.current_project();
+        let is_writing = Arc::new(AtomicBool::new(false));
+        let writing = is_writing.clone();
         let job = Job::start(context, move || {
             let Some((file, overwrite)) = ask()? else {
                 return Ok(None);
             };
+            writing.store(true, Ordering::Relaxed);
             project
                 .save(&file, overwrite)
                 .map_err(|error| error.to_string())?;
             Ok(Some((file, project)))
         });
-        self.saving_project = Some(Saving { job, then });
+        self.saving_project = Some(Saving {
+            job,
+            is_writing,
+            map_number: self.map_number,
+            then,
+        });
     }
 
     fn saved_text(&self, file: &Path) -> String {
@@ -403,6 +431,8 @@ impl App {
         self.basemaps.forget_question();
         self.opening = None;
         self.opening_layer = None;
+        self.moving = None;
+        self.map_number += 1;
         let layers: Vec<LayerId> = self.map.layers().iter().map(|layer| layer.id()).collect();
         for layer in layers {
             self.remove(layer);
@@ -432,7 +462,8 @@ impl App {
                 .map(|name| name.to_lowercase())
                 .collect(),
         };
-        for layer in next.project.layers.into_iter().rev() {
+        let saved = next.project.clone();
+        for (place, layer) in next.project.layers.into_iter().enumerate().rev() {
             let is_far =
                 (layer.computer()).is_some_and(|name| computers.contains(&name.to_lowercase()));
             let left_out =
@@ -441,15 +472,11 @@ impl App {
                 layer,
                 left_out,
                 replaces: None,
+                place: Some(place),
             });
         }
-        self.set_project(
-            Some(Current {
-                file: next.file,
-                saved: None,
-            }),
-            context,
-        );
+        let file = next.file;
+        self.set_project(Some(Current { file, saved }), context);
     }
 
     fn set_project(&mut self, project: Option<Current>, context: &egui::Context) {
@@ -513,7 +540,7 @@ impl App {
             Leaving::New => "Empty the map without saving",
             _ => "Open without saving",
         };
-        let is_saving = self.saving_project.is_some();
+        let can_save = self.saving_project.is_none() && !self.is_opening_project();
         let text = format!("The project {name} has changes that are not saved.");
         let modal = egui::Modal::new(Id::unique("unsaved project")).show(context, |ui| {
             ui.set_width(340.0);
@@ -521,7 +548,8 @@ impl App {
             ui.add_space(8.0);
             ui.horizontal(|ui: &mut Ui| {
                 if ui
-                    .add_enabled(!is_saving, egui::Button::new("Save the project"))
+                    .add_enabled(can_save, egui::Button::new("Save the project"))
+                    .on_disabled_hover_text("Not possible while it is being saved or opened")
                     .clicked()
                 {
                     Some(true)
@@ -545,10 +573,7 @@ impl App {
                 self.project_question = None;
                 self.finish_leaving(leaving, context);
             }
-            None if modal.should_close() => {
-                self.project_question = None;
-                self.next_project = None;
-            }
+            None if modal.should_close() => self.project_question = None,
             None => {}
         }
     }
@@ -576,6 +601,20 @@ impl App {
             Leaving::Remove(_) | Leaving::Reload(_) => {}
         }
     }
+}
+
+/// What a project says about the data of a layer.
+fn content(layer: &Layer) -> Option<LayerContent> {
+    let file = |file: &Path, style: &Style| LayerContent::File {
+        file: file.to_owned(),
+        style: style.clone(),
+    };
+    Some(match &layer.data {
+        LayerData::Raster(raster) => file(&raster.info.path, &raster.style),
+        LayerData::Missing(missing) => file(&missing.file, &missing.style),
+        LayerData::Basemap(basemap) => LayerContent::Basemap(basemap.service.clone()),
+        _ => return None,
+    })
 }
 
 /// Two styles alike, also when the ranges of one have been found again since.

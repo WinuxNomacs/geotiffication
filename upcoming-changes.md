@@ -342,20 +342,20 @@ people, names in folders or metadata. Coordinates are those of cities, and of th
 
 **Edits and projects (window)**
 
-- [ ] E1. Painting while overviews are built makes edits that can never be saved, and the map then shows the file without them
+- [x] E1. Painting while overviews are built makes edits that can never be saved, and the map then shows the file without them
   (`app/editing.rs`, `app/editing/window.rs`): refuse a change while `why_not_to_edit` says so, and put the brush away.
 - [ ] E2. "Save as" is refused when another program touched the file or only wrote `.aux.xml` beside it, though the message recommends it
   (`core/src/saving.rs`, `edit.rs`): compare only what pixels are read from, and don't recommend it when the raster itself changed.
-- [ ] E3. After "open project" is given up or its save fails, no file can be opened until a restart (`next_project` stays, `app/mod.rs`).
-- [ ] E4. Changing the map's system while a layer is built, opened, reloaded or edited puts that layer in the wrong place (`Opened.position` is
+- [x] E3. After "open project" is given up or its save fails, no file can be opened until a restart (`next_project` stays, `app/mod.rs`).
+- [x] E4. Changing the map's system while a layer is built, opened, reloaded or edited puts that layer in the wrong place (`Opened.position` is
   in the old system, `app/mod.rs`). `new_map` has to clear `moving` too.
-- [ ] E5. Logging off or shutting down Windows loses unsaved edits without a question (`WM_QUERYENDSESSION`, `app/helper_window.rs`).
-- [ ] E6. The keyboard focus jumps to the next field when an edit ends, so that typing goes on in the wrong field (`making/form.rs`: ids of its own).
-- [ ] E7. "Save, then close" stays pending when something changed meanwhile, and closes the window much later (`app/editing/window.rs`).
-- [ ] E8. Changes made while the layers of a project are still opening are never asked about (`app/projects.rs`).
-- [ ] E9. Closing does not wait for a project that is being written (`close()` in `app/mod.rs`).
-- [ ] E10. A project whose saving ends after the map was replaced gives its name to the new map (`app/projects.rs`).
-- [ ] E11. Many messages cover the map and can only be closed one by one (`app/canvas.rs`): scroll, and "Close all".
+- [x] E5. Logging off or shutting down Windows loses unsaved edits without a question (`WM_QUERYENDSESSION`, `app/helper_window.rs`).
+- [x] E6. The keyboard focus jumps to the next field when an edit ends, so that typing goes on in the wrong field (`making/form.rs`: ids of its own).
+- [x] E7. "Save, then close" stays pending when something changed meanwhile, and closes the window much later (`app/editing/window.rs`).
+- [x] E8. Changes made while the layers of a project are still opening are never asked about (`app/projects.rs`).
+- [x] E9. Closing does not wait for a project that is being written (`close()` in `app/mod.rs`).
+- [x] E10. A project whose saving ends after the map was replaced gives its name to the new map (`app/projects.rs`).
+- [x] E11. Many messages cover the map and can only be closed one by one (`app/canvas.rs`): scroll, and "Close all".
 
 **Map, styles and analysis (window)**
 

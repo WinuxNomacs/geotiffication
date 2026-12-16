@@ -513,3 +513,54 @@ fn closing_the_window_waits_for_a_picture_that_is_being_written() {
     app(&mut window).close();
     assert!(is_done.load(Ordering::Relaxed));
 }
+
+#[test]
+fn a_layer_opened_for_another_coordinate_system_still_gets_its_right_place() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = |name: &str| folder.path().join(name);
+    for name in ["one.tif", "two.tif"] {
+        test_files::write_hills(&at(name), 32617, (500_000.0, 4_500_000.0), (2.0, -2.0));
+    }
+    let mut window = open(&[&at("one.tif")]);
+    let context = window.ctx.clone();
+    let old = app(&mut window).map.crs.clone().unwrap();
+    let new = Crs::from_epsg(4326).unwrap();
+    let opened = |name: &str| jobs::open(&LayerFile::new(at(name)), Some(&old), None).unwrap();
+    let right = |window: &mut Window| {
+        let state = app(window);
+        assert_eq!(state.map.crs.as_ref(), Some(&new));
+        state.shown.values().all(|shown| {
+            shown.position == jobs::place(&shown.file, Some(&new)) && shown.position.is_ok()
+        })
+    };
+    // Added while the other layer is looking for its place.
+    app(&mut window).change_crs(new.clone(), &context);
+    let two = app(&mut window).add(opened("two.tif"), &context);
+    wait(&mut window, "the places", is_quiet);
+    assert!(right(&mut window));
+    // Begun before, and done after.
+    app(&mut window).refresh(two, opened("two.tif"), &context);
+    wait(&mut window, "the place", is_quiet);
+    assert!(right(&mut window));
+
+    // A new map has nothing to do with it.
+    app(&mut window).change_crs(old.clone(), &context);
+    app(&mut window).new_map(&context);
+    thread::sleep(Duration::from_millis(200));
+    wait(&mut window, "nothing", is_quiet);
+    assert!(app(&mut window).map.crs.is_none());
+}
+
+#[test]
+fn many_messages_leave_the_map_in_sight_and_close_together() {
+    let mut window = window();
+    let messages = (1..=60).map(|number| format!("Message {number}"));
+    app(&mut window).messages.extend(messages);
+    window.run_steps(4);
+    let top = window.get_by_label("Close all messages").rect().top();
+    assert!(top > app(&mut window).canvas.center().y, "{top}");
+    // The last ones are seen first.
+    window.get_by_label("Message 60");
+    click(&mut window, "Close all messages");
+    assert!(app(&mut window).messages.is_empty());
+}

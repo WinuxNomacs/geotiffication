@@ -760,9 +760,16 @@ fn choose_value_colours(ui: &mut Ui, values: &mut UniqueValues, palette: Option<
     }
 }
 
+/// A row whose fields keep what is being typed when something appears or goes above it: egui tells fields apart by counting
+/// what comes before them. `name` has to be the only one of its kind beside the others.
+pub fn steady(ui: &mut Ui, name: impl egui::AsIdSalt, show: impl FnOnce(&mut Ui)) {
+    let id = ui.scope_id().with("steady").with(name);
+    ui.horizontal(|ui| ui.scope_builder(egui::UiBuilder::new().scope_id(id), show));
+}
+
 /// Something to choose, with what it is for in front of it.
 pub fn labelled(ui: &mut Ui, label: &str, show: impl FnOnce(&mut Ui, egui::Id)) {
-    ui.horizontal(|ui| {
+    steady(ui, label, |ui| {
         // All begin in line.
         let start = ui.cursor().left() + 80.0;
         let label = ui.label(label);

@@ -23,6 +23,8 @@ mod projects;
 mod reader;
 mod saving;
 mod settings;
+#[cfg(windows)]
+mod shutdown;
 mod sources;
 mod status;
 mod styling;
@@ -83,7 +85,15 @@ pub fn run(file: Option<PathBuf>) -> Result<(), Box<dyn Error>> {
         options,
         Box::new(|context| {
             #[cfg(windows)]
-            helper_window::protect(helper_window::HELPER);
+            {
+                use eframe::wgpu::rwh::{HasWindowHandle, RawWindowHandle};
+                helper_window::protect(helper_window::HELPER);
+                if let Ok(handle) = context.window_handle()
+                    && let RawWindowHandle::Win32(handle) = handle.as_raw()
+                {
+                    shutdown::watch(handle.hwnd.get() as _, &context.egui_ctx);
+                }
+            }
             let mut app = App::new(&context.egui_ctx);
             let settings =
                 (context.storage).and_then(|storage| eframe::get_value(storage, settings::KEY));
@@ -145,6 +155,8 @@ struct App {
     next_project: Option<projects::Next>,
     /// The project that the map was opened from or saved as.
     project: Option<projects::Current>,
+    /// Raised when the map is emptied, so that what was begun for an older one is known.
+    map_number: u64,
     /// What the user is asked about, since it would lose changes to the project.
     project_question: Option<Leaving>,
     saving_project: Option<projects::Saving>,
@@ -270,6 +282,9 @@ enum Overviews {
     Old,
 }
 
+/// Why a layer has no place on the map for a moment, after the map has got another coordinate system.
+const PLACING: &str = "It is being placed on the map.";
+
 /// Blocks wider than this are decoded for a whole row of tiles at once.
 const WIDE: usize = 2048;
 
@@ -292,6 +307,7 @@ impl App {
             loading_project: None,
             next_project: None,
             project: None,
+            map_number: 0,
             project_question: None,
             saving_project: None,
             finding_file: None,
@@ -570,6 +586,7 @@ impl App {
         self.receive_ranges(context);
         self.receive_made(context);
         self.receive_projects(context);
+        self.give_up_unwanted_project();
         self.receive_found_file();
         self.analysing.summing.receive(context);
         if self.is_analysing() {
@@ -725,11 +742,21 @@ impl App {
                 self.map.crs = Some(crs.clone());
                 self.tiles.clear();
                 self.division = None;
+                let mut others: Vec<LayerId> = self.shown.keys().copied().collect();
                 for (layer, position) in positions {
                     if let Some(shown) = self.shown.get_mut(&layer) {
                         shown.position = position;
                         self.read_anew(layer);
+                        others.retain(|other| *other != layer);
                     }
+                }
+                // Those that were added meanwhile.
+                for layer in others {
+                    if let Some(shown) = self.shown.get_mut(&layer) {
+                        shown.position = Err(PLACING.into());
+                        self.read_anew(layer);
+                    }
+                    self.reload(layer, context);
                 }
                 if let Some(old) = &old {
                     if let Some(measuring) = &mut self.measuring {
@@ -839,6 +866,13 @@ impl App {
                 // It has changed since the file was asked.
                 self.to_find.push_back((layer, None));
             }
+        }
+        if opened.map != self.map.crs {
+            // The map has got another system while the file was being opened.
+            if let Some(shown) = self.shown.get_mut(&layer) {
+                shown.position = Err(PLACING.into());
+            }
+            self.reload(layer, context);
         }
         self.read_anew(layer);
         context.request_repaint();
@@ -1611,6 +1645,11 @@ impl App {
             if saving.is_writing.load(Ordering::Relaxed) {
                 saving.job.wait(Duration::from_secs(5));
             }
+        }
+        if let Some(saving) = self.saving_project.take()
+            && saving.is_writing.load(Ordering::Relaxed)
+        {
+            saving.job.wait(Duration::from_secs(5));
         }
         if let Some(build) = self.building.take() {
             build.job.wait(Duration::from_secs(5));

@@ -337,3 +337,87 @@ fn the_title_names_the_project_and_closing_asks_before_its_changes_are_lost() {
     given.extend(commands(&window));
     assert!(given.contains(&Close), "{given:?}");
 }
+
+#[test]
+fn files_open_again_after_a_project_has_been_given_up() {
+    let (folder, file, project) = survey();
+    let other = folder.path().join("other.geotiffy");
+    project.save(&other, false).unwrap();
+    let mut window = window();
+    open_project(&mut window, &file);
+    top(&mut window).name = "Top".into();
+    // A folder in its place cannot be replaced.
+    fs::remove_file(&file).unwrap();
+    fs::create_dir(&file).unwrap();
+    open_project(&mut window, &other);
+    click(&mut window, "Save the project");
+    wait(&mut window, "the message", |app| !app.messages.is_empty());
+    assert_eq!(layers(&mut window), ["Top", "Lower"]);
+    let hills = folder.path().join("hills.tif");
+    app(&mut window).waiting.push_back(hills);
+    wait(&mut window, "the file", |app| app.map.layers().len() == 3);
+
+    open_project(&mut window, &other);
+    click(&mut window, "Cancel");
+    open_project(&mut window, &folder.path().join("lower.tif"));
+    assert_eq!(layers(&mut window), ["lower", "hills", "Top", "Lower"]);
+}
+
+#[test]
+fn what_is_changed_while_a_project_still_opens_is_not_lost() {
+    let (_folder, file, _) = survey();
+    let mut window = window();
+    app(&mut window).waiting.push_back(file);
+    while app(&mut window).map.layers().is_empty() {
+        window.step();
+    }
+    let state = app(&mut window);
+    assert_eq!(state.map.layers().len(), 1);
+    assert!(!state.project_has_changes());
+    // What is still to come belongs to the map too.
+    let names: Vec<String> = (state.current_project().layers.into_iter())
+        .map(|layer| layer.name)
+        .collect();
+    assert_eq!(names, ["Hills", "Lower"]);
+    top(&mut window).name = "Below".into();
+    wait(&mut window, "the project", is_quiet);
+    assert_eq!(layers(&mut window), ["Hills", "Below"]);
+    assert!(app(&mut window).project_has_changes());
+}
+
+#[test]
+fn a_project_that_is_saved_after_the_map_was_emptied_does_not_name_the_new_one() {
+    let (folder, path) = super::file(test_files::write_world);
+    let mut window = open(&[&path]);
+    let context = window.ctx.clone();
+    let file = folder.path().join("world.geotiffy");
+    let (answer, asked) = std::sync::mpsc::channel();
+    app(&mut window).save_project_with(None, &context, move || Ok(asked.recv().ok()));
+    app(&mut window).new_map(&context);
+    answer.send((file.clone(), false)).unwrap();
+    wait(&mut window, "the project", is_quiet);
+    assert_eq!(Project::load(&file).unwrap().layers.len(), 1);
+    assert!(app(&mut window).project.is_none());
+}
+
+#[test]
+fn closing_waits_for_a_project_that_is_being_written() {
+    let mut window = window();
+    let context = window.ctx.clone();
+    let is_written = Arc::new(AtomicBool::new(false));
+    let written = is_written.clone();
+    let job = Job::start(&context, move || {
+        thread::sleep(Duration::from_millis(300));
+        written.store(true, Ordering::Relaxed);
+        Ok(None)
+    });
+    let state = app(&mut window);
+    state.saving_project = Some(crate::app::projects::Saving {
+        job,
+        is_writing: Arc::new(AtomicBool::new(true)),
+        map_number: 0,
+        then: None,
+    });
+    state.close();
+    assert!(is_written.load(Ordering::Relaxed));
+}

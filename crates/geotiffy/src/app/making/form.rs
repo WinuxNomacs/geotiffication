@@ -12,7 +12,7 @@ use geotiffy_core::{
 use super::{Around, Making, Model, Recipe, Request};
 use crate::app::layers::{Action, PolygonsFor, note, warning};
 use crate::app::measuring::{Kind, Measuring};
-use crate::app::styling::{choice, labelled};
+use crate::app::styling::{choice, labelled, steady};
 
 /// What to keep of the file.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -568,7 +568,7 @@ pub fn smoothing_of_filled(ui: &mut Ui, (is_on, radius): &mut (bool, usize)) {
 }
 
 pub fn radius_of_smoothing(ui: &mut Ui, radius: &mut usize, hint: &str) {
-    ui.horizontal(|ui| {
+    steady(ui, "Radius:", |ui| {
         let label = ui.label("Radius:");
         let value = egui::DragValue::new(radius)
             .range(1..=SMOOTHEST)
