@@ -189,14 +189,14 @@ The first command downloads the source code of GDAL and PROJ, and the correction
 takes several minutes. The program is then in `target/release`.
 
 `cargo xtask package --trial` puts it into a zip and an installer on Windows (which needs the .NET runtime 8 or later), and into a
-tarball on Linux and macOS, all in `dist`. Without `--trial` it makes the files of a release, and refuses a program that names
+tarball on Linux, all in `dist`. Without `--trial` it makes the files of a release, and refuses a program that names
 the folders of whoever built it.
 
 ## Goals
 
 - **One file to run.** No GDAL, Python or runtime to install first.
 - **Three ways in, one engine.** Anything the app can do to a raster is also available to scripts.
-- **Platforms, in order of priority:** Windows and Linux, then macOS.
+- **Platforms, in order of priority:** Windows and Linux. macOS follows after the first release.
 
 ## Licence
 

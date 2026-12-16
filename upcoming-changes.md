@@ -8,11 +8,11 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Up next, up to the first release**
 
-1. Packaging and first release (Windows, Linux and the bare program for macOS): in progress, [plan and state below](#in-progress-packaging-and-first-release)
+1. Packaging and first release (Windows and Linux): in progress, [plan and state below](#in-progress-packaging-and-first-release)
 
 **Later**
 
-2. macOS as an app: in the Dock, with file associations and approved by Apple
+2. macOS: full support, built, tested and searched for faults with the user on their Mac, after the first release ([what is known](#macos-for-the-session-on-the-users-mac))
 3. Vector layers: viewing
 4. Vector layers: editing and analysis
 5. Remote files (cloud-optimized GeoTIFF over HTTP)
@@ -222,7 +222,8 @@ Found while planning:
 
 ### Decided by the user, 2026-12-16
 
-- **macOS is in the first release,** and the user checks the window on a Mac before it is published.
+- **macOS comes after the first release** (changed by the user on 2026-12-16; at first it was to be in it). The user checks the repository out
+  on a Mac then, for a session of its own. Until then nothing is developed for macOS alone.
 - **Signing:** the first release is unsigned, and the README explains Windows' warning. Afterwards the user applies to the SignPath
   Foundation (free for open source, but only for projects that have been released).
 - **MSI tool:** WiX Toolset 7. The user accepts its terms (EULA `wix7`). The fee applies only to users who earn money with WiX and have a
@@ -236,17 +237,13 @@ Found while planning:
 | `geotiffy-0.1.0-windows-x64.msi` | The installer |
 | `geotiffy-0.1.0-windows-x64.zip` | Program, licences, notices |
 | `geotiffy-0.1.0-linux-x64.tar.gz` | The same, plus menu entry, icon and file type for Linux desktops |
-| `geotiffy-0.1.0-macos-arm64.tar.gz` | Program, licences, notices |
 | `SHA256SUMS` | Checksums of all of them |
 
-PyPI gets one wheel each for Windows, Linux and macOS.
+PyPI gets one wheel each for Windows and Linux.
 
 ### Choices made in the plan
 
 - **Version 0.1.0,** so that the commands' JSON and the Python interface may still change after the first outside use.
-- **Apple silicon only.** If the user's Mac has an Intel processor, that needs its own build.
-- **macOS gets the bare program,** started from the Terminal. An app for the Dock, with file associations and Apple's approval
-  (a paid Apple developer account), stays in the macOS phase.
 - **GitHub Actions builds releases,** free for public repositories. Its machines are empty before each build, so nobody's user name is in a
   file. The workflow starts only with a version tag or by hand, never on an ordinary push.
 - **The user publishes.** The workflow makes a draft release. Pressing "Publish" there puts the files online and starts the upload to PyPI. A version
@@ -295,22 +292,20 @@ Each part is a branch, merged when tested, with `README.md` and `upcoming-change
 - **MSI:** `installer/geotiffy.wxs`, with WiX's own pages (its source has a page for the scope and the scope `perUserOrMachine`).
 - WiX needs the .NET SDK, which the development computer does not have. A portable copy goes into the ignored folder `ignored/`, with nothing installed.
 
-#### 3. The workflow, and macOS
+#### 3. The workflow
 
-- **`.github/workflows/release.yml`:** builds, tests and packages on Windows, on Linux in the container of `docker/build-el9`, and on macOS.
+- **`.github/workflows/release.yml`:** builds, tests and packages on Windows and on Linux in the container of `docker/build-el9`.
   Actions are pinned by commit, and each job gets only the permissions it needs. Downloads get GitHub's proof of origin
   (attestation).
-- **Trial runs by hand** until all three are green. Claude starts them, and they publish nothing.
-- **macOS:** the first build ever, so faults are likely: compiler flags, the oldest macOS supported, shortcuts with Cmd, tests that
-  need a graphics card. If it takes more than small fixes, the user decides.
+- **Trial runs by hand** until all of it is green. Claude starts them, and they publish nothing.
 - **The installer is tested there,** on a throwaway machine: install, check shortcuts and associations, upgrade, uninstall, both scopes.
 
 #### 4. The release
 
 1. Review of all code since the start for bugs, breakdowns in the interface and leaked secrets (skill `package-release`).
    Also of personal data in the files and in the whole history.
-2. `CHANGELOG.md`, a section "Install" in the README (Windows' warning, first start on macOS, checking a download), version and date.
-3. A full trial run of the release. **The user** tries the MSI and the zip on Windows and the tarball on a Mac, with a short list.
+2. `CHANGELOG.md`, a section "Install" in the README (Windows' warning, checking a download), version and date.
+3. A full trial run of the release. **The user** tries the MSI and the zip on Windows, with a short list.
 4. **The user** sets up PyPI once (account, and geotiffy as a "pending publisher", with the exact entries from Claude).
 5. After the user's yes the tag is pushed. **The user** looks at the draft and publishes it. Then every download is checked, and `pip install geotiffy`.
 6. **The user** applies to SignPath. Signing becomes a small phase of its own once they accept.
@@ -325,13 +320,13 @@ Each part is a branch, merged when tested, with `README.md` and `upcoming-change
 | An older version is installed over a newer one | Refused with a message |
 | Folders with spaces or other alphabets | Double-click and shortcuts work |
 | The portable folder cannot be written | The window says that settings are not kept, and works |
-| One of the three builds fails | No draft release, so never one with files missing |
+| One of the two builds fails | No draft release, so never one with files missing |
 | The tag does not match the version in `Cargo.toml` | The workflow stops before it builds |
 | Upload to PyPI fails halfway | It can be started again, and skips what is there |
 
 ### Verification
 
-- All tests on Windows, Linux and macOS, Python's too, and `clippy`, `fmt`, `cargo deny`. Each new test is seen failing once.
+- All tests on Windows and Linux, Python's too, and `clippy`, `fmt`, `cargo deny`. Each new test is seen failing once.
 - Each package is unpacked or installed on a clean machine, and then `--version`, `info`, `convert` and `picture` run from it.
 - The wheel in an empty Python environment on each system, beside rasterio.
 - The real window with the `check-window` skill on Windows and in WSL: icon, "About", a double-click on a project.
@@ -339,7 +334,7 @@ Each part is a branch, merged when tested, with `README.md` and `upcoming-change
 
 ### Not in this phase
 
-Intel Macs, ARM versions of Windows and Linux, deb, rpm, Flatpak, winget, Homebrew, automatic updates, and crates.io (our GDAL build
+macOS, ARM versions of Windows and Linux, deb, rpm, Flatpak, winget, Homebrew, automatic updates, and crates.io (our GDAL build
 replaces a published package, so the engine cannot go there as it is).
 
 ### Results of packaging, part 1
@@ -371,7 +366,7 @@ folder and the parts to install. Its own notes call it "still in active developm
 
 2026-12-16, on the branch `phase-packages`.
 
-- **`cargo xtask package`** (`crates/xtask/src/package.rs`) makes zip and MSI on Windows, and the tarball on Linux and macOS, in `dist`.
+- **`cargo xtask package`** (`crates/xtask/src/package.rs`) makes zip and MSI on Windows, and the tarball on Linux, in `dist`.
   `cargo xtask checksums` writes `SHA256SUMS`. A program built on the development computer is refused unless `--trial` is given, and one
   built in the container is not.
 - **Installer** (`installer/geotiffy.wxs`): made with WiX 7.0.1, which is downloaded with a fixed checksum, and checked with Windows Installer's own rules.
@@ -1882,6 +1877,27 @@ On 2026-12-13, with rasterio 1.5.2 on 20 threads, on a generated 40,000 x 40,000
   three systems' dialogs: not worth it.
 - `png` 0.18.1 is already in the build. Docking two panels left or right needs no library beyond egui.
 
+## macOS: for the session on the user's Mac
+
+After the first release (the user's decision, 2026-12-16): full support for macOS, with testing and a search for faults, in a session on
+the user's Mac. geotiffy has never been built or run on macOS.
+
+**To begin:** check the repository out, install Xcode's command line tools, CMake and Rust, and follow "Environment" in `CLAUDE.md`. Ask first
+whether the Mac has Apple silicon or an Intel processor: an Intel one needs its own build.
+
+**Written for macOS, and never tried:**
+- GDAL's C++ runtime is linked in `crates/gdal-src/build.rs`. `.cargo/config.toml` builds for macOS 11 and later, which GDAL may not allow.
+- `cargo xtask package` makes a tarball for Apple silicon, and refuses libraries that are not part of macOS (`crates/xtask/src/package.rs`).
+- A job for GitHub's Macs: `macos` in `.github/workflows/release.yml` and the tools in `.github/get-tools.sh`, both as of commit `d7f3099`. It never ran:
+  on 2026-12-16 GitHub had no free machine within 15 minutes, twice. `release.yml` and `pypi.yml` count the files of a release, so they change with it.
+
+**To look at:** shortcuts with Cmd, file dialogs, the trackpad, sharp text on Retina screens, tests that need a graphics card, dark and light
+mode, and where settings and tiles go.
+
+**To decide with the user:** an app for the Dock with file associations, or only the bare program; Apple's approval (a paid developer
+account). Without it macOS blocks a download until it is allowed under System Settings > Privacy & Security, or with
+`xattr -d com.apple.quarantine`.
+
 ## Open phases: proposed content
 
 Each is planned in detail with the user before it is built.
@@ -1889,8 +1905,7 @@ Each is planned in detail with the user before it is built.
 1. **Python SDK.** The core library is the Rust SDK already, with an API kept easy to wrap. This phase adds the
    Python package. Planned: see [above](#done-python-sdk).
 2. **Packaging and first release.** Planned: see [above](#in-progress-packaging-and-first-release).
-3. **macOS as an app.** The first release has the bare program. An app for the Dock, the association with file types, and Apple's
-    approval (a paid developer account). Needs a Mac to check it by hand, which the user has.
+3. **macOS.** See [below](#macos-for-the-session-on-the-users-mac).
 4. **Vector layers: viewing.**
 5. **Vector layers: editing and analysis.** Needs GEOS, which is LGPL and left out today, or a replacement. Decide
    before this phase.
@@ -1948,5 +1963,5 @@ QGIS is GPL-2.0 and this program is MIT or Apache-2.0: follow its behaviour, but
   a basemap, and the window asks once before it connects to a service for one ([details](#done-basemap)).
 - 2026-12-15: the Python SDK: a script opens a file and uses its tools, reads and writes numpy arrays, and the package holds only the library
   ([details](#done-python-sdk)).
-- 2026-12-16: the first release: zip and MSI for Windows, tarballs for Linux and macOS, the package on PyPI; unsigned, then signed by the
+- 2026-12-16: the first release: zip and MSI for Windows, a tarball for Linux, the package on PyPI; unsigned, then signed by the
   SignPath Foundation; the MSI made with WiX Toolset 7 ([details](#in-progress-packaging-and-first-release)).

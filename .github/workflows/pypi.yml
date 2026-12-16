@@ -30,7 +30,7 @@ jobs:
           cd release
           sha256sum --check --ignore-missing SHA256SUMS
           wheels=(geotiffy-"${TAG#v}"-*.whl)
-          test "${#wheels[@]}" = 3
+          test "${#wheels[@]}" = 2
           # They have to come from the workflow for releases, for this tag, and not from someone's computer.
           for wheel in "${wheels[@]}"; do
             gh attestation verify "$wheel" --repo "$GITHUB_REPOSITORY" --source-ref "refs/tags/$TAG" \
