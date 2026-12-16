@@ -168,7 +168,7 @@ impl Web {
     }
 
     /// Tiles of one service, downloaded side by side. Those that fail are left out, with their errors. When the work is
-    /// stopped, the requests that are under way end by themselves, and nobody waits for them.
+    /// stopped, each thread ends by itself after the tile it has begun, and nobody waits for it.
     pub fn tiles(
         &self,
         service: &Service,
@@ -188,6 +188,7 @@ impl Web {
                     let Some(tile) = next else {
                         break;
                     };
+                    // Nobody is there any more when the work was stopped.
                     if sender.send((tile, shared.tile(&service, tile))).is_err() {
                         break;
                     }
@@ -198,13 +199,7 @@ impl Web {
         let (mut tiles, mut errors) = (Tiles::default(), Vec::new());
         loop {
             let done = tiles.len() + errors.len();
-            if let Err(stopped) = report(on_progress, done, numbers.len()) {
-                wanted
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .clear();
-                return Err(stopped);
-            }
+            report(on_progress, done, numbers.len())?;
             match arrived.recv_timeout(ASKED_EVERY) {
                 Ok((tile, Ok(picture))) => tiles.insert(tile, picture),
                 Ok((_, Err(error))) => errors.push(error),
