@@ -574,8 +574,13 @@ fn edits_that_cannot_be_saved_keep_their_layer() {
     press(&mut window, "Save the edits");
     assert_eq!(layers(&mut window), ["map"]);
     assert!(is_marked(&window));
-    // The panel opens to say why.
+    // The panel opens to say why. "Save as" would fail in the same way.
     window.get_by_label_contains("another program has changed the file");
+    assert!(
+        window
+            .query_by_label_contains("\"Save as\" writes them")
+            .is_none()
+    );
     // Saved later, the layer stays.
     let opened = fs::File::options().write(true).open(&path).unwrap();
     opened.set_modified(modified).unwrap();

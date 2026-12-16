@@ -344,7 +344,7 @@ people, names in folders or metadata. Coordinates are those of cities, and of th
 
 - [x] E1. Painting while overviews are built makes edits that can never be saved, and the map then shows the file without them
   (`app/editing.rs`, `app/editing/window.rs`): refuse a change while `why_not_to_edit` says so, and put the brush away.
-- [ ] E2. "Save as" is refused when another program touched the file or only wrote `.aux.xml` beside it, though the message recommends it
+- [x] E2. "Save as" is refused when another program touched the file or only wrote `.aux.xml` beside it, though the message recommends it
   (`core/src/saving.rs`, `edit.rs`): compare only what pixels are read from, and don't recommend it when the raster itself changed.
 - [x] E3. After "open project" is given up or its save fails, no file can be opened until a restart (`next_project` stays, `app/mod.rs`).
 - [x] E4. Changing the map's system while a layer is built, opened, reloaded or edited puts that layer in the wrong place (`Opened.position` is
@@ -376,12 +376,12 @@ people, names in folders or metadata. Coordinates are those of cities, and of th
 - [x] S1. A prepared raster could name any other file as its overviews: GDAL overwrote that file when the first was edited, and opening the first
   opened it, also on another computer. Taken out of our build of GDAL (`refuse_named_files` in `gdal-src/build.rs`), with two tests.
 - [x] S2. Files beside a raster (`.ovr`, `.msk`) could be VRT files, which name others. Only GeoTIFF files count now (the same change).
-- [ ] S3. Saving a project connects to computers that the user has just refused (`new_file.rs` resolves the paths of left out layers).
-- [ ] S4. Saving through a link loses what lies beside the real file: mask, position, overviews (`saving.rs`, `new_file.rs`).
-- [ ] S5. A source that belongs to the result by its name (`a.tif.msk` to `a.tif`) is deleted on Linux (`new_file.rs`).
-- [ ] S6. A login in the address of a basemap (`https://user:password@`) gets into the project (`basemap.rs`).
-- [ ] S7. A file whose bands have different values for no data cannot be edited, and the message does not say why.
-- [ ] S8. A read-only `.ovr` gives a message that nobody understands.
+- [x] S3. Saving a project connects to computers that the user has just refused (`new_file.rs` resolves the paths of left out layers).
+- [x] S4. Saving through a link loses what lies beside the real file: mask, position, overviews (`saving.rs`, `new_file.rs`).
+- [x] S5. A source that belongs to the result by its name (`a.tif.msk` to `a.tif`) is deleted on Linux (`new_file.rs`).
+- [x] S6. A login in the address of a basemap (`https://user:password@`) gets into the project (`basemap.rs`).
+- [x] S7. A file whose bands have different values for no data cannot be edited, and the message does not say why.
+- [x] S8. A read-only `.ovr` gives a message that nobody understands.
 
 **Calculations (engine)**
 

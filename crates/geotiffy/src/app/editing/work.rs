@@ -190,6 +190,8 @@ fn take(mut editing: Box<Editing>, step: Step, place: &Place, shared: &Shared) -
         Step::Undo => Some(Step::Redo),
         Step::Begin | Step::Save { .. } | Step::SaveAs { .. } => None,
     };
+    // Whether the edits go to a new file, if they are saved.
+    let saves_anew = step.saves().then_some(matches!(step, Step::SaveAs { .. }));
     let mut was_closed = false;
     // An edit that fails leaves everything as it was, also when it panics: it is added at the very end.
     let outcome = catch_unwind(AssertUnwindSafe(|| {
@@ -202,6 +204,12 @@ fn take(mut editing: Box<Editing>, step: Step, place: &Place, shared: &Shared) -
         work.take(step)
     }));
     let mut outcome = outcome.unwrap_or_else(|_| Err("This stopped unexpectedly".into()));
+    if let (Err(problem), Some(is_new)) = (&mut outcome, saves_anew) {
+        *problem += match is_new || editing.has_changed_outside() {
+            true => ". The edits are still there.",
+            false => ". The edits are still there. \"Save as\" writes them to another file.",
+        };
+    }
     let mut opened = None;
     if let Ok(Outcome::Changed(_) | Outcome::Saved(_)) = outcome {
         match show(&editing, place) {

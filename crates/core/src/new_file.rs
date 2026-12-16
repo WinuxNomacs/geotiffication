@@ -50,11 +50,22 @@ impl NewFile {
         if result.is_dir() {
             return Err(Error::new("it is a folder"));
         }
-        let all = iter::once(result.clone()).chain(beside(&result, others));
-        for existing in all.filter_map(|file| fs::canonicalize(file).ok()) {
+        let all = iter::once(result.clone())
+            .chain(beside(&result, others))
+            .chain(companions(&result));
+        for file in all {
+            let Ok(existing) = fs::canonicalize(&file) else {
+                continue;
+            };
             for source in sources {
                 if fs::canonicalize(source).is_ok_and(|source| source == existing) {
-                    return Err(Error::new("it is the file being read"));
+                    return Err(Error::new(match file == result {
+                        true => "it is the file being read".to_owned(),
+                        false => format!(
+                            "{} is being read, and would be taken for a part of it",
+                            file.display()
+                        ),
+                    }));
                 }
             }
         }
@@ -388,5 +399,17 @@ mod tests {
             assert!(NewFile::create(result, &[&source], true).is_err());
         }
         assert_eq!(fs::read(&source).unwrap(), b"source");
+    }
+
+    #[test]
+    fn a_source_that_would_belong_to_the_result_is_never_replaced() {
+        let folder = tempfile::tempdir().unwrap();
+        let result = folder.path().join("map.tif");
+        for suffix in COMPANIONS {
+            let source = with_suffix(&result, suffix);
+            fs::write(&source, "source").unwrap();
+            assert!(NewFile::create(&result, &[&source], true).is_err());
+            fs::remove_file(&source).unwrap();
+        }
     }
 }

@@ -159,7 +159,11 @@ pub(crate) struct Stamp(Vec<Option<(u64, Option<SystemTime>)>>);
 
 impl Stamp {
     pub(crate) fn of(path: &Path) -> Self {
-        let companions = COMPANIONS.iter().map(|suffix| with_suffix(path, suffix));
+        // Other programs write what they measure into `.aux.xml` as soon as they open a file. No pixels are read from that, and
+        // what it says about the file is in the description, which is written again.
+        let companions = (COMPANIONS.iter())
+            .filter(|suffix| **suffix != ".aux.xml")
+            .map(|suffix| with_suffix(path, suffix));
         let stamps = iter::once(path.to_owned()).chain(companions).map(|file| {
             let about = fs::metadata(file).ok()?;
             Some((about.len(), about.modified().ok()))
@@ -177,6 +181,15 @@ impl Editing {
 
     fn start(raster: &Raster) -> Result<Self> {
         let info = raster.info();
+        let mut nodata = info.bands.iter().filter_map(|band| band.nodata);
+        if let Some(first) = nodata.next()
+            && let Some(other) = nodata.find(|it| !same_nodata(Some(*it), Some(first)))
+        {
+            return Err(Error::new(format!(
+                "its bands mark pixels without data with different values, {first} and {other}, and a GeoTIFF file can hold one for \
+                 all. Export a copy first"
+            )));
+        }
         let stamp = Stamp::of(&info.path);
         if stamp.0[0].as_ref().map(|about| about.0) != Some(info.file_size) {
             return Err(has_changed());
@@ -631,6 +644,12 @@ impl Editing {
             true => Ok(()),
             false => Err(has_changed()),
         }
+    }
+
+    /// Whether another program has changed the file since editing began. Then the edits can neither be saved in it nor as a new
+    /// file.
+    pub fn has_changed_outside(&self) -> bool {
+        self.check_is_same().is_err()
     }
 
     /// Whether a mask hides pixels of the overviews too, or would if the file got one.

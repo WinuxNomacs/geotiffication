@@ -429,9 +429,6 @@ impl Editor {
                     result.saved_as = Some(file);
                     Some(Ok(text))
                 }
-                Err(problem) if working.saves => Some(Err(format!(
-                    "{problem}. The edits are still there. \"Save as\" writes them to another file."
-                ))),
                 Err(problem) => Some(Err(problem)),
             };
             finished.push(result);

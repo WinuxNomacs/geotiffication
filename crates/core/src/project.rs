@@ -127,8 +127,7 @@ impl Project {
             let folder = file.parent().unwrap_or(Path::new(""));
             let text = serde_json::to_string_pretty(&self.document(folder)?)
                 .map_err(|error| Error::new(error.to_string()))?;
-            let sources: Vec<&Path> = self.layers.iter().filter_map(ProjectLayer::file).collect();
-            let new = NewFile::create(&file, &sources, overwrite)?;
+            let new = NewFile::create(&file, &self.near_files(&file), overwrite)?;
             File::create_new(new.path())
                 .and_then(|mut file| {
                     file.write_all(text.as_bytes())?;
@@ -140,6 +139,16 @@ impl Project {
         save().map_err(|error: Error| {
             error.context(format_args!("cannot save the project {}", file.display()))
         })
+    }
+
+    /// The files of the layers that the project could replace. To look at one on another computer would connect to that
+    /// computer, which the user may just have refused.
+    fn near_files(&self, project: &Path) -> Vec<&Path> {
+        let name = |file: &Path| computer(file).map(|name| name.to_lowercase());
+        let own = name(project);
+        (self.layers.iter().filter_map(ProjectLayer::file))
+            .filter(|file| name(file).is_none_or(|name| Some(name) == own))
+            .collect()
     }
 
     /// Reads a project. Its layers' files are not looked at: one that is missing is for the caller to show.
@@ -756,6 +765,30 @@ impl BasemapEntry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn saving_a_project_does_not_connect_to_the_computers_of_its_layers() {
+        let layer = |file: &str| ProjectLayer {
+            content: LayerContent::File {
+                file: file.into(),
+                style: Style::grey(crate::style::Channel::new(1, crate::style::Rule::USUAL)),
+            },
+            name: String::new(),
+            is_visible: true,
+            opacity: 1.0,
+        };
+        let [near, server, other] = [r"C:\maps\a.tif", r"\\Server\maps\b.tif", r"\\other\c\d.tif"];
+        let project = Project {
+            crs: None,
+            view: None,
+            layers: [near, server, other].map(layer).to_vec(),
+        };
+        let files = |project_file: &str| project.near_files(Path::new(project_file));
+        assert_eq!(files(r"C:\maps\survey.geotiffy"), [Path::new(near)]);
+        let there = files(r"\\server\maps\survey.geotiffy");
+        assert_eq!(there, [near, server].map(Path::new));
+    }
 
     #[test]
     fn files_inside_the_folder_of_the_project_are_named_from_it() {
