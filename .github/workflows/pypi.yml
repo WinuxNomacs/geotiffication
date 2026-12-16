@@ -1,6 +1,7 @@
 # Puts the Python package of a release on PyPI, once a person has published that release. PyPI knows this workflow by its name
 # and by the environment "pypi" (trusted publishing), so there is no password anywhere. When it fails halfway, run it again.
 # Started by hand with the number of a run of release.yml, it uploads the packages of that run to TestPyPI, to try the way there.
+# TestPyPI knows it by the environment "testpypi".
 name: PyPI
 
 on:
@@ -55,7 +56,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment:
-      name: pypi
+      name: testpypi
       url: https://test.pypi.org/project/geotiffy/
     permissions:
       actions: read # to get the files of the other run
