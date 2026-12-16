@@ -262,7 +262,8 @@ PyPI gets one wheel each for Windows and Linux.
 **Where the work stands (2026-12-16):** parts 1 to 3 are done and merged (results of [part 1](#results-of-packaging-part-1),
 [part 2](#results-of-packaging-part-2) and [part 3](#results-of-packaging-part-3)). Of part 4, the [review](#results-of-the-release-part-41-the-review) is done and
 merged. The documents and a trial run are done on the branch `release/0.1.0`
-([results](#results-of-the-release-part-42-and-43)). Waiting for the user: trying the zip and a very large file, and a yes to the tag.
+([results](#results-of-the-release-part-42-and-43)). The user tried the
+installer, the zip and a file of 40,000 x 40,000 pixels, and all worked. Waiting for the user: a yes to the tag.
 
 Each part is a branch, merged when tested, with `README.md` and `upcoming-changes.md` kept current.
 
