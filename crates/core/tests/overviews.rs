@@ -179,7 +179,8 @@ impl Drop for ReadOnly {
 fn in_a_folder_that_cannot_be_written_they_are_kept_elsewhere_for_a_while() {
     let (folder, path) = folder_with(test_files::write_survey);
     let read_only = ReadOnly::new(folder.path());
-    if fs::write(folder.path().join("probe"), "").is_ok() {
+    // As the program begins. An administrator of Windows may be allowed to make folders, and no files.
+    if fs::create_dir(folder.path().join("probe")).is_ok() {
         eprintln!("skipped: this user may write anywhere, as root can");
         return;
     }

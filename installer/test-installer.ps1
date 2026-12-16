@@ -14,11 +14,12 @@ $script:wrong = 0
 function Test-That([string]$what, [bool]$isTrue) {
   if ($isTrue) { "  good   $what" } else { $script:wrong++; "  WRONG  $what"; "::error::$what" }
 }
-# Runs Windows Installer without its pages, and expects one of these answers.
-function Invoke-Installer([string]$what, [string]$arguments, [int[]]$expected) {
+# Runs Windows Installer without its pages. Expects this answer, and where it refuses, this reason in what it writes down.
+function Invoke-Installer([string]$what, [string]$arguments, [int]$expected, [string]$reason) {
   $log = Join-Path $Out (($what -replace '[^\w]+', '-') + '.log')
   $p = Start-Process msiexec.exe -ArgumentList "$arguments /qn /norestart /l*v `"$log`"" -PassThru -Wait
-  Test-That "$what (answer $($p.ExitCode))" ($p.ExitCode -in $expected)
+  Test-That "$what (answer $($p.ExitCode))" ($p.ExitCode -eq $expected)
+  if ($reason) { Test-That "the reason is: $reason" ([bool](Select-String -LiteralPath $log -SimpleMatch $reason -Quiet)) }
 }
 function Get-Installed {
   $places = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*'
@@ -40,7 +41,7 @@ function Test-Installation([string]$scope, [string]$version, [bool]$withDesktop)
   $start = Join-Path ([Environment]::GetFolderPath($links[0])) 'geotiffy.lnk'
   $desktop = Join-Path ([Environment]::GetFolderPath($links[1])) 'geotiffy.lnk'
   $classes = "$root\Software\Classes"
-  $installed = Get-Installed
+  $installed = @(Get-Installed)
 
   if (-not $version) {
     Test-That 'it is in no list of programs' ($installed.Count -eq 0)
@@ -122,9 +123,9 @@ function New-BrokenInstaller([string]$file) {
   $database = $installer.OpenDatabase($broken, 1)
   foreach ($change in "INSERT INTO ``CustomAction`` (``Action``, ``Type``, ``Source``, ``Target``) VALUES ('Fail', 1058, 'APPLICATIONFOLDER', '[SystemFolder]cmd.exe /c exit 1')",
     "INSERT INTO ``InstallExecuteSequence`` (``Action``, ``Sequence``) VALUES ('Fail', 6550)") {
-    $view = $database.OpenView($change); $view.Execute(); $view.Close(); $null = [Runtime.InteropServices.Marshal]::ReleaseComObject($view)
+    $view = $database.OpenView($change); $null = $view.Execute(); $null = $view.Close(); $null = [Runtime.InteropServices.Marshal]::ReleaseComObject($view)
   }
-  $database.Commit()
+  $null = $database.Commit()
   $null = [Runtime.InteropServices.Marshal]::ReleaseComObject($database); $null = [Runtime.InteropServices.Marshal]::ReleaseComObject($installer)
   $broken
 }
@@ -152,7 +153,7 @@ $settings = @(Get-ChildItem "$env:APPDATA\geotiffy" -Recurse -File -ErrorAction 
 Test-That "there are settings: $($settings.Name)" ($settings.Count -gt 0)
 
 '== An upgrade that fails halfway puts everything back'
-Invoke-Installer 'a failing upgrade' "/i `"$(New-BrokenInstaller $new)`"" 1603
+Invoke-Installer 'a failing upgrade' "/i `"$(New-BrokenInstaller $new)`"" 1603 'CustomAction Fail returned actual error code 1'
 Test-Installation 'user' '0.0.1' $false
 
 '== Upgrade while the window is open'
@@ -164,8 +165,10 @@ Test-Installation 'user' $Version $false
 Test-That 'the settings are still there' (-not ($settings | Where-Object { -not (Test-Path $_.FullName) }))
 
 '== An older version, and one for everyone beside it, are refused'
-Invoke-Installer 'an older version over a newer one' "/i `"$old`"" 1603
-Invoke-Installer 'for everyone beside that of the user' "/i `"$new`" ALLUSERS=1" 1603
+Invoke-Installer 'an older version over a newer one' "/i `"$old`"" 1603 'A newer version of geotiffy is already installed'
+Invoke-Installer 'for everyone beside that of the user' "/i `"$old`" ALLUSERS=1" 1603 'geotiffy is already installed for you alone'
+# The same installer once more repairs what is there, whatever it is told.
+Invoke-Installer 'the same installer for everyone' "/i `"$new`" ALLUSERS=1" 0
 Test-That 'nothing is in the folder for everyone' (-not (Test-Path $ofEveryone))
 Test-Installation 'user' $Version $false
 
@@ -177,7 +180,7 @@ Test-That 'settings and projects stay' ((Test-Path $settings[0].FullName) -and (
 '== For everyone, with all parts'
 Invoke-Installer 'install for everyone' "/i `"$old`" ALLUSERS=1 ADDLOCAL=ALL" 0
 Test-Installation 'everyone' '0.0.1' $true
-Invoke-Installer 'for one user beside that of everyone' "/i `"$new`"" 1603
+Invoke-Installer 'for one user beside that of everyone' "/i `"$new`"" 1603 'geotiffy is already installed for everyone'
 Invoke-Installer 'upgrade for everyone' "/i `"$new`" ALLUSERS=1" 0
 Test-Installation 'everyone' $Version $true
 Invoke-Installer 'uninstall for everyone' "/x `"$new`"" 0
