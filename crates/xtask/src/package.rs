@@ -11,8 +11,6 @@ use object::Object as _;
 use crate::downloads::Download;
 use crate::{fetch, root, run, target};
 
-const VERSION: &str = env!("CARGO_PKG_VERSION");
-
 /// Accepted by the user on 2026-12-16: see upcoming-changes.md.
 const WIX_TERMS: &str = "wix7";
 const WIX_VERSION: &str = "7.0.1";
@@ -73,11 +71,21 @@ pub struct Options {
     pub program: PathBuf,
     /// Made to try things out, on a machine whose names get into the program. The files say so in their names.
     pub is_trial: bool,
+    /// What the files say. To try an upgrade, there has to be an older version.
+    pub version: String,
+}
+
+impl Options {
+    pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 }
 
 pub fn run_package(options: &Options) -> Result<(), String> {
     let program = fs::read(&options.program)
         .map_err(|error| format!("cannot read {}: {error}", options.program.display()))?;
+    let version = options.version.as_str();
+    if version != Options::VERSION && !options.is_trial {
+        return Err("only a trial can have another version".into());
+    }
     let system = check_needs(&program)?;
     let people = names_of_people(&program);
     if !people.is_empty() && !options.is_trial {
@@ -91,7 +99,7 @@ pub fn run_package(options: &Options) -> Result<(), String> {
 
     let dist = root().join("dist");
     let trial = if options.is_trial { "trial-" } else { "" };
-    let name = format!("{trial}geotiffy-{VERSION}-{system}");
+    let name = format!("{trial}geotiffy-{version}-{system}");
     let stage = target().join("package").join(&name);
     if stage.exists() {
         fs::remove_dir_all(&stage).map_err(|error| cannot("empty", &stage, &error))?;
@@ -101,7 +109,7 @@ pub fn run_package(options: &Options) -> Result<(), String> {
 
     if system == "windows-x64" {
         copy(&options.program, &stage.join("geotiffy.exe"))?;
-        put_texts(&stage, "\r\n")?;
+        put_texts(&stage, version, "\r\n")?;
         let zip = dist.join(format!("{name}.zip"));
         // The tar of Windows writes zip files too. Another one may come first in PATH.
         let tar = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
@@ -112,13 +120,13 @@ pub fn run_package(options: &Options) -> Result<(), String> {
             .arg(target_of(&stage))
             .arg(&name))?;
         println!("made {}", zip.display());
-        make_installer(&stage, &dist.join(format!("{name}.msi")))
+        make_installer(&stage, version, &dist.join(format!("{name}.msi")))
     } else {
         if system == "linux-x64" {
-            put_for_linux(&options.program, &stage)?;
+            put_for_linux(&options.program, &stage, version)?;
         } else {
             copy(&options.program, &stage.join("geotiffy"))?;
-            put_texts(&stage, "\n")?;
+            put_texts(&stage, version, "\n")?;
         }
         let tarball = dist.join(format!("{name}.tar.gz"));
         // Without the name of who made it, which tar would keep.
@@ -284,7 +292,7 @@ fn places_of(text: &[u8], part: &[u8]) -> Vec<usize> {
 }
 
 /// The licences and a short text that explains what the rest is.
-fn put_texts(folder: &Path, line_end: &str) -> Result<(), String> {
+fn put_texts(folder: &Path, version: &str, line_end: &str) -> Result<(), String> {
     for (from, to) in [
         ("installer/portable.txt", "README.txt"),
         ("LICENSE-MIT", "LICENSE-MIT.txt"),
@@ -295,7 +303,7 @@ fn put_texts(folder: &Path, line_end: &str) -> Result<(), String> {
         let text = fs::read_to_string(&from).map_err(|error| cannot("read", &from, &error))?;
         let mut text = text.replace("\r\n", "\n");
         if to == "README.txt" {
-            text = text.replace("VERSION", VERSION);
+            text = text.replace("VERSION", version);
         }
         let to = folder.join(to);
         fs::write(&to, text.replace('\n', line_end))
@@ -305,11 +313,11 @@ fn put_texts(folder: &Path, line_end: &str) -> Result<(), String> {
 }
 
 /// Laid out as `~/.local` and `/usr/local` are, so that it can be unpacked there.
-fn put_for_linux(program: &Path, stage: &Path) -> Result<(), String> {
+fn put_for_linux(program: &Path, stage: &Path, version: &str) -> Result<(), String> {
     let icons = "share/icons/hicolor";
     let doc = stage.join("share/doc/geotiffy");
     make_folder(&doc)?;
-    put_texts(&doc, "\n")?;
+    put_texts(&doc, version, "\n")?;
     for (from, to) in [
         (program.to_owned(), "bin/geotiffy".to_owned()),
         (
@@ -350,7 +358,7 @@ fn set_mode(_: &Path, _: u32) -> Result<(), String> {
     Err("make the files for Linux on Linux: Windows cannot mark a file as a program".into())
 }
 
-fn make_installer(stage: &Path, result: &Path) -> Result<(), String> {
+fn make_installer(stage: &Path, version: &str, result: &Path) -> Result<(), String> {
     let work = target().join("package/wix");
     make_folder(&work)?;
     let mut folders = Vec::new();
@@ -404,7 +412,7 @@ fn make_installer(stage: &Path, result: &Path) -> Result<(), String> {
         .args(["-arch", "x64", "-pdbtype", "none"])
         .arg("-ext")
         .arg(folders[1].join("wixext7/WixToolset.UI.wixext.dll"))
-        .args(["-d", &format!("Version={VERSION}")])
+        .args(["-d", &format!("Version={version}")])
         .args(["-d", &given("Stage", stage)])
         .args(["-d", &given("Assets", &root().join("assets"))])
         .args(["-d", &given("Licence", &licence)])
@@ -554,9 +562,9 @@ mod tests {
     #[test]
     fn the_texts_name_the_version_and_the_licences_stay_as_they_are() {
         let folder = tempfile::tempdir().unwrap();
-        put_texts(folder.path(), "\r\n").unwrap();
+        put_texts(folder.path(), "1.2.3", "\r\n").unwrap();
         let text = |name: &str| fs::read_to_string(folder.path().join(name)).unwrap();
-        assert!(text("README.txt").starts_with(&format!("geotiffy {VERSION}\r\n")));
+        assert!(text("README.txt").starts_with("geotiffy 1.2.3\r\n"));
         let notices = fs::read_to_string(root().join("THIRD-PARTY.txt")).unwrap();
         let lines = |text: &str| text.lines().map(str::to_owned).collect::<Vec<_>>();
         assert_eq!(lines(&text("THIRD-PARTY.txt")), lines(&notices));

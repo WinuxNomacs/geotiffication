@@ -22,7 +22,7 @@ fn main() -> ExitCode {
         _ => Err("\
 usage: cargo xtask fetch              download what is built into the program
        cargo xtask notices [--check]  write THIRD-PARTY.txt, or only see whether it is up to date
-       cargo xtask package [--trial] [--program FILE]
+       cargo xtask package [--trial] [--program FILE] [--as-version VERSION]
                                       put the built program into the files of a release, in dist
        cargo xtask checksums          write dist/SHA256SUMS"
             .into()),
@@ -39,6 +39,7 @@ usage: cargo xtask fetch              download what is built into the program
 fn package(options: &[&str]) -> Result<(), String> {
     let mut program = None;
     let mut is_trial = false;
+    let mut version = package::Options::VERSION;
     let mut options = options.iter();
     while let Some(option) = options.next() {
         match *option {
@@ -47,6 +48,7 @@ fn package(options: &[&str]) -> Result<(), String> {
                 let file = options.next().ok_or("--program needs a file")?;
                 program = Some(PathBuf::from(file));
             }
+            "--as-version" => version = options.next().ok_or("--as-version needs a version")?,
             other => return Err(format!("package has no option {other}")),
         }
     }
@@ -54,6 +56,7 @@ fn package(options: &[&str]) -> Result<(), String> {
     package::run_package(&package::Options {
         program: program.unwrap_or_else(|| target().join(built)),
         is_trial,
+        version: version.to_owned(),
     })
 }
 

@@ -13,4 +13,6 @@ rustflags = ["-C", "link-arg=-l:libstdc++.a"]
 # The Python package looks for Python when it is loaded, and not when it is built. Building it needs no Python.
 PYO3_BUILD_EXTENSION_MODULE = "1"
 PYO3_NO_PYTHON = "1"
+# The oldest macOS that Rust supports on Apple silicon, so that the C and C++ libraries are built for it too.
+MACOSX_DEPLOYMENT_TARGET = "11.0"
 CMAKE_TOOLCHAIN_FILE = { value = "cmake/toolchain.cmake", relative = true }
