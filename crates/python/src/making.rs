@@ -10,7 +10,7 @@ use geotiffy_core::{
 use pyo3::prelude::*;
 
 use crate::options::{Options, unknown};
-use crate::raster::{Opened, Raster};
+use crate::raster::{self, Opened, Raster, Source};
 use crate::{failed, job};
 
 type Progress = Option<Py<PyAny>>;
@@ -49,7 +49,7 @@ pub fn convert(
 #[pyfunction]
 pub fn join(
     py: Python,
-    sources: Vec<PathBuf>,
+    sources: Vec<raster::Named>,
     as_bands: bool,
     result: PathBuf,
     options: Options,
@@ -59,6 +59,7 @@ pub fn join(
         true => Joining::AsBands,
         false => Joining::OnTop,
     };
+    let sources = found(py, &sources)?;
     py.detach(|| {
         let options = options.read()?;
         let sources = opened(&sources)?;
@@ -70,9 +71,13 @@ pub fn join(
     })
 }
 
-fn opened(files: &[PathBuf]) -> PyResult<Vec<geotiffy_core::Raster>> {
-    (files.iter())
-        .map(|file| geotiffy_core::Raster::open(file).map_err(failed))
+fn found(py: Python, sources: &[raster::Named]) -> PyResult<Vec<Source>> {
+    (sources.iter()).map(|source| source.source(py)).collect()
+}
+
+fn opened(sources: &[Source]) -> PyResult<Vec<geotiffy_core::Raster>> {
+    (sources.iter())
+        .map(|source| source.open().map_err(failed))
         .collect()
 }
 
@@ -81,14 +86,15 @@ fn opened(files: &[PathBuf]) -> PyResult<Vec<geotiffy_core::Raster>> {
 pub fn calculate(
     py: Python,
     formula: &str,
-    files: Vec<(String, PathBuf)>,
+    files: Vec<(String, raster::Named)>,
     result: PathBuf,
     options: Options,
     progress: Progress,
 ) -> PyResult<Option<String>> {
+    let (names, files): (Vec<_>, Vec<_>) = files.into_iter().unzip();
+    let files = found(py, &files)?;
     py.detach(|| {
         let formula = Formula::parse(formula).map_err(|mistake| failed(mistake.into()))?;
-        let (names, files): (Vec<_>, Vec<_>) = files.into_iter().unzip();
         let rasters = opened(&files)?;
         let named: Vec<Named> = (names.iter().zip(&rasters))
             .map(|(name, raster)| Named { name, raster })
@@ -302,7 +308,7 @@ pub fn build_overviews(
             // Those that are there can only be replaced once nothing reads them.
             *slot = None;
             let installed = overviews.install();
-            *slot = Some(Opened::open(&path).map_err(failed)?);
+            *slot = Some(Opened::open(Source::File(path.clone())).map_err(failed)?);
             match installed.map_err(failed)? {
                 None => Ok(()),
                 // They would be gone with this script.

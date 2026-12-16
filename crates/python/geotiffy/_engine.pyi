@@ -1,11 +1,14 @@
 # What the compiled part offers to the Python code beside it. Scripts use `geotiffy` itself.
+import os
 from collections.abc import Callable
-from typing import Any, final
+from typing import Any, TypeAlias, final
 
 __all__ = [
+    "Editing",
     "Error",
     "NewRaster",
     "Raster",
+    "SavedCopy",
     "build_overviews",
     "calculate",
     "colours",
@@ -33,6 +36,9 @@ _Position = tuple[float, float, float, float, float, float]
 _Size = int | tuple[int, int]
 _Progress = Callable[[float], object]
 _Options = dict[str, Any]
+_Place = dict[str, Any]
+# A view of edits as it is, and every other raster by its path.
+_Source: TypeAlias = "str | Raster"
 _Row = tuple[float | None, float | None, float | None]
 
 class Error(Exception):
@@ -69,6 +75,35 @@ class NewRaster:
     def finish(self, progress: _Progress | None) -> None: ...
     def give_up(self) -> None: ...
 
+@final
+class Editing:
+    def __new__(cls, raster: Raster) -> Editing: ...
+    def set(self, place: _Place, values: list[float] | None, progress: _Progress | None) -> dict[str, Any]: ...
+    def fill(
+        self,
+        place: _Place,
+        distance: int | None,
+        only_gaps: bool,
+        smoothing: int | None,
+        progress: _Progress | None,
+    ) -> dict[str, Any]: ...
+    def add(self, place: _Place, values: list[float], progress: _Progress | None) -> dict[str, Any]: ...
+    def multiply(self, place: _Place, factors: list[float], progress: _Progress | None) -> dict[str, Any]: ...
+    def smooth(self, place: _Place, radius: int, progress: _Progress | None) -> dict[str, Any]: ...
+    def describe(self, said: dict[str, Any], replaces_nodata: bool, progress: _Progress | None) -> bool: ...
+    def undo(self) -> bool: ...
+    def redo(self) -> bool: ...
+    def state(self) -> tuple[bool, bool, bool]: ...
+    def view(self) -> Raster: ...
+    def losses(self) -> tuple[bool, bool]: ...
+    def prepare_save(self, progress: _Progress | None) -> SavedCopy: ...
+    def finish_save(self, copy: SavedCopy, raster: Raster, keeps_old: bool) -> os.PathLike[str] | None: ...
+    def save_as(self, result: str, overwrite: bool, progress: _Progress | None) -> None: ...
+    def close(self) -> None: ...
+
+@final
+class SavedCopy: ...
+
 def crs_from_epsg(code: int) -> tuple[str, int | None, str | None]: ...
 def crs_from_json(definition: str) -> tuple[str, int | None, str | None]: ...
 def engine_version() -> str: ...
@@ -82,10 +117,10 @@ def convert(
     progress: _Progress | None,
 ) -> str | None: ...
 def join(
-    sources: list[str], as_bands: bool, result: str, options: _Options, progress: _Progress | None
+    sources: list[_Source], as_bands: bool, result: str, options: _Options, progress: _Progress | None
 ) -> str | None: ...
 def calculate(
-    formula: str, files: list[tuple[str, str]], result: str, options: _Options, progress: _Progress | None
+    formula: str, files: list[tuple[str, _Source]], result: str, options: _Options, progress: _Progress | None
 ) -> str | None: ...
 def reclassify(
     raster: Raster,
@@ -145,14 +180,14 @@ def zones(
     band: int,
     polygons: str | None,
     column: str | None,
-    values: str | None,
+    values: _Source | None,
     values_band: int,
     progress: _Progress | None,
 ) -> list[dict[str, Any]]: ...
 def volumes(
     raster: Raster,
     band: int,
-    against: float | str | tuple[str, int],
+    against: float | str | tuple[_Source, int],
     polygons: tuple[str, str | None] | None,
     outline: tuple[list[tuple[float, float]], str | None] | None,
     progress: _Progress | None,

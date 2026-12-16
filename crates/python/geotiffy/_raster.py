@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import math
 import operator
 import os
@@ -23,12 +24,15 @@ from ._basics import (
     Window,
     tell,
     to_bounds,
+    to_corners,
+    to_count,
     to_path,
     to_range,
     to_size,
     to_window,
 )
 from ._crs import AnyCrs, Crs, definition
+from ._editing import Editing
 from ._options import Changes, Place, wanted
 from ._results import Check, Contours, Damage, Histogram, Profile, Stats, ValueCounts, Volume, Zone, arrays
 
@@ -90,7 +94,16 @@ class Raster:
 
     def __init__(self, path: Path) -> None:
         self._engine = _engine.Raster(to_path(path))
+        self._shows_edits = False
         self._look()
+
+    @classmethod
+    def _of_edits(cls, engine: _engine.Raster) -> Raster:
+        raster = cls.__new__(cls)
+        raster._engine = engine
+        raster._shows_edits = True
+        raster._look()
+        return raster
 
     def _look(self) -> None:
         about = self._engine.info()
@@ -418,12 +431,26 @@ class Raster:
         tell(drawn["note"])
         return Contours(drawn["lines"], drawn["lowest"], drawn["highest"])
 
+    def edit(self) -> Editing:
+        """Starts to change its pixels, or what it says about itself. Nothing is written into the file until the edits are saved.
+
+            with dsm.edit() as edit:
+                edit.set(312.5, polygons="lake.geojson")
+                edit.fill(polygons="cars.geojson", smooth=5)
+                edit.save()
+
+        This raster shows the file, and so none of the edits before they are saved. `Editing.view` gives one that does.
+        """
+        self._check_is_file("edited")
+        return Editing(self)
+
     def build_overviews(self, *, overwrite: bool = False, progress: Progress | None = None) -> None:
         """Keeps smaller copies beside the file, with `.ovr` added to its name, so that programs show it quickly at every size.
         The file itself is not changed.
 
         overwrite: whether those that are beside it already may be replaced.
         """
+        self._check_is_file("given overviews")
         _engine.build_overviews(self._engine, overwrite, progress)
         self._look()
 
@@ -561,6 +588,7 @@ class Raster:
         With Deflate compression and in PNG files nearly any change is found, through checksums. Other kinds have none, so
         that a changed pixel can go unnoticed.
         """
+        self._check_is_file("checked")
         blocks, damaged, damage = _engine.validate(self._engine, progress)
         return Check(blocks, damaged, [Damage(**{**it, "window": Window(*it["window"])}) for it in damage])
 
@@ -577,12 +605,23 @@ class Raster:
         self.close()
 
     def __reduce__(self) -> tuple[Any, ...]:
-        # Another process opens the file itself.
+        self._check_is_file("sent to another process")
+        # Which opens the file itself.
         return (open, (self.path,))
 
     def __repr__(self) -> str:
         kinds = ", ".join(dict.fromkeys(band.kind for band in self.bands))
-        return f"<geotiffy.Raster {self.path!r}: {self.width} x {self.height}, {len(self.bands)} x {kinds}>"
+        edits = " with edits" if self._shows_edits else ""
+        return f"<geotiffy.Raster {self.path!r}{edits}: {self.width} x {self.height}, {len(self.bands)} x {kinds}>"
+
+    def _refresh(self) -> None:
+        """After another file has taken the place of the old one. Nothing is to be done when it is closed."""
+        with contextlib.suppress(_engine.Error):
+            self._look()
+
+    def _check_is_file(self, done: str) -> None:
+        if self._shows_edits:
+            raise _engine.Error(f"unsaved edits cannot be {done}: save them first, and use the file")
 
     def _numbers(self, band: int | Iterable[int] | None) -> list[int]:
         if band is None:
@@ -650,25 +689,11 @@ def warn_if_rough(is_rough: bool) -> None:
         warnings.warn(message, RoughPicture, stacklevel=3)
 
 
-def to_source(source: Raster | Path) -> str:
+def to_source(source: Raster | Path) -> str | _engine.Raster:
     """The engine opens it again, so that no thread waits for another that has it."""
-    return source.path if isinstance(source, Raster) else to_path(source)
-
-
-def to_count(number: int) -> int:
-    count = operator.index(number)
-    if count < 1:
-        raise ValueError(f"{count} is not a number from 1 on")
-    return count
-
-
-def to_corners(corners: Iterable[tuple[float, float]], least: int) -> list[tuple[float, float]]:
-    places = [(float(x), float(y)) for x, y in corners]
-    if len(places) < least:
-        raise ValueError(f"it takes {least} corners or more, and there are {len(places)}")
-    if not np.isfinite(places).all():
-        raise ValueError("the corners are not all numbers")
-    return places
+    if not isinstance(source, Raster):
+        return to_path(source)
+    return source._engine if source._shows_edits else source.path
 
 
 def to_rows(rows: Rows) -> list[tuple[float | None, float | None, float | None]]:
@@ -687,7 +712,7 @@ def to_rows(rows: Rows) -> list[tuple[float | None, float | None, float | None]]
 
 def to_base(
     level: float | None, base: Base | None, against: Raster | Path | None, against_band: int
-) -> float | str | tuple[str, int]:
+) -> float | str | tuple[str | _engine.Raster, int]:
     if [level, base, against].count(None) != 2:
         raise ValueError("give one of level, base and against")
     if against is not None:

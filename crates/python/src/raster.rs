@@ -1,24 +1,71 @@
 use std::path::{Path, PathBuf};
 
-use geotiffy_core::{Area, BandInfo, Crs, Drawing, Number, PlacedRaster, Style, Window, draw_map};
+use geotiffy_core::{
+    Area, BandInfo, Crs, Drawing, EditedView, Number, PlacedRaster, Style, Window, draw_map,
+};
 use pyo3::prelude::*;
 use pyo3::types::{PyByteArray, PyBytes, PyDict};
 
 use crate::crs::{Described, describe, read};
 use crate::{Error, Open, failed};
 
-/// A raster and what has been found out about it.
+/// What can be opened as a raster.
+#[derive(Clone)]
+pub enum Source {
+    File(PathBuf),
+    /// A file with edits that are not saved. Its own files go with the last of these.
+    Edited(EditedView),
+}
+
+impl Source {
+    /// The raster has to go before this.
+    pub fn open(&self) -> geotiffy_core::Result<geotiffy_core::Raster> {
+        match self {
+            Source::File(path) => geotiffy_core::Raster::open(path),
+            Source::Edited(view) => geotiffy_core::Raster::open_edited(view),
+        }
+    }
+}
+
+/// How the Python code names a raster that a tool needs beside the first one.
+#[derive(FromPyObject)]
+pub enum Named {
+    Edited(Py<Raster>),
+    File(PathBuf),
+}
+
+impl Named {
+    /// The tool opens it again, so that no thread waits for another that has it.
+    pub fn source(&self, py: Python) -> PyResult<Source> {
+        Ok(match self {
+            Named::File(path) => Source::File(path.clone()),
+            Named::Edited(raster) => match &raster.get().view {
+                Some(view) => Source::Edited(view.with(py, |view| view.clone())?),
+                None => return Err(Error::new_err("only edited rasters have no name")),
+            },
+        })
+    }
+}
+
+/// A raster and what has been found out about it. In the order in which they are closed.
 pub struct Opened {
     pub raster: geotiffy_core::Raster,
-    /// The same file on a map with the coordinate system that was asked for last.
+    /// The same on a map with the coordinate system that was asked for last.
     placed: Option<(Option<Crs>, PlacedRaster)>,
+    source: Source,
 }
 
 impl Opened {
-    pub fn open(path: &Path) -> geotiffy_core::Result<Self> {
+    pub fn open(source: Source) -> geotiffy_core::Result<Self> {
+        let raster = source.open()?;
         Ok(Opened {
-            raster: geotiffy_core::Raster::open(path)?,
             placed: None,
+            source: match source {
+                // Whole, for a script that goes to another folder.
+                Source::File(_) => Source::File(raster.info().path.clone()),
+                edited => edited,
+            },
+            raster,
         })
     }
 
@@ -27,7 +74,7 @@ impl Opened {
         let placed = match self.placed.take() {
             Some(placed) if placed.0 == crs => placed,
             _ => {
-                let raster = geotiffy_core::Raster::open(&self.raster.info().path)?;
+                let raster = self.source.open()?;
                 let placed = PlacedRaster::new(raster, crs.as_ref())?;
                 (crs, placed)
             }
@@ -39,6 +86,8 @@ impl Opened {
 #[pyclass(frozen, module = "geotiffy._engine")]
 pub struct Raster {
     pub open: Open<Opened>,
+    /// Of a raster that shows edits, the same as in `open`: no one has to wait for their turn with it.
+    view: Option<Open<EditedView>>,
 }
 
 /// What to draw.
@@ -57,14 +106,16 @@ type Position = (f64, f64, f64, f64, f64, f64);
 impl Raster {
     #[new]
     fn open(py: Python, path: PathBuf) -> PyResult<Self> {
-        let opened = py.detach(|| Opened::open(&path)).map_err(failed)?;
+        let opened = py.detach(|| Opened::open(Source::File(path)));
         Ok(Raster {
-            open: Open::new(opened),
+            open: Open::new(opened.map_err(failed)?),
+            view: None,
         })
     }
 
     fn close(&self, py: Python) -> PyResult<()> {
-        self.open.close(py)
+        self.open.close(py)?;
+        self.view.as_ref().map_or(Ok(()), |view| view.close(py))
     }
 
     /// Everything that the file says about itself.
@@ -242,6 +293,13 @@ impl Raster {
 }
 
 impl Raster {
+    pub fn of_edits(view: EditedView) -> geotiffy_core::Result<Self> {
+        Ok(Raster {
+            open: Open::new(Opened::open(Source::Edited(view.clone()))?),
+            view: Some(Open::new(view)),
+        })
+    }
+
     fn drawing(
         &self,
         py: Python,

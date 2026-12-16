@@ -8,7 +8,7 @@ use pyo3::prelude::*;
 
 use crate::crs::read;
 use crate::options::{range_of, unknown};
-use crate::raster::{Opened, Raster};
+use crate::raster::{Named, Opened, Raster};
 use crate::{Error, failed, job};
 
 type Progress = Option<Py<PyAny>>;
@@ -208,15 +208,19 @@ pub fn zones(
     band: usize,
     polygons: Option<PathBuf>,
     column: Option<String>,
-    values: Option<PathBuf>,
+    values: Option<Named>,
     values_band: usize,
     progress: Progress,
 ) -> PyResult<Vec<Zone>> {
+    let values = values
+        .as_ref()
+        .map(|values| values.source(py))
+        .transpose()?;
     raster.open.with(py, |open| {
         let outlines = (polygons.map(|file| Outlines::load(&file, column.as_deref())))
             .transpose()
             .map_err(failed)?;
-        let other = (values.map(geotiffy_core::Raster::open))
+        let other = (values.as_ref().map(|values| values.open()))
             .transpose()
             .map_err(failed)?;
         let zones = match (&outlines, &other) {
@@ -265,7 +269,7 @@ pub enum Against {
     /// Follows from the heights along each outline.
     Rim(String),
     /// Another file and its band.
-    File(PathBuf, usize),
+    Raster(Named, usize),
 }
 
 #[derive(IntoPyObject)]
@@ -296,6 +300,11 @@ pub fn volumes(
     outline: Option<(Corners, Option<String>)>,
     progress: Progress,
 ) -> PyResult<Vec<Volume>> {
+    let (other, rim) = match &against {
+        Against::Raster(other, band) => (Some((other.source(py)?, *band)), None),
+        Against::Rim(name) => (None, Some(rim(name)?)),
+        Against::Level(_) => (None, None),
+    };
     raster.open.with(py, |open| {
         let outlines = match (polygons, outline) {
             (Some((file, column)), _) => {
@@ -304,15 +313,18 @@ pub fn volumes(
             (None, Some((corners, crs))) => Some(Outlines::one(vec![corners], read(crs)?)),
             (None, None) => None,
         };
-        let other = match &against {
-            Against::File(file, _) => Some(geotiffy_core::Raster::open(file).map_err(failed)?),
-            _ => None,
-        };
-        let base = match (&against, &other) {
-            (&Against::File(_, band), Some(raster)) => Base::Raster { raster, band },
-            (&Against::Level(level), _) => Base::Level(level),
-            (Against::Rim(name), _) => Base::Rim(rim(name)?),
-            (Against::File(..), None) => unreachable!("it has been opened above"),
+        let other = (other.as_ref())
+            .map(|(source, band)| source.open().map(|raster| (raster, *band)))
+            .transpose()
+            .map_err(failed)?;
+        let base = match (&other, rim, against) {
+            (Some((raster, band)), ..) => Base::Raster {
+                raster,
+                band: *band,
+            },
+            (None, Some(rim), _) => Base::Rim(rim),
+            (None, None, Against::Level(level)) => Base::Level(level),
+            _ => unreachable!("the others have been looked at above"),
         };
         let found = job::run(progress, |on_progress| {
             (open.raster).volumes(band, outlines.as_ref(), &base, on_progress)

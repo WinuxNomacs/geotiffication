@@ -16,6 +16,7 @@ from the top left corner. Bands are counted from 1.
 
 from ._basics import Bounds, InexactConversion, Window
 from ._crs import Crs
+from ._editing import Edited, Editing, LossySave, UnsavedEdits, Where
 from ._engine import Error, engine_version
 from ._options import Changes, Place
 from ._raster import Band, Pixel, Raster, RoughPicture, open
@@ -31,9 +32,12 @@ __all__ = [
     "Contours",
     "Crs",
     "Damage",
+    "Edited",
+    "Editing",
     "Error",
     "Histogram",
     "InexactConversion",
+    "LossySave",
     "NewRaster",
     "Pixel",
     "Place",
@@ -41,8 +45,10 @@ __all__ = [
     "Raster",
     "RoughPicture",
     "Stats",
+    "UnsavedEdits",
     "ValueCounts",
     "Volume",
+    "Where",
     "Window",
     "Zone",
     "calculate",

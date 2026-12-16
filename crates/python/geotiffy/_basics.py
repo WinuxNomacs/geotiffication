@@ -6,7 +6,7 @@ import operator
 import os
 import warnings
 from collections.abc import Callable, Iterable
-from typing import Any, NamedTuple, TypeAlias
+from typing import Any, Final, NamedTuple, TypeAlias
 
 import numpy as np
 
@@ -40,6 +40,16 @@ PIXELS_AT_ONCE = 4 * 1024 * 1024
 
 class InexactConversion(UserWarning):
     """Places in a new file can be off, since no exact way leads from one coordinate system to the other."""
+
+
+class Unset:
+    """In place of a value, since `None` has a meaning of its own."""
+
+    def __repr__(self) -> str:
+        return "..."
+
+
+UNSET: Final = Unset()
 
 
 def tell(note: str | None) -> None:
@@ -99,6 +109,22 @@ def to_range(ends: Iterable[float]) -> tuple[float, float]:
     if len(numbers) != 2:
         raise ValueError(f"a range is two numbers, and not {len(numbers)}")
     return numbers[0], numbers[1]
+
+
+def to_count(number: int) -> int:
+    count = operator.index(number)
+    if count < 1:
+        raise ValueError(f"{count} is not a number from 1 on")
+    return count
+
+
+def to_corners(corners: Iterable[tuple[float, float]], least: int) -> list[tuple[float, float]]:
+    places = [(float(x), float(y)) for x, y in corners]
+    if len(places) < least:
+        raise ValueError(f"it takes {least} corners or more, and there are {len(places)}")
+    if not np.isfinite(places).all():
+        raise ValueError("the corners are not all numbers")
+    return places
 
 
 def to_path(path: Path) -> str:

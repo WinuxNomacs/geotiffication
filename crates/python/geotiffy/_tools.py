@@ -68,15 +68,24 @@ def calculate(
                     f'a single letter is a file by its order, so "{name}" cannot be the name of another one'
                 )
     else:
-        files = [(os.path.splitext(os.path.basename(file))[0], file) for file in to_sources(sources)]
+        files = [(to_name(source), to_source(source)) for source in to_list(sources)]
     request, progress = wanted("calculate", options)
     tell(_engine.calculate(formula, files, to_path(path), request, progress))
 
 
-def to_sources(sources: Iterable[Raster | Path]) -> list[str]:
+def to_list(sources: Iterable[Raster | Path]) -> list[Raster | Path]:
     if isinstance(sources, (str, os.PathLike, Raster)):
         raise TypeError("the sources are a list of files, also when there is only one")
-    return [to_source(source) for source in sources]
+    return [*sources]
+
+
+def to_sources(sources: Iterable[Raster | Path]) -> list[str | _engine.Raster]:
+    return [to_source(source) for source in to_list(sources)]
+
+
+def to_name(source: Raster | Path) -> str:
+    path = source.path if isinstance(source, Raster) else to_path(source)
+    return os.path.splitext(os.path.basename(path))[0]
 
 
 def to_bands(bands: Iterable[int] | None) -> list[int]:

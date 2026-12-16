@@ -2,6 +2,7 @@
 //! library. The Python code in `geotiffy/` gives it the shape that scripts use.
 
 mod crs;
+mod editing;
 mod job;
 mod making;
 mod measuring;
@@ -125,6 +126,8 @@ mod _engine {
     use super::Error;
     #[pymodule_export]
     use super::crs::{crs_from_epsg, crs_from_json};
+    #[pymodule_export]
+    use super::editing::{Editing, SavedCopy};
     #[pymodule_export]
     use super::making::{
         build_overviews, calculate, colours, contours, convert, join, reclassify, sieve, terrain,

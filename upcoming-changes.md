@@ -367,7 +367,7 @@ project.layers.append(geotiffy.Layer(basemap="openstreetmap"))
 project.save_picture("site.png", 2000)
 ```
 
-- **Which pixels:** one of `polygons`, `area`, `outline` (corners from the script), `line` with a `radius` (the brush), `pixel` or `everywhere=True`, with
+- **Which pixels:** one of `polygons`, `area`, `outline` (corners from the script), `line` with a `brush` (its radius), `pixel` or `everywhere=True`, with
   `crs` for their coordinates. To forget them is an error, not a change to everything.
 - **What they get:** `set`, `fill`, `add`, `multiply`, `smooth`. `describe` changes what the file says about itself, with the names that `create` has.
 - **`view()`** gives a `Raster` that shows the unsaved edits. It stays as it is when more edits follow, and ends when they are saved or given up.
@@ -379,7 +379,7 @@ project.save_picture("site.png", 2000)
 Steps:
 
 - [x] Engine: styles as text, a picture of an exact size, the metadata helper shared with the command
-- [ ] Editing in Python, with tests
+- [x] Editing in Python, with tests (`crates/python/geotiffy/_editing.py`, `crates/python/src/editing.rs`)
 - [ ] Projects, styles and basemaps in Python, with tests
 - [ ] `docs/python.md`, with examples that a test runs, and the README
 - [ ] Deliberate mistakes, all systems, merge
