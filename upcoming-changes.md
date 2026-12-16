@@ -300,7 +300,8 @@ Each part is a branch, merged when tested, with `README.md` and `upcoming-change
    Also of personal data in the files and in the whole history.
 2. `CHANGELOG.md`, a section "Install" in the README (Windows' warning, checking a download), version and date.
 3. A full trial run of the release. **The user** tries the MSI and the zip on Windows, with a short list.
-4. **The user** sets up PyPI once (account, and geotiffy as a "pending publisher", with the exact entries from Claude).
+4. PyPI: done by the user, 2026-12-16. geotiffy is a "pending publisher" on PyPI and on TestPyPI. So the upload can be rehearsed on
+   TestPyPI first, with a trial version. `pypi.yml` cannot do that yet.
 5. After the user's yes the tag is pushed. **The user** looks at the draft and publishes it. Then every download is checked, and `pip install geotiffy`.
 6. **The user** applies to SignPath. Signing becomes a small phase of its own once they accept.
 
@@ -347,10 +348,10 @@ replaces a published package, so the engine cannot go there as it is).
 - **Found by a test:** the list of licences grew from frame to frame, so that the button "Close" moved away from the pointer. Corrected.
 - **Checked:** 651 tests on Windows, 649 on Linux, 144 of the Python package on Windows. Each new test was seen failing. The real window on Windows
   with every button of `press-buttons.ps1`, and on Linux in WSL.
-- **Open, before the release:** the terms of the EPSG Dataset, whose data is in PROJ's database, have to be read by a person: its site refuses
-  programs (https://epsg.org/terms-of-use.html). The notices name the source and that page.
-- **The splash image** at the top of the README (added for the user, on `main`) shows commands and Rust code that do not exist, such as
-  `geotiffy describe`, `check` and `Engine::open`, and says "Early Development". To be replaced by the user before the release, if wanted.
+- **The terms of the EPSG Dataset,** whose data is in PROJ's database: the user says that they are fine for our use (2026-12-16). Its site refuses
+  programs (https://epsg.org/terms-of-use.html), so Claude has not read them. The notices name the source and that page.
+- **The splash image** at the top of the README showed commands that do not exist. Replaced on 2026-12-16 by one that the user had made from
+  Claude's prompt: the icon as a landscape. `assets/splash.jpg` is 2:1, so it is GitHub's social preview as well, which the user uploads.
 
 **Found out for part 2:** WiX 7.0.1 needs only the .NET runtime (tried with 10.0.16 as an unpacked zip), not the SDK: its package from NuGet is
 unpacked, and `dotnet wix.dll build -acceptEula wix7` runs it. `WixUI_Advanced` has the pages for the licence, "only for me" or "for everyone", the

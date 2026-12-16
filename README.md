@@ -1,4 +1,4 @@
-![geotiffy: view, edit and analyse GeoTIFF files in a desktop app, on the command line, and from Rust and Python](assets/splash.jpg)
+![Geotiffy: view, edit and analyse GeoTIFFs. Three map layers float above each other, and the pixels of the uppermost rise into a mountain](assets/splash.jpg)
 
 # geotiffy
 
