@@ -262,7 +262,7 @@ PyPI gets one wheel each for Windows and Linux.
 **Where the work stands (2026-12-16):** parts 1 to 3 are done and merged (results of [part 1](#results-of-packaging-part-1),
 [part 2](#results-of-packaging-part-2) and [part 3](#results-of-packaging-part-3)). Of part 4, the [review](#results-of-the-release-part-41-the-review) is done and
 merged. The documents and a trial run are done on the branch `release/0.1.0`
-([results](#results-of-the-release-part-42-and-43)). Waiting for the user: trying the installer and the zip, and a yes to the tag.
+([results](#results-of-the-release-part-42-and-43)). Waiting for the user: trying the zip and a very large file, and a yes to the tag.
 
 Each part is a branch, merged when tested, with `README.md` and `upcoming-changes.md` kept current.
 
@@ -438,6 +438,8 @@ people, names in folders or metadata. Coordinates are those of cities, and of th
 - **Trial run** 49909620296 is green, with the installer tested on GitHub's machine. Its files were then tried here: the tarball as the README
   says on clean Ubuntu 24.04 and Debian 12, the zip in a folder with a space and an accent, and both Python packages with Python 3.11. The
   files are in `ignored/trial` on the development computer.
+- **The installer, tried by the user** on Windows, 2026-12-16: installed only for them without an administrator, "Open with" and a double-click on
+  a `.tif`, the question about unsaved edits, uninstalled, and installed again. All of it worked.
 
 ### Results of packaging, part 1
 
