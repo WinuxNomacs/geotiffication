@@ -11,23 +11,42 @@ Coordinates are the easting and then the northing, or the longitude and then the
 from the top left corner. Bands are counted from 1.
 """
 
+from ._basics import Bounds, InexactConversion, Window
 from ._crs import Crs
 from ._engine import Error, engine_version
-from ._raster import Band, Bounds, Pixel, Raster, RoughPicture, Window, open
+from ._options import Changes, Place
+from ._raster import Band, Pixel, Raster, RoughPicture, open
+from ._results import Check, Contours, Damage, Histogram, Profile, Stats, ValueCounts, Volume, Zone
+from ._tools import calculate, merge, stack
 from ._writing import NewRaster, create, write
 
 __all__ = [
     "Band",
     "Bounds",
+    "Changes",
+    "Check",
+    "Contours",
     "Crs",
+    "Damage",
     "Error",
+    "Histogram",
+    "InexactConversion",
     "NewRaster",
     "Pixel",
+    "Place",
+    "Profile",
     "Raster",
     "RoughPicture",
+    "Stats",
+    "ValueCounts",
+    "Volume",
     "Window",
+    "Zone",
+    "calculate",
     "create",
     "engine_version",
+    "merge",
     "open",
+    "stack",
     "write",
 ]

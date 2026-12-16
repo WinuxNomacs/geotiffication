@@ -1,11 +1,11 @@
 use std::path::PathBuf;
 
-use geotiffy_core::{BandDescription, Blank, Compression, Description, Layout, Numbers};
-use pyo3::exceptions::PyValueError;
+use geotiffy_core::{BandDescription, Blank, Description};
 use pyo3::prelude::*;
 use pyo3::pybacked::PyBackedBytes;
 
 use crate::crs::read;
+use crate::options::{compression, layout, numbers};
 use crate::raster::part;
 use crate::{Open, failed, job};
 
@@ -41,15 +41,10 @@ struct Wanted {
 impl NewRaster {
     #[new]
     fn create(py: Python, path: PathBuf, wanted: Wanted) -> PyResult<Self> {
-        let numbers = (Numbers::ALL.into_iter())
-            .find(|numbers| numbers.name() == wanted.kind)
-            .ok_or_else(|| {
-                PyValueError::new_err(format!("no file holds numbers of the kind {}", wanted.kind))
-            })?;
         let blank = Blank {
             width: wanted.width,
             height: wanted.height,
-            numbers,
+            numbers: numbers(&wanted.kind)?,
             position: wanted.geotransform.map(Into::into),
             about: Description {
                 crs: read(wanted.crs)?,
@@ -99,33 +94,4 @@ impl NewRaster {
     fn give_up(&self, py: Python) -> bool {
         self.open.close(py)
     }
-}
-
-fn compression(name: &str, quality: u8, tolerance: f64) -> PyResult<Compression> {
-    Ok(match name {
-        "none" => Compression::None,
-        "lzw" => Compression::Lzw,
-        "deflate" => Compression::Deflate,
-        "zstd" => Compression::Zstd,
-        "jpeg" => Compression::Jpeg { quality },
-        "lerc" => Compression::Rounded { tolerance },
-        _ => {
-            return Err(PyValueError::new_err(format!(
-                "there is no compression \"{name}\": choose none, lzw, deflate, zstd, jpeg or lerc"
-            )));
-        }
-    })
-}
-
-fn layout(name: &str) -> PyResult<Layout> {
-    Ok(match name {
-        "tiles" => Layout::Tiles,
-        "strips" => Layout::Strips,
-        "cog" => Layout::CloudOptimized,
-        _ => {
-            return Err(PyValueError::new_err(format!(
-                "there is no layout \"{name}\": choose tiles, strips or cog"
-            )));
-        }
-    })
 }

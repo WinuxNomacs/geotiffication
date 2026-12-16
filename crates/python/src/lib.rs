@@ -3,6 +3,9 @@
 
 mod crs;
 mod job;
+mod making;
+mod measuring;
+mod options;
 mod raster;
 mod writing;
 
@@ -22,7 +25,7 @@ fn failed(error: geotiffy_core::Error) -> PyErr {
 }
 
 /// Something that is open in this process, until it is closed. Threads take turns with it.
-struct Open<T> {
+pub struct Open<T> {
     /// The process that opened it.
     process: u32,
     inner: std::sync::Mutex<Option<T>>,
@@ -89,6 +92,12 @@ mod _engine {
     use super::Error;
     #[pymodule_export]
     use super::crs::{crs_from_epsg, crs_from_json};
+    #[pymodule_export]
+    use super::making::{
+        build_overviews, calculate, colours, contours, convert, join, reclassify, sieve, terrain,
+    };
+    #[pymodule_export]
+    use super::measuring::{count_values, histogram, profile, stats, validate, volumes, zones};
     #[pymodule_export]
     use super::raster::Raster;
     #[pymodule_export]

@@ -23,6 +23,24 @@ pub struct Values {
     pub standard_deviation: f64,
 }
 
+impl Statistics {
+    /// The same for what the values stand for: each times the first number plus the second one, as
+    /// [`BandInfo::conversion`](crate::BandInfo::conversion) has them. Stays as it is when these numbers make no sense.
+    pub fn converted(mut self, (scale, offset): (f64, f64)) -> Self {
+        let is_possible = scale.is_finite() && offset.is_finite() && scale != 0.0;
+        if let Some(values) = self.values.as_mut().filter(|_| is_possible) {
+            let ends = [values.lowest, values.highest].map(|end| end * scale + offset);
+            *values = Values {
+                lowest: ends[0].min(ends[1]),
+                highest: ends[0].max(ends[1]),
+                mean: values.mean * scale + offset,
+                standard_deviation: values.standard_deviation * scale.abs(),
+            };
+        }
+        self
+    }
+}
+
 impl Raster {
     /// Reads a whole band, counted from 1, part by part, and sums it up.
     pub fn statistics(&self, band: usize, on_progress: OnProgress) -> Result<Statistics> {

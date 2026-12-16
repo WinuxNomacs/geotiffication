@@ -1,23 +1,29 @@
 use std::path::{Path, PathBuf};
 
-use geotiffy_core::{
-    Area, BandInfo, ConvertOptions, Crs, Drawing, Number, PlacedRaster, Style, Window, draw_map,
-};
+use geotiffy_core::{Area, BandInfo, Crs, Drawing, Number, PlacedRaster, Style, Window, draw_map};
 use pyo3::prelude::*;
 use pyo3::types::{PyByteArray, PyBytes, PyDict};
 
 use crate::crs::{Described, describe, read};
-use crate::{Error, Open, failed, job};
+use crate::{Error, Open, failed};
 
-struct Opened {
-    raster: geotiffy_core::Raster,
+/// A raster and what has been found out about it.
+pub struct Opened {
+    pub raster: geotiffy_core::Raster,
     /// The same file on a map with the coordinate system that was asked for last.
     placed: Option<(Option<Crs>, PlacedRaster)>,
 }
 
 impl Opened {
+    pub fn open(path: &Path) -> geotiffy_core::Result<Self> {
+        Ok(Opened {
+            raster: geotiffy_core::Raster::open(path)?,
+            placed: None,
+        })
+    }
+
     /// Without `crs`, in the coordinates of the file.
-    fn on_map(&mut self, crs: Option<Crs>) -> geotiffy_core::Result<&PlacedRaster> {
+    pub fn on_map(&mut self, crs: Option<Crs>) -> geotiffy_core::Result<&PlacedRaster> {
         let placed = match self.placed.take() {
             Some(placed) if placed.0 == crs => placed,
             _ => {
@@ -32,7 +38,7 @@ impl Opened {
 
 #[pyclass(frozen, module = "geotiffy._engine")]
 pub struct Raster {
-    open: Open<Opened>,
+    pub open: Open<Opened>,
 }
 
 /// What to draw.
@@ -42,7 +48,8 @@ enum Size {
     Exactly(usize, usize),
 }
 
-type Corners = (f64, f64, f64, f64);
+/// West, south, east and north.
+pub type Corners = (f64, f64, f64, f64);
 /// Six numbers in GDAL's order.
 type Position = (f64, f64, f64, f64, f64, f64);
 
@@ -50,14 +57,9 @@ type Position = (f64, f64, f64, f64, f64, f64);
 impl Raster {
     #[new]
     fn open(py: Python, path: PathBuf) -> PyResult<Self> {
-        let raster = py
-            .detach(|| geotiffy_core::Raster::open(path))
-            .map_err(failed)?;
+        let opened = py.detach(|| Opened::open(&path)).map_err(failed)?;
         Ok(Raster {
-            open: Open::new(Opened {
-                raster,
-                placed: None,
-            }),
+            open: Open::new(opened),
         })
     }
 
@@ -237,26 +239,6 @@ impl Raster {
             .map_err(failed)?;
         Ok(drawing.is_rough)
     }
-
-    fn convert(
-        &self,
-        py: Python,
-        result: PathBuf,
-        crs: Option<String>,
-        overwrite: bool,
-        progress: Option<Py<PyAny>>,
-    ) -> PyResult<()> {
-        let options = ConvertOptions {
-            crs: read(crs)?,
-            overwrite,
-            ..Default::default()
-        };
-        self.open.with(py, |open| {
-            job::run(progress, |on_progress| {
-                geotiffy_core::convert(&open.raster, &result, &options, on_progress)
-            })
-        })?
-    }
 }
 
 impl Raster {
@@ -269,12 +251,7 @@ impl Raster {
         style: Option<&Path>,
     ) -> PyResult<Drawing> {
         let crs = read(crs)?;
-        let area = area.map(|(west, south, east, north)| Area {
-            west,
-            south,
-            east,
-            north,
-        });
+        let area = area.map(area_of);
         if area.is_some_and(|area| !(area.width() > 0.0 && area.height() > 0.0)) {
             return Err(Error::new_err("the area to draw is empty"));
         }
@@ -311,6 +288,15 @@ fn sides(area: Area, longest: usize) -> (usize, usize) {
     let scale = longest as f64 / area.width().max(area.height());
     let side = |length: f64| ((length * scale).round() as usize).clamp(1, longest.max(1));
     (side(area.width()), side(area.height()))
+}
+
+pub fn area_of((west, south, east, north): Corners) -> Area {
+    Area {
+        west,
+        south,
+        east,
+        north,
+    }
 }
 
 pub fn part((x, y, width, height): (usize, usize, usize, usize)) -> Window {
