@@ -1,10 +1,12 @@
 """On Linux, Python's `multiprocessing` and many background workers copy ("fork") a process that is already running."""
 
+import gc
 import os
 import signal
 import sys
 import time
 import warnings
+from functools import partial
 
 import numpy as np
 import pytest
@@ -95,3 +97,55 @@ def test_an_unfinished_file_is_left_to_the_process_that_began_it(tmp_path):
     held[0].finish()
     assert np.array_equal(geotiffy.open(path).read(), ones)
     assert names(tmp_path) == ["new.tif"]
+
+
+def test_edits_are_left_to_the_process_that_made_them(tmp_path, source, monkeypatch):
+    folder = tmp_path / "temporary"
+    folder.mkdir()
+    monkeypatch.setenv("TMPDIR", str(folder))
+    raster = geotiffy.open(source)
+    held = [raster.edit()]
+    held[0].set(5, everywhere=True)
+    held.append(held[0].view())
+    temporary = names(folder)
+    assert temporary
+
+    def work(_):
+        edit, view = held
+        for use in [edit.undo, edit.save, view.read, partial(edit.set, 6, pixel=(0, 0))]:
+            with pytest.raises(geotiffy.Error, match="before this process was forked"):
+                use()
+        edit.close()
+        # Nothing else holds them: the copies end here.
+        held.clear()
+        del edit, view
+        gc.collect()
+        # It can make its own.
+        with geotiffy.open(source).edit() as own:
+            own.set(7, everywhere=True)
+            assert own.view().stats().highest == 7
+            own.undo()
+
+    assert in_forks(work, count=2) == [0, 0]
+    assert names(folder) == temporary
+    edit, view = held
+    assert view.stats().lowest == 5
+    edit.save()
+    assert raster.stats().lowest == 5
+    edit.close()
+    assert names(folder) == []
+
+
+def test_a_fork_downloads_tiles_after_its_parent_did(tmp_path, tiles):
+    basemap = geotiffy.Basemap("Mine", tiles.url)
+
+    def draw(west):
+        view = (west, 5000000, west + 100000, 5100000)
+        return geotiffy.Project([geotiffy.Layer(basemap=basemap)], crs=3857, view=view).picture(200)
+
+    def work(number):
+        assert (draw(1000000 * number)[..., 3] == 255).all()
+
+    work(5)
+    assert in_forks(work) == [0, 0, 0, 0]
+    work(6)

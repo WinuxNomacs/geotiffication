@@ -44,6 +44,19 @@ with geotiffy.open("a.tif") as dsm:
     names = [zone.name for zone in dsm.zones(zones="h.tif")]
     geotiffy.calculate("A - low", {"high": dsm, "low": "i.tif"}, "j.tif", compression="zstd")
     geotiffy.merge([dsm, "i.tif"], "k.tif", resampling="cubic")
+    with dsm.edit() as edit:
+        pixels: int = edit.set((1, 2), outline=[(0, 0), (5, 0), (5, 5)], crs=4326, bands=[1, 2]).pixels
+        edit.fill(everywhere=True, smooth=5, progress=print)
+        edit.describe(nodata=None, names=["height", None], metadata={"a": None})
+        old: str | None = edit.save(keep_old=True)
+        geotiffy.stack([edit.view(), dsm], "l.tif")
+    style = dsm.style()
+    style["show"]["ramp"]["colours"] = "viridis"
+    dsm.save_picture("m.png", (5, 5), style=style, basemap="openstreetmap")
+    project = geotiffy.Project([geotiffy.Layer(dsm, opacity=0.5), geotiffy.Layer(basemap=geotiffy.basemaps()[0])])
+    project.crs, project.view = 4326, (0, 0, 5, 5)
+    if project.crs is not None and project.layers[1].basemap is not None:
+        print(project.crs.epsg, project.layers[1].basemap.credit, project.picture(5).shape)
 """
     )
     (tmp_path / "wrong.py").write_text(
@@ -58,9 +71,13 @@ dsm.convert("d.tif", compresion="zstd")
 dsm.terrain("depth", "e.tif")
 dsm.contours("f.shp", 5, dtype="uint8")
 geotiffy.calculate("A", [dsm], "g.tif", fit="squeeze")
+dsm.edit().set(1, polygon="lake.geojson")
+dsm.edit().smooth(5, pixel=3)
+dsm.picture(basemap=5)
+geotiffy.Layer(5)
 """
     )
     done = run("mypy", "--strict", "right.py", folder=tmp_path)
     assert done.returncode == 0, done.stdout + done.stderr
     done = run("mypy", "--strict", "wrong.py", folder=tmp_path)
-    assert done.stdout.count("error:") == 7, done.stdout + done.stderr
+    assert done.stdout.count("error:") == 11, done.stdout + done.stderr

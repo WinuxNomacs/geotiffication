@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import contextlib
+import json
 import math
 import operator
 import os
@@ -23,12 +25,16 @@ from ._basics import (
     Window,
     tell,
     to_bounds,
+    to_corners,
+    to_count,
     to_path,
     to_range,
     to_size,
     to_window,
 )
 from ._crs import AnyCrs, Crs, definition
+from ._editing import Editing
+from ._looks import Basemap, Style, to_look, to_service, warn_of
 from ._options import Changes, Place, wanted
 from ._results import Check, Contours, Damage, Histogram, Profile, Stats, ValueCounts, Volume, Zone, arrays
 
@@ -41,10 +47,6 @@ Rows: TypeAlias = (
     | npt.NDArray[Any]
 )
 """Old values and their new ones: as in {1: 10, 2: None}, or as rows of a lower limit, an upper limit and a new value."""
-
-
-class RoughPicture(UserWarning):
-    """A picture was drawn from samples, since the file is large and has no overviews."""
 
 
 @dataclass(frozen=True)
@@ -90,7 +92,16 @@ class Raster:
 
     def __init__(self, path: Path) -> None:
         self._engine = _engine.Raster(to_path(path))
+        self._shows_edits = False
         self._look()
+
+    @classmethod
+    def _of_edits(cls, engine: _engine.Raster) -> Raster:
+        raster = cls.__new__(cls)
+        raster._engine = engine
+        raster._shows_edits = True
+        raster._look()
+        return raster
 
     def _look(self) -> None:
         about = self._engine.info()
@@ -238,7 +249,8 @@ class Raster:
         size: int | tuple[int, int] = 1024,
         area: tuple[float, float, float, float] | None = None,
         crs: AnyCrs | None = None,
-        style: Path | None = None,
+        style: Style | None = None,
+        basemap: Basemap | str | None = None,
     ) -> npt.NDArray[np.uint8]:
         """Draws it as the window shows it. The result has rows, columns, and red, green, blue and opacity.
 
@@ -246,12 +258,27 @@ class Raster:
             the file.
         area: the west, south, east and north of the part to draw, in the coordinates of `crs`. Without it, everything.
         crs: the coordinate system of the map. Without it, that of the file.
-        style: a file saved by the window. Without it, the one kept beside the raster, or else the first look.
+        style: a file saved by the window, or a dictionary as `style` gives it. Without it, the one kept beside the raster, or
+            else the first look.
+        basemap: map tiles to draw under it, which are downloaded: "openstreetmap", "sentinel-2-cloudless", the address of
+            another service, or a `Basemap`. Show the credit of the service wherever you show the picture.
         """
-        width, height, pixels, is_rough = self._engine.draw(*drawing(size, area, crs, style))
-        warn_if_rough(is_rough)
-        # A copy, since bytes cannot be changed.
-        return np.frombuffer(pixels, np.uint8).reshape(height, width, 4).copy()
+        width, height, pixels, is_rough, notes = self._engine.draw(*drawing(size, area, crs, style, basemap))
+        warn_of(is_rough, notes)
+        return to_pixels(width, height, pixels)
+
+    def style(self, style: Style | None = None) -> dict[str, Any]:
+        """How it is drawn, as a style file says it: to change it, and to give it to `picture`, `colours` or a `Layer`.
+
+            style = dsm.style()
+            style["show"]["ramp"]["colours"] = "viridis"
+            dsm.save_picture("dsm.png", style=style)
+
+        style: another one, whose ranges are then found for this raster. Without it, the one kept beside the raster, or else
+            the first look.
+        """
+        found: dict[str, Any] = json.loads(self._engine.style(to_look(style)))
+        return found
 
     def save_picture(
         self,
@@ -259,12 +286,13 @@ class Raster:
         size: int | tuple[int, int] = 1024,
         area: tuple[float, float, float, float] | None = None,
         crs: AnyCrs | None = None,
-        style: Path | None = None,
+        style: Style | None = None,
+        basemap: Basemap | str | None = None,
         *,
         overwrite: bool = False,
     ) -> None:
-        """Writes what `picture` draws to a PNG file."""
-        warn_if_rough(self._engine.save_picture(to_path(path), *drawing(size, area, crs, style), overwrite))
+        """Writes what `picture` draws to a PNG file, with the credit of its basemap as its copyright."""
+        warn_of(*self._engine.save_picture(to_path(path), *drawing(size, area, crs, style, basemap), overwrite))
 
     def convert(self, path: Path, *, bands: Iterable[int] | None = None, **options: Unpack[Changes]) -> None:
         """Makes a new GeoTIFF file of it. Without options, a copy with Deflate compression.
@@ -376,15 +404,14 @@ class Raster:
         result = to_path(path)
         tell(_engine.terrain(self._engine, what, result, percent, light, self._one(band), request, progress))
 
-    def colours(self, path: Path, style: Path | None = None, **options: Unpack[Changes]) -> None:
+    def colours(self, path: Path, style: Style | None = None, **options: Unpack[Changes]) -> None:
         """Makes a new file that holds it as it looks on the map, in red, green and blue, with every pixel that it has.
 
-        style: a file saved by the window. Without it, the one kept beside the raster, or else the first look.
+        style: as for `picture`.
         options: see `Changes`.
         """
         request, progress = wanted("colours", options)
-        look = None if style is None else to_path(style)
-        tell(_engine.colours(self._engine, to_path(path), look, request, progress))
+        tell(_engine.colours(self._engine, to_path(path), to_look(style), request, progress))
 
     def contours(
         self,
@@ -418,12 +445,26 @@ class Raster:
         tell(drawn["note"])
         return Contours(drawn["lines"], drawn["lowest"], drawn["highest"])
 
+    def edit(self) -> Editing:
+        """Starts to change its pixels, or what it says about itself. Nothing is written into the file until the edits are saved.
+
+            with dsm.edit() as edit:
+                edit.set(312.5, polygons="lake.geojson")
+                edit.fill(polygons="cars.geojson", smooth=5)
+                edit.save()
+
+        This raster shows the file, and so none of the edits before they are saved. `Editing.view` gives one that does.
+        """
+        self._check_is_file("edited")
+        return Editing(self)
+
     def build_overviews(self, *, overwrite: bool = False, progress: Progress | None = None) -> None:
         """Keeps smaller copies beside the file, with `.ovr` added to its name, so that programs show it quickly at every size.
         The file itself is not changed.
 
         overwrite: whether those that are beside it already may be replaced.
         """
+        self._check_is_file("given overviews")
         _engine.build_overviews(self._engine, overwrite, progress)
         self._look()
 
@@ -561,6 +602,7 @@ class Raster:
         With Deflate compression and in PNG files nearly any change is found, through checksums. Other kinds have none, so
         that a changed pixel can go unnoticed.
         """
+        self._check_is_file("checked")
         blocks, damaged, damage = _engine.validate(self._engine, progress)
         return Check(blocks, damaged, [Damage(**{**it, "window": Window(*it["window"])}) for it in damage])
 
@@ -577,12 +619,23 @@ class Raster:
         self.close()
 
     def __reduce__(self) -> tuple[Any, ...]:
-        # Another process opens the file itself.
+        self._check_is_file("sent to another process")
+        # Which opens the file itself.
         return (open, (self.path,))
 
     def __repr__(self) -> str:
         kinds = ", ".join(dict.fromkeys(band.kind for band in self.bands))
-        return f"<geotiffy.Raster {self.path!r}: {self.width} x {self.height}, {len(self.bands)} x {kinds}>"
+        edits = " with edits" if self._shows_edits else ""
+        return f"<geotiffy.Raster {self.path!r}{edits}: {self.width} x {self.height}, {len(self.bands)} x {kinds}>"
+
+    def _refresh(self) -> None:
+        """After another file has taken the place of the old one. Nothing is to be done when it is closed."""
+        with contextlib.suppress(_engine.Error):
+            self._look()
+
+    def _check_is_file(self, done: str) -> None:
+        if self._shows_edits:
+            raise _engine.Error(f"unsaved edits cannot be {done}: save them first, and use the file")
 
     def _numbers(self, band: int | Iterable[int] | None) -> list[int]:
         if band is None:
@@ -634,41 +687,31 @@ def drawing(
     size: int | tuple[int, int],
     area: tuple[float, float, float, float] | None,
     crs: AnyCrs | None,
-    style: Path | None,
-) -> tuple[int | tuple[int, int], Bounds | None, str | None, str | None]:
+    style: Style | None,
+    basemap: Basemap | str | None,
+) -> tuple[int | tuple[int, int], Bounds | None, str | None, tuple[str | None, str | None], dict[str, Any] | None]:
     """What the engine needs to draw."""
+    corners = None if area is None else to_bounds(area)
+    return to_sides(size), corners, definition(crs), to_look(style), to_service(basemap)
+
+
+def to_sides(size: int | tuple[int, int]) -> int | tuple[int, int]:
     sides = operator.index(size) if isinstance(size, (int, np.integer)) else to_size(size)
     if min(sides if isinstance(sides, tuple) else (sides,)) < 1:
         raise ValueError("a picture has at least one pixel")
-    corners = None if area is None else to_bounds(area)
-    return sides, corners, definition(crs), None if style is None else to_path(style)
+    return sides
 
 
-def warn_if_rough(is_rough: bool) -> None:
-    if is_rough:
-        message = "drawn roughly, from samples, since the file is large and has no overviews"
-        warnings.warn(message, RoughPicture, stacklevel=3)
+def to_pixels(width: int, height: int, pixels: bytes) -> npt.NDArray[np.uint8]:
+    """A copy, since bytes cannot be changed."""
+    return np.frombuffer(pixels, np.uint8).reshape(height, width, 4).copy()
 
 
-def to_source(source: Raster | Path) -> str:
+def to_source(source: Raster | Path) -> str | _engine.Raster:
     """The engine opens it again, so that no thread waits for another that has it."""
-    return source.path if isinstance(source, Raster) else to_path(source)
-
-
-def to_count(number: int) -> int:
-    count = operator.index(number)
-    if count < 1:
-        raise ValueError(f"{count} is not a number from 1 on")
-    return count
-
-
-def to_corners(corners: Iterable[tuple[float, float]], least: int) -> list[tuple[float, float]]:
-    places = [(float(x), float(y)) for x, y in corners]
-    if len(places) < least:
-        raise ValueError(f"it takes {least} corners or more, and there are {len(places)}")
-    if not np.isfinite(places).all():
-        raise ValueError("the corners are not all numbers")
-    return places
+    if not isinstance(source, Raster):
+        return to_path(source)
+    return source._engine if source._shows_edits else source.path
 
 
 def to_rows(rows: Rows) -> list[tuple[float | None, float | None, float | None]]:
@@ -687,7 +730,7 @@ def to_rows(rows: Rows) -> list[tuple[float | None, float | None, float | None]]
 
 def to_base(
     level: float | None, base: Base | None, against: Raster | Path | None, against_band: int
-) -> float | str | tuple[str, int]:
+) -> float | str | tuple[str | _engine.Raster, int]:
     if [level, base, against].count(None) != 2:
         raise ValueError("give one of level, base and against")
     if against is not None:

@@ -161,7 +161,7 @@ fn a_description_that_no_file_can_hold_is_refused() {
     let (_folder, path) = folder_with(|path| write_wide(path, &[], 1));
     let mut editing = start(&path);
     type Change = fn(&mut Description);
-    let changes: [(Change, &str); 12] = [
+    let changes: [(Change, &str); 20] = [
         (
             |now| now.nodata = Some(256.0),
             "cannot hold the nodata value 256",
@@ -192,6 +192,39 @@ fn a_description_that_no_file_can_hold_is_refused() {
             },
             "twice",
         ),
+        (
+            |now| {
+                now.metadata
+                    .extend([("a".into(), "b".into()), ("A".into(), "c".into())])
+            },
+            "A is there twice",
+        ),
+        // GDAL loses these on the way through the file.
+        (
+            |now| now.metadata.push(("a ".into(), "b".into())),
+            "begins or ends with a space",
+        ),
+        (
+            |now| now.metadata.push(("a".into(), String::new())),
+            "cannot keep the text of a",
+        ),
+        (
+            |now| now.metadata.push(("a".into(), " b".into())),
+            "cannot keep the text of a",
+        ),
+        (
+            |now| now.metadata.push(("a".into(), "b\u{1}".into())),
+            "cannot keep the text of a",
+        ),
+        (
+            |now| now.metadata.push(("a".into(), "b\r\nc".into())),
+            "cannot keep the text of a",
+        ),
+        (|now| now.bands[0].name = " b".into(), "cannot keep \"b\""),
+        (
+            |now| now.bands[0].unit = "b\u{7f}".into(),
+            "cannot keep \"b\"",
+        ),
     ];
     for (change, part) in changes {
         let mut description = editing.description().clone();
@@ -203,6 +236,27 @@ fn a_description_that_no_file_can_hold_is_refused() {
         assert!(error.contains(part), "{error}");
         assert!(!editing.can_undo() && !editing.has_unsaved());
     }
+}
+
+#[test]
+fn unusual_texts_are_kept_as_they_are() {
+    let (_folder, path) = folder_with(|path| write_wide(path, &[], 1));
+    let mut editing = start(&path);
+    let texts = ["b ", "b\nc", "b\tc", "b=c:d", "<&>\"']]>&amp;", "Höhe 高さ"];
+    let expected: Vec<(String, String)> = (texts.iter().enumerate())
+        .map(|(index, text)| (format!("a{index}"), (*text).to_owned()))
+        .collect();
+    let mut description = editing.description().clone();
+    description.metadata = expected.clone();
+    description.bands[0].name = texts[4].into();
+    description.bands[0].unit = texts[5].into();
+    assert!(editing.describe(description, false, &mut go_on).unwrap());
+    // Fails when the new file says anything else.
+    let copy = editing.prepare_save(&mut go_on).unwrap();
+    editing.finish_save(copy, false).unwrap();
+    let found = start(&path).description().clone();
+    assert_eq!(found.metadata, expected);
+    assert_eq!(found.bands[0].name, texts[4]);
 }
 
 #[test]

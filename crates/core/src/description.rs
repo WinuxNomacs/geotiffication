@@ -9,7 +9,7 @@ use gdal::{Dataset, Metadata};
 use crate::compute::succeeded;
 use crate::crs::{Crs, are_same};
 use crate::engine;
-use crate::error::{Error, Result};
+use crate::error::{Error, Result, printable};
 use crate::numbers::Numbers;
 use crate::raster::Raster;
 
@@ -78,6 +78,22 @@ impl BandDescription {
 }
 
 impl Description {
+    /// Gives an entry of the metadata a text, or takes it away. Fails when there is none to take away.
+    pub fn set_metadata(&mut self, name: &str, text: Option<&str>) -> Result<()> {
+        let old = self.metadata.iter().position(|entry| entry.0 == name);
+        match (old, text) {
+            (Some(old), None) => {
+                self.metadata.remove(old);
+            }
+            (Some(old), Some(text)) => text.clone_into(&mut self.metadata[old].1),
+            (None, None) => {
+                return Err(Error::new(format!("there is no entry {name} to take away")));
+            }
+            (None, Some(text)) => self.metadata.push((name.to_owned(), text.to_owned())),
+        }
+        Ok(())
+    }
+
     pub(crate) fn of(raster: &Raster) -> Result<Self> {
         let info = raster.info();
         let bands = (1..=info.bands.len())
@@ -193,9 +209,38 @@ impl Description {
                     "{POINT_OR_AREA} says where the pixels lie, so it cannot be changed"
                 )));
             }
-            if self.metadata[..index].iter().any(|other| other.0 == *key) {
+            // GDAL finds an entry by its name in any case.
+            if (self.metadata[..index].iter()).any(|other| other.0.eq_ignore_ascii_case(key)) {
                 return Err(Error::new(format!("{key} is there twice")));
             }
+        }
+        for (key, value) in self
+            .metadata
+            .iter()
+            .filter(|entry| !old.metadata.contains(entry))
+        {
+            if key.trim() != key {
+                return Err(Error::new(format!(
+                    "\"{key}\" cannot be the name of an entry: it begins or ends with a space"
+                )));
+            }
+            if value.is_empty() || !is_kept(value) {
+                return Err(Error::new(format!(
+                    "a GeoTIFF file cannot keep the text of {key}: it must not be empty, begin with a space or hold \
+                     control characters"
+                )));
+            }
+        }
+        let is_new = |text: &&String| {
+            !(old.bands.iter()).any(|band| [&band.name, &band.unit].contains(text))
+        };
+        let of_bands = self.bands.iter().flat_map(|band| [&band.name, &band.unit]);
+        if let Some(text) = of_bands.filter(is_new).find(|text| !is_kept(text)) {
+            return Err(Error::new(format!(
+                "a GeoTIFF file cannot keep \"{}\": a name and a unit must not begin with a space or hold control \
+                 characters",
+                printable(text)
+            )));
         }
         Ok(())
     }
@@ -299,6 +344,14 @@ fn set_nodata(band: &RasterBand, nodata: Option<f64>) -> Result<()> {
             (Some(nodata), _) => gdal_sys::GDALSetRasterNoDataValue(handle, nodata),
         }
     })
+}
+
+/// Whether GDAL finds a text again as it was written. It keeps texts as XML, and skips the spaces before them.
+fn is_kept(text: &str) -> bool {
+    !text.starts_with(|first: char| first.is_whitespace())
+        && !text
+            .chars()
+            .any(|c| c.is_control() && c != '\n' && c != '\t')
 }
 
 fn text(text: &str) -> Result<CString> {

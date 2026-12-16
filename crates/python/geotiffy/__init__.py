@@ -7,6 +7,9 @@
         heights = dsm.read()                       # a numpy array, with NaN where there is no data
         geotiffy.write("doubled.tif", heights * 2, like=dsm)
         dsm.contours("lines.shp", 5)               # its tools make files, or return numbers
+        with dsm.edit() as edit:                   # edits with undo
+            edit.fill(polygons="cars.geojson")
+            edit.save()
 
     geotiffy.calculate("A - B", ["dsm.tif", "dtm.tif"], "height.tif")
 
@@ -16,40 +19,54 @@ from the top left corner. Bands are counted from 1.
 
 from ._basics import Bounds, InexactConversion, Window
 from ._crs import Crs
+from ._editing import Edited, Editing, LossySave, UnsavedEdits, Where
 from ._engine import Error, engine_version
+from ._looks import Basemap, IncompletePicture, RoughPicture, basemaps
 from ._options import Changes, Place
-from ._raster import Band, Pixel, Raster, RoughPicture, open
+from ._projects import Layer, Project, open_project
+from ._raster import Band, Pixel, Raster, open
 from ._results import Check, Contours, Damage, Histogram, Profile, Stats, ValueCounts, Volume, Zone
 from ._tools import calculate, merge, stack
 from ._writing import NewRaster, create, write
 
 __all__ = [
     "Band",
+    "Basemap",
     "Bounds",
     "Changes",
     "Check",
     "Contours",
     "Crs",
     "Damage",
+    "Edited",
+    "Editing",
     "Error",
     "Histogram",
+    "IncompletePicture",
     "InexactConversion",
+    "Layer",
+    "LossySave",
     "NewRaster",
     "Pixel",
     "Place",
     "Profile",
+    "Project",
     "Raster",
     "RoughPicture",
     "Stats",
+    "UnsavedEdits",
     "ValueCounts",
     "Volume",
+    "Where",
     "Window",
     "Zone",
+    "basemaps",
     "calculate",
     "create",
     "engine_version",
     "merge",
     "open",
+    "open_project",
     "stack",
     "write",
 ]

@@ -1,3 +1,5 @@
+import warnings
+
 import numpy as np
 import pytest
 from conftest import names
@@ -61,3 +63,22 @@ def test_a_picture_is_saved_as_a_png_file_once(hills, tmp_path):
     with pytest.raises(geotiffy.Error, match="cannot use the style"):
         raster.picture(style=tmp_path / "missing.json")
     assert names(tmp_path) == ["hills.png", "hills.tif"]
+
+
+def test_a_rough_picture_is_told(tmp_path):
+    path = tmp_path / "large.tif"
+    with geotiffy.create(path, dtype="uint8", width=12000, height=12000, crs=32631, bounds=(0, 0, 12000, 12000)) as new:
+        new.write(np.full((100, 12000), 200, "uint8"), window=(0, 0, 12000, 100))
+    raster = geotiffy.open(path)
+    project = geotiffy.Project([geotiffy.Layer(raster)])
+    with pytest.warns(geotiffy.RoughPicture, match="no overviews") as told:
+        raster.picture(50)
+        raster.save_picture(tmp_path / "a.png", 50)
+        project.picture(50)
+        project.save_picture(tmp_path / "b.png", 50)
+    assert [it.filename for it in told] == [__file__] * 4
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        raster.picture(50, area=(0, 0, 1000, 1000))
+        raster.build_overviews()
+        raster.picture(50)

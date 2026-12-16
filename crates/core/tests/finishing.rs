@@ -191,6 +191,15 @@ fn unique_values_still_match_after_they_have_been_saved() {
     let beside = Style::beside(&path);
     style.save(&beside, &[&path], false).unwrap();
     let saved = Style::load(&beside).unwrap();
+    // The same as text, as a script passes it on.
+    let text = saved.to_json().unwrap();
+    assert_eq!(text.trim(), fs::read_to_string(&beside).unwrap().trim());
+    assert_eq!(Style::from_json(&text).unwrap(), saved);
+    let error = Style::from_json("{}").unwrap_err().to_string();
+    assert_eq!(
+        error,
+        "cannot use the style: it is not a style made by geotiffy"
+    );
     let draw = |style: &Style| raster.draw(style, raster.extent(), 1, 1).unwrap();
     assert_eq!(draw(&saved), draw(&style));
     assert_ne!(pixel(&draw(&saved), 0, 0), [128, 128, 128, 255]);

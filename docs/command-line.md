@@ -444,7 +444,8 @@ in `%LOCALAPPDATA%\geotiffy\tiles` on Windows, `~/Library/Caches/geotiffy/tiles`
 are deleted past 500 MB. Without a network, kept tiles are used however old they are. A tile that cannot be had leaves its place
 see-through, with a coarser tile enlarged when there is one, and a note on stderr says how many are missing; the exit code is still 0.
 The picture carries the credit its services ask for in its `Copyright` text, and a note on stderr asks to show it wherever the
-picture is shown. A service is asked for at most two tiles at once, and left alone as long as it asks to be.
+picture is shown. A service is asked for at most two tiles at once, and left alone as long as it asks to be, or for a minute
+when it did not answer 8 times in a row.
 
 A style that is damaged, made by a later version, or names a band that the file does not have is an error, also when it is
 the one beside the file. The window opens such a file in its first look instead, and says why.

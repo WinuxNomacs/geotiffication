@@ -2,26 +2,16 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from types import TracebackType
-from typing import Any, Final, TypedDict, Unpack
+from typing import Any, TypedDict, Unpack
 
 import numpy as np
 import numpy.typing as npt
 
 from . import _engine
-from ._basics import PIXELS_AT_ONCE, Path, Progress, Window, to_bounds, to_kind, to_path, to_window
+from ._basics import PIXELS_AT_ONCE, UNSET, Path, Progress, Unset, Window, to_bounds, to_kind, to_path, to_window
 from ._crs import AnyCrs, definition
 from ._options import Compression, Layout, storing
 from ._raster import Raster
-
-
-class Unset:
-    """In place of a value, since `None` has a meaning of its own."""
-
-    def __repr__(self) -> str:
-        return "as in `like`"
-
-
-UNSET: Final = Unset()
 
 
 class NewRaster:

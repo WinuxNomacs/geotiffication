@@ -8,20 +8,22 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Up next, up to the first release**
 
-1. Python SDK ([in work](#up-next-python-sdk): parts 1 to 3, the trial, files and pixels, and the tools, are done; part 4, editing and projects, is next)
-2. Packaging and first release (Windows, Linux)
+1. Packaging and first release (Windows, Linux)
 
 **Later**
 
-3. macOS
-4. Vector layers: viewing
-5. Vector layers: editing and analysis
-6. Remote files (cloud-optimized GeoTIFF over HTTP)
-7. The raster features marked "Later"
-8. Background themes
+2. macOS
+3. Vector layers: viewing
+4. Vector layers: editing and analysis
+5. Remote files (cloud-optimized GeoTIFF over HTTP)
+6. The raster features marked "Later"
+7. Background themes
 
 **Done**
 
+- Python SDK (2026-12-15): the package `geotiffy` reads, writes, edits, analyses and draws files from Python 3.11 on, and opens and makes projects. Code in
+  `crates/python`, tests in `crates/python/tests`, the guide in [docs/python.md](docs/python.md), design and results [below](#done-python-sdk). It goes to PyPI with the
+  first release.
 - The editor no longer checks the code without end after a change to GDAL's build (2026-12-15, reported by the user): the build unpacks GDAL and
   PROJ without their `.md` and `.toml` files (`unpack` in `crates/gdal-src/build.rs`). rust-analyzer watches the folder they went to, and each
   change there made it start its check, and with it the build of GDAL, again. Shown with rust-analyzer on a copy of the repository and a script in
@@ -202,7 +204,7 @@ UI.
 - Upstream's CI config does not cover 64-bit ARM Linux, so treat it as untested.
 - GEOS is LGPL, and linking it statically affects the program's licence. Leave it out unless a feature needs it.
 
-## Up next: Python SDK
+## Done: Python SDK
 
 Planned with the user on 2026-12-15.
 
@@ -349,6 +351,33 @@ with dsm.edit() as edit:
 - **The tests run on** Python 3.11, 3.12 and 3.14 on Linux, and 3.14 on Windows, where they take 34 s.
 - **An idea for later:** a change of coordinate system between two datums takes 0.8 s for a tiny file, half of it to say how far places can be off. It looks up
   the ways from one to the other twice, as the command does.
+
+### Results of the Python SDK, part 4
+
+- **What a script can do now:** everything that the commands and the window do with files. `raster.edit()` starts edits with undo, `raster.style()` gives a style to
+  change and use, pictures take `basemap=`, and `Project`, `Layer` and `open_project` make, open, draw and save maps.
+  [docs/python.md](docs/python.md) is the guide. A test runs all of its examples, and those of the README.
+- **Where it is:** `crates/python/geotiffy` (`_editing.py`, `_looks.py`, `_projects.py`) and `crates/python/src` (`editing.rs`, `looks.rs`, `projects.rs`). Tests:
+  `test_editing.py`, `test_maps.py`, `test_pictures.py`, `test_forked.py` and `test_readme.py`. The engine got styles as text, pictures of an exact size, a basemap under one
+  raster, and downloads that can be stopped.
+- **Rules chosen** (to be changed if the user disagrees):
+  - Which pixels an edit changes has to be said: one of `polygons`, `outline`, `area`, `line` with a `brush`, `pixel`, or `everywhere=True`.
+  - `edit.view()` gives a raster with the edits so far, for every tool. It is closed when the edits are saved or given up.
+  - Edits that are not saved at the end of `with` are given up, with the warning `UnsavedEdits`.
+  - Styles are dictionaries with what a style file holds.
+  - A service that only a project names is left out, with a warning, until the script gives it itself.
+  - A project with files on other computers is refused unless `other_computers=True`, since Windows offers such a computer the user's login.
+- **Found on the way and repaired, for the program too:**
+  - A server of map tiles that did not answer held a picture for up to 30 seconds for every two tiles, more than an hour at worst. After 8 requests in a row without an answer it is
+    now left alone for a minute (`web.rs`), and in Python Ctrl+C works while tiles are downloaded.
+  - Metadata with an empty text, or one that begins with a space, could be given but not saved: "the new file differs in its metadata". GDAL drops such texts. They are refused
+    when they are given, with the reason (`description.rs`).
+- **Open:** the command `picture` opens the files of a project on other computers without asking, while the window asks and Python refuses. It could refuse too, with an option to allow it.
+- **Checked:** 644 tests of the engine, the commands and the window pass on Windows and 643 on Linux; those of the package on Python 3.11, 3.12 and 3.14 on Linux, and 3.14 on
+  Windows (149 tests, 50 s). Of 160 deliberate mistakes in the Python and Rust code, 15 went unnoticed at first. Tests now notice all but two: one changes nothing, and one only lets
+  `Basemap` ignore an argument that does not exist. A project made in Python opens in the window, and the command `picture` draws the same picture of it, byte for byte. Encrypted
+  connections work inside Python (tried with a local server whose certificate is refused); no tiles of a real service were downloaded from Python.
+- **An idea for later:** writing an array into a part of an existing file, as an edit that can be undone. Now a script writes a new file with `like=`.
 
 ### What can go wrong (each gets a test that makes it happen)
 
@@ -1673,7 +1702,7 @@ On 2026-12-13, with rasterio 1.5.2 on 20 threads, on a generated 40,000 x 40,000
 Each is planned in detail with the user before it is built.
 
 1. **Python SDK.** The core library is the Rust SDK already, with an API kept easy to wrap. This phase adds the
-   Python package. Planned: see [above](#up-next-python-sdk).
+   Python package. Planned: see [above](#done-python-sdk).
 2. **Packaging and first release.** Downloads, checksums, signing, the association with file types, third-party notices
     (also the sentence that the Independent JPEG Group asks for) and the release workflow. Signing can cost money, and workflows need the user's approval.
 3. **macOS.** Needs a Mac to check the app by hand.
@@ -1733,4 +1762,4 @@ QGIS is GPL-2.0 and this program is MIT or Apache-2.0: follow its behaviour, but
 - 2026-12-15: basemaps: OpenStreetMap and Sentinel-2 cloudless are listed, and a user can add others by their address; projects keep
   a basemap, and the window asks once before it connects to a service for one ([details](#done-basemap)).
 - 2026-12-15: the Python SDK: a script opens a file and uses its tools, reads and writes numpy arrays, and the package holds only the library
-  ([details](#up-next-python-sdk)).
+  ([details](#done-python-sdk)).

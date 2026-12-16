@@ -1,7 +1,7 @@
 # CLAUDE.md
 
 geotiffy: one cross-platform program to view, edit and analyse GeoTIFF files, as a native desktop app, a CLI
-and an SDK (Rust, then Python). Windows and Linux come first, then macOS.
+and an SDK (Rust and Python). Windows and Linux come first, then macOS.
 
 Stack: Rust, with GDAL and PROJ linked statically, and egui for the app.
 
@@ -46,6 +46,7 @@ After a change to the app, use the `check-window` skill: the tests draw without 
   written through `new_file.rs`, and `web.rs` is the only place that uses the network.
 - `crates/geotiffy`: the program: command line (`main.rs` and a file for each command) and window (`app/`).
 - `docs/command-line.md`: the commands. Scripts depend on its JSON names and exit codes, so change them with care.
+- `docs/python.md`: the guide to the Python package. A test runs its examples, and those of the README.
 - `crates/gdal-src`: builds the official releases of GDAL and PROJ, with datum grids and a newer libpng inside, and replaces the
   crates.io package of that name. To update one, change its version and checksum in `downloads.rs`. `border.rs` changes two grids and
   PROJ's database: after an update of PROJ the build stops once and prints a new checksum for it. After an update of GDAL, check whether it still needs

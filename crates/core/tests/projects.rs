@@ -1,9 +1,10 @@
 use std::fs;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use geotiffy_core::{
-    Area, Basemap, Colours, Crs, Drawn, LayerContent, MOST_LAYERS, Picture, PlacedRaster, Project,
-    ProjectLayer, Ramp, Raster, Service, Style, Tiles, Web, draw_map,
+    Area, Basemap, Colours, Crs, Drawn, LayerContent, MOST_LAYERS, Picture, PictureSize,
+    PlacedRaster, Project, ProjectLayer, Ramp, Raster, Service, Style, Tiles, Web, draw_map,
 };
 use tempfile::TempDir;
 use test_files::tile_server::{TileServer, tile_colour};
@@ -104,7 +105,7 @@ fn a_folder_moved_with_its_project_still_opens_and_files_elsewhere_keep_their_pl
     let outside = std::path::absolute(&outside).unwrap();
     let lower = std::path::absolute(moved_folder.join(lower)).unwrap();
     assert_eq!(files, [outside.as_path(), lower.as_path()]);
-    assert!(opened.draw(100, &Web::new(None), &[]).is_ok());
+    assert!(opened.draw(100, &Web::new(None), &[], &mut go_on).is_ok());
 }
 
 #[test]
@@ -275,7 +276,7 @@ fn a_project_draws_its_shown_layers_in_order_over_its_view() {
         .collect();
     // The view is 400 m wide and the finest layer has pixels of 2 m.
     let web = Web::new(None);
-    let drawing = project.draw(1000, &web, &[]).unwrap().drawing;
+    let drawing = project.draw(1000, &web, &[], &mut go_on).unwrap().drawing;
     assert_eq!((drawing.picture.width, drawing.picture.height), (200, 200));
     let layers = [
         Drawn::Raster {
@@ -294,25 +295,73 @@ fn a_project_draws_its_shown_layers_in_order_over_its_view() {
         draw_map(&layers, view, 200, 200).unwrap().picture.rgba
     );
 
-    let small = project.draw(50, &web, &[]).unwrap().drawing;
+    let small = project.draw(50, &web, &[], &mut go_on).unwrap().drawing;
     assert_eq!((small.picture.width, small.picture.height), (50, 50));
 
     project.layers[0].is_visible = false;
     project.view = None;
-    let drawing = project.draw(10_000, &web, &[]).unwrap().drawing;
+    let drawing = project.draw(10_000, &web, &[], &mut go_on).unwrap().drawing;
     let whole = below
         .draw_whole(project.layers[1].style().unwrap(), 10_000)
         .unwrap();
     assert_eq!(drawing.picture.rgba, whole.picture.rgba);
 
     project.layers[1].opacity = 0.0;
-    let error = project.draw(100, &web, &[]).unwrap_err().to_string();
+    let error = project
+        .draw(100, &web, &[], &mut go_on)
+        .unwrap_err()
+        .to_string();
     assert_eq!(error, "the project shows nothing to draw");
     project.layers[1].opacity = 1.0;
     drop((top, below));
     fs::remove_file(project.layers[1].file().unwrap()).unwrap();
-    let error = project.draw(100, &web, &[]).unwrap_err().to_string();
+    let error = project
+        .draw(100, &web, &[], &mut go_on)
+        .unwrap_err()
+        .to_string();
     assert!(error.starts_with("cannot draw"), "{error}");
+}
+
+#[test]
+fn a_picture_can_have_an_exact_size_and_a_map_without_a_system_gets_that_of_its_lowest_raster() {
+    let (folder, _file, mut project) = survey();
+    let web = Web::new(None);
+    let mut add = |place: usize, name: &str, write: &dyn Fn(&Path)| {
+        let file = folder.path().join(name);
+        write(&file);
+        let style = Raster::open(&file).unwrap().first_style().unwrap();
+        let layer = ProjectLayer {
+            name: name.into(),
+            is_visible: true,
+            opacity: 1.0,
+            content: LayerContent::File { file, style },
+        };
+        project.layers.insert(place, layer);
+    };
+    // The first is in degrees, and lies in view. The last has no system, so it cannot give the map one.
+    add(0, "degrees.tif", &|file| {
+        test_files::write_hills(file, 4326, (-81.0, 40.649), (0.00001, -0.00001));
+    });
+    add(3, "nowhere.tif", &|file| {
+        test_files::write_numbers(file, (2, 2), &[1_f32, 2.0, 3.0, 4.0]);
+    });
+    let draw = |project: &Project| {
+        let drawn = project.draw(PictureSize::Exactly(200, 200), &web, &[], &mut go_on);
+        drawn.unwrap().drawing.picture
+    };
+    let expected = draw(&project);
+    project.crs = None;
+    assert!(draw(&project) == expected, "the layers lie elsewhere");
+    project.layers[0].is_visible = false;
+    assert!(draw(&project) != expected, "the layer in degrees is seen");
+
+    let wide = project.draw(PictureSize::Exactly(700, 30), &web, &[], &mut go_on);
+    let picture = wide.unwrap().drawing.picture;
+    assert_eq!((picture.width, picture.height), (700, 30));
+}
+
+fn go_on(_: f64) -> ControlFlow<()> {
+    ControlFlow::Continue(())
 }
 
 /// A service that a user added, with a key, served from 127.0.0.1.
@@ -381,7 +430,7 @@ fn a_project_draws_a_basemap_under_its_rasters_only_from_a_service_this_computer
     }
     let web = Web::new(None);
 
-    let unknown = kept.draw(1000, &web, &[]).unwrap();
+    let unknown = kept.draw(1000, &web, &[], &mut go_on).unwrap();
     assert!(server.requests().is_empty());
     assert_eq!(unknown.notes.len(), 1, "{:?}", unknown.notes);
     assert!(
@@ -400,12 +449,14 @@ fn a_project_draws_a_basemap_under_its_rasters_only_from_a_service_this_computer
         name: "Other tiles".into(),
         ..service.clone()
     };
-    let other = kept.draw(1000, &web, &[elsewhere, renamed]).unwrap();
+    let other = kept
+        .draw(1000, &web, &[elsewhere, renamed], &mut go_on)
+        .unwrap();
     assert!(server.requests().is_empty());
     assert_eq!(other.notes, unknown.notes);
 
     let known = kept
-        .draw(1000, &web, std::slice::from_ref(&service))
+        .draw(1000, &web, std::slice::from_ref(&service), &mut go_on)
         .unwrap();
     assert!(known.notes.is_empty(), "{:?}", known.notes);
     assert_eq!(known.credits, ["© my tiles"]);
@@ -438,7 +489,11 @@ fn a_project_draws_a_basemap_under_its_rasters_only_from_a_service_this_computer
     }
     let under = (basemap.draw(view, picture.width, picture.height, level, &tiles)).unwrap();
     let alone = project.layers.remove(1);
-    let raster = project.draw(1000, &web, &[]).unwrap().drawing.picture;
+    let raster = project
+        .draw(1000, &web, &[], &mut go_on)
+        .unwrap()
+        .drawing
+        .picture;
     project.layers.push(alone);
     let (mut beside, mut on) = (0, 0);
     for at in (0..picture.rgba.len()).step_by(4) {
@@ -458,13 +513,28 @@ fn a_project_draws_a_basemap_under_its_rasters_only_from_a_service_this_computer
         "{beside} beside, {on} on the raster"
     );
 
+    // A raster alone over the same tiles looks the same.
+    let ProjectLayer {
+        content: LayerContent::File { file, style },
+        ..
+    } = &project.layers[0]
+    else {
+        unreachable!("it is a file");
+    };
+    let hills = PlacedRaster::new(Raster::open(file).unwrap(), Some(&crs)).unwrap();
+    let style = hills.find_ranges(style, view).unwrap();
+    let own = own_service(&server);
+    let size = (picture.width, picture.height);
+    let alone = (hills.draw_over(&own, Some(&crs), &style, view, size, &web, &mut go_on)).unwrap();
+    assert!(alone.drawing.picture == *picture && alone.credits == known.credits);
+
     // Tiles that cannot be downloaded are left out, and said so.
     let failing = TileServer::start(|_| test_files::tile_server::Reply::new(500, Vec::new()));
     let service = own_service(&failing);
     if let LayerContent::Basemap(kept) = &mut project.layers[1].content {
         *kept = service.clone();
     }
-    let missing = project.draw(1000, &web, &[service]).unwrap();
+    let missing = project.draw(1000, &web, &[service], &mut go_on).unwrap();
     assert_eq!(missing.notes.len(), 1, "{:?}", missing.notes);
     let note = &missing.notes[0];
     assert!(

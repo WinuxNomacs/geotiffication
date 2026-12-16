@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::io::Cursor;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -17,6 +18,7 @@ use gdal::{Dataset, DatasetOptions, GdalOpenFlags};
 use crate::basemap::{Service, TileNumber, Tiles};
 use crate::engine;
 use crate::error::{Error, Result, printable};
+use crate::job::{OnProgress, report};
 use crate::picture::Picture;
 use crate::tile_cache::{Kept, LARGEST_TILE, TileCache, now};
 
@@ -33,11 +35,21 @@ const KEPT_LONGEST: u64 = 365 * 24 * 60 * 60;
 const USUAL_WAIT: Duration = Duration::from_secs(60);
 const LONGEST_WAIT: Duration = Duration::from_secs(600);
 
+/// How many requests in a row a computer can fail to answer before it is left alone for the usual wait. Otherwise a picture
+/// would wait for each of its tiles as long as for the first.
+const MOST_FAILURES: usize = 8;
+
+/// How often to ask whether the work is to go on while tiles arrive.
+const ASKED_EVERY: Duration = Duration::from_millis(100);
+
 /// The widest tile.
 const WIDEST_TILE: usize = 512;
 
-/// Downloads tiles. One is shared by every part of the program that draws basemaps.
-pub struct Web {
+/// Downloads tiles. One is shared by every part of the program that draws basemaps. A clone is the same one.
+#[derive(Clone)]
+pub struct Web(Arc<Shared>);
+
+struct Shared {
     agent: ureq::Agent,
     cache: Option<TileCache>,
     computers: Mutex<HashMap<String, Computer>>,
@@ -47,13 +59,21 @@ pub struct Web {
 #[derive(Default)]
 struct Computer {
     busy: usize,
-    /// It asked to be left alone until then.
-    wait_until: Option<Instant>,
+    /// It is left alone until then.
+    wait_until: Option<(Instant, Why)>,
+    /// Requests since the last one that it answered.
+    failures: usize,
+}
+
+#[derive(Clone, Copy)]
+enum Why {
+    Asked,
+    Silent,
 }
 
 /// A place among the requests to a computer, given back when dropped.
 struct Turn<'a> {
-    web: &'a Web,
+    web: &'a Shared,
     computer: String,
 }
 
@@ -104,12 +124,12 @@ impl Web {
             thread::spawn(move || pruned.prune());
             TileCache::new(folder)
         });
-        Web {
+        Web(Arc::new(Shared {
             agent,
             cache,
             computers: Mutex::default(),
             freed: Condvar::new(),
-        }
+        }))
     }
 
     /// Where tiles are kept: beside the settings when `GEOTIFFY_SETTINGS` names their file, or else in the system's
@@ -144,6 +164,57 @@ impl Web {
     /// A tile, from the disk while it is fresh, or else from its service. When the service cannot be reached, a tile
     /// kept before is used, however old. `None` when the service has no such tile.
     pub fn tile(&self, service: &Service, tile: TileNumber) -> Result<Option<Arc<Picture>>> {
+        self.0.tile(service, tile)
+    }
+
+    /// Tiles of one service, downloaded side by side. Those that fail are left out, with their errors. When the work is
+    /// stopped, each thread ends by itself after the tile it has begun, and nobody waits for it.
+    pub fn tiles(
+        &self,
+        service: &Service,
+        numbers: &[TileNumber],
+        on_progress: OnProgress,
+    ) -> Result<(Tiles, Vec<Error>)> {
+        // The last one first, since they are taken from the end.
+        let wanted: Vec<TileNumber> = numbers.iter().rev().copied().collect();
+        let wanted = Arc::new(Mutex::new(wanted));
+        let (sender, arrived) = channel();
+        for _ in 0..(AT_ONCE * 2).min(numbers.len()) {
+            let (shared, service) = (self.0.clone(), service.clone());
+            let (wanted, sender) = (wanted.clone(), sender.clone());
+            thread::spawn(move || {
+                loop {
+                    let next = wanted.lock().unwrap_or_else(PoisonError::into_inner).pop();
+                    let Some(tile) = next else {
+                        break;
+                    };
+                    // Nobody is there any more when the work was stopped.
+                    if sender.send((tile, shared.tile(&service, tile))).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        drop(sender);
+        let (mut tiles, mut errors) = (Tiles::default(), Vec::new());
+        loop {
+            let done = tiles.len() + errors.len();
+            report(on_progress, done, numbers.len())?;
+            match arrived.recv_timeout(ASKED_EVERY) {
+                Ok((tile, Ok(picture))) => tiles.insert(tile, picture),
+                Ok((_, Err(error))) => errors.push(error),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) if done < numbers.len() => {
+                    errors.push(Error::new("getting a tile stopped unexpectedly"));
+                }
+                Err(RecvTimeoutError::Disconnected) => return Ok((tiles, errors)),
+            }
+        }
+    }
+}
+
+impl Shared {
+    fn tile(&self, service: &Service, tile: TileNumber) -> Result<Option<Arc<Picture>>> {
         let about = || {
             format_args!(
                 "tile {}/{}/{} of {}",
@@ -190,32 +261,6 @@ impl Web {
         Ok(Some(Arc::new(picture)))
     }
 
-    /// Tiles of one service, downloaded side by side. Those that fail are left out, with their errors.
-    pub fn tiles(&self, service: &Service, numbers: &[TileNumber]) -> (Tiles, Vec<Error>) {
-        let next = Mutex::new(numbers.iter());
-        let found = Mutex::new((Tiles::default(), Vec::new()));
-        thread::scope(|scope| {
-            for _ in 0..AT_ONCE * 2 {
-                scope.spawn(|| {
-                    loop {
-                        let Some(&tile) =
-                            next.lock().unwrap_or_else(PoisonError::into_inner).next()
-                        else {
-                            break;
-                        };
-                        let result = self.tile(service, tile);
-                        let mut found = found.lock().unwrap_or_else(PoisonError::into_inner);
-                        match result {
-                            Ok(picture) => found.0.insert(tile, picture),
-                            Err(error) => found.1.push(error),
-                        }
-                    }
-                });
-            }
-        });
-        found.into_inner().unwrap_or_else(PoisonError::into_inner)
-    }
-
     fn computers(&self) -> MutexGuard<'_, HashMap<String, Computer>> {
         self.computers
             .lock()
@@ -227,13 +272,19 @@ impl Web {
         let mut computers = self.computers();
         loop {
             let computer = computers.entry(name.to_owned()).or_default();
-            if let Some(until) = computer.wait_until {
+            if let Some((until, why)) = computer.wait_until {
                 let left = until.saturating_duration_since(Instant::now());
                 if !left.is_zero() {
-                    return Err(Error::new(format!(
-                        "{name} asked to be left alone for {} more seconds",
-                        left.as_secs().max(1)
-                    )));
+                    let seconds = left.as_secs().max(1);
+                    return Err(Error::new(match why {
+                        Why::Asked => {
+                            format!("{name} asked to be left alone for {seconds} more seconds")
+                        }
+                        Why::Silent => format!(
+                            "{name} did not answer {MOST_FAILURES} times in a row, and is not asked again for {seconds} \
+                             seconds"
+                        ),
+                    }));
                 }
                 computer.wait_until = None;
             }
@@ -248,6 +299,17 @@ impl Web {
                 .freed
                 .wait(computers)
                 .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    /// A computer that does not answer again and again is left alone for a while.
+    fn count_failure(&self, name: &str, has_failed: bool) {
+        if let Some(computer) = self.computers().get_mut(name) {
+            computer.failures = if has_failed { computer.failures + 1 } else { 0 };
+            if computer.failures >= MOST_FAILURES {
+                computer.failures = 0;
+                computer.wait_until = Some((Instant::now() + USUAL_WAIT, Why::Silent));
+            }
         }
     }
 
@@ -266,7 +328,21 @@ impl Web {
                 request = request.header("If-Modified-Since", modified);
             }
         }
-        let mut response = (request.call()).map_err(|error| Error::new(reason(&error)))?;
+        let answered = request.call().and_then(|mut response| {
+            let body = match response.status().as_u16() {
+                200 => Some(
+                    (response.body_mut().with_config())
+                        .limit(LARGEST_TILE as u64)
+                        .read_to_vec()?,
+                ),
+                _ => None,
+            };
+            Ok((response, body))
+        });
+        let is_silent = (answered.as_ref())
+            .is_err_and(|error| !matches!(error, ureq::Error::BodyExceedsLimit(_)));
+        self.count_failure(&name, is_silent);
+        let (response, bytes) = answered.map_err(|error| Error::new(reason(&error)))?;
         let headers = response.headers();
         let header = |name: &str| {
             (headers.get(name))
@@ -278,15 +354,6 @@ impl Web {
         match status {
             200 | 204 | 404 => {
                 let (etag, last_modified) = (header("etag"), header("last-modified"));
-                let bytes = match status {
-                    200 => Some(
-                        (response.body_mut().with_config())
-                            .limit(LARGEST_TILE as u64)
-                            .read_to_vec()
-                            .map_err(|error| Error::new(reason(&error)))?,
-                    ),
-                    _ => None,
-                };
                 Ok(Answer::Tile(Kept {
                     bytes,
                     etag,
@@ -301,7 +368,7 @@ impl Web {
                     .unwrap_or(USUAL_WAIT)
                     .min(LONGEST_WAIT);
                 if let Some(computer) = self.computers().get_mut(&name) {
-                    computer.wait_until = Some(Instant::now() + wait);
+                    computer.wait_until = Some((Instant::now() + wait, Why::Asked));
                 }
                 Err(Error::new(format!(
                     "{name} asked to be left alone for {} seconds",

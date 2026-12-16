@@ -1,24 +1,73 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use geotiffy_core::{Area, BandInfo, Crs, Drawing, Number, PlacedRaster, Style, Window, draw_map};
+use geotiffy_core::{
+    Area, BandInfo, Crs, EditedView, MapPicture, Number, PictureSize, PlacedRaster, Style, Window,
+    draw_map,
+};
 use pyo3::prelude::*;
-use pyo3::types::{PyByteArray, PyBytes, PyDict};
+use pyo3::types::{PyByteArray, PyDict};
 
 use crate::crs::{Described, describe, read};
-use crate::{Error, Open, failed};
+use crate::looks::{Look, Service, Shown, web};
+use crate::{Error, Open, failed, job};
 
-/// A raster and what has been found out about it.
+/// What can be opened as a raster.
+#[derive(Clone)]
+pub enum Source {
+    File(PathBuf),
+    /// A file with edits that are not saved. Its own files go with the last of these.
+    Edited(EditedView),
+}
+
+impl Source {
+    /// The raster has to go before this.
+    pub fn open(&self) -> geotiffy_core::Result<geotiffy_core::Raster> {
+        match self {
+            Source::File(path) => geotiffy_core::Raster::open(path),
+            Source::Edited(view) => geotiffy_core::Raster::open_edited(view),
+        }
+    }
+}
+
+/// How the Python code names a raster that a tool needs beside the first one.
+#[derive(FromPyObject)]
+pub enum Named {
+    Edited(Py<Raster>),
+    File(PathBuf),
+}
+
+impl Named {
+    /// The tool opens it again, so that no thread waits for another that has it.
+    pub fn source(&self, py: Python) -> PyResult<Source> {
+        Ok(match self {
+            Named::File(path) => Source::File(path.clone()),
+            Named::Edited(raster) => match &raster.get().view {
+                Some(view) => Source::Edited(view.with(py, |view| view.clone())?),
+                None => return Err(Error::new_err("only edited rasters have no name")),
+            },
+        })
+    }
+}
+
+/// A raster and what has been found out about it. In the order in which they are closed.
 pub struct Opened {
     pub raster: geotiffy_core::Raster,
-    /// The same file on a map with the coordinate system that was asked for last.
+    /// The same on a map with the coordinate system that was asked for last.
     placed: Option<(Option<Crs>, PlacedRaster)>,
+    source: Source,
 }
 
 impl Opened {
-    pub fn open(path: &Path) -> geotiffy_core::Result<Self> {
+    pub fn open(source: Source) -> geotiffy_core::Result<Self> {
+        let raster = source.open()?;
         Ok(Opened {
-            raster: geotiffy_core::Raster::open(path)?,
             placed: None,
+            source: match source {
+                // Whole, for a script that goes to another folder.
+                Source::File(_) => Source::File(raster.info().path.clone()),
+                edited => edited,
+            },
+            raster,
         })
     }
 
@@ -27,7 +76,7 @@ impl Opened {
         let placed = match self.placed.take() {
             Some(placed) if placed.0 == crs => placed,
             _ => {
-                let raster = geotiffy_core::Raster::open(&self.raster.info().path)?;
+                let raster = self.source.open()?;
                 let placed = PlacedRaster::new(raster, crs.as_ref())?;
                 (crs, placed)
             }
@@ -39,13 +88,24 @@ impl Opened {
 #[pyclass(frozen, module = "geotiffy._engine")]
 pub struct Raster {
     pub open: Open<Opened>,
+    /// Of a raster that shows edits, the same as in `open`: no one has to wait for their turn with it.
+    view: Option<Open<EditedView>>,
 }
 
-/// What to draw.
-#[derive(FromPyObject)]
-enum Size {
+/// Of a picture: its longer side, or both.
+#[derive(Clone, Copy, FromPyObject)]
+pub enum Size {
     LongestSide(usize),
     Exactly(usize, usize),
+}
+
+impl From<Size> for PictureSize {
+    fn from(size: Size) -> Self {
+        match size {
+            Size::LongestSide(longest) => PictureSize::Longest(longest),
+            Size::Exactly(width, height) => PictureSize::Exactly(width, height),
+        }
+    }
 }
 
 /// West, south, east and north.
@@ -57,14 +117,16 @@ type Position = (f64, f64, f64, f64, f64, f64);
 impl Raster {
     #[new]
     fn open(py: Python, path: PathBuf) -> PyResult<Self> {
-        let opened = py.detach(|| Opened::open(&path)).map_err(failed)?;
+        let opened = py.detach(|| Opened::open(Source::File(path)));
         Ok(Raster {
-            open: Open::new(opened),
+            open: Open::new(opened.map_err(failed)?),
+            view: None,
         })
     }
 
     fn close(&self, py: Python) -> PyResult<()> {
-        self.open.close(py)
+        self.open.close(py)?;
+        self.view.as_ref().map_or(Ok(()), |view| view.close(py))
     }
 
     /// Everything that the file says about itself.
@@ -200,26 +262,28 @@ impl Raster {
         Ok(Some((pixel.column, pixel.row, stored, meant)))
     }
 
-    /// Draws a part of a map: its width and height, red, green, blue and opacity of each pixel, and whether it is rough.
+    /// The style it is drawn with, as a file holds it, with its ranges found.
+    fn style(&self, py: Python, look: Look) -> PyResult<String> {
+        let style = self.open.with(py, |open| look.style(&open.raster))??;
+        style.to_json().map_err(failed)
+    }
+
+    /// Draws a part of a map.
+    #[allow(clippy::too_many_arguments)]
     fn draw<'py>(
         &self,
         py: Python<'py>,
         size: Size,
         area: Option<Corners>,
         crs: Option<String>,
-        style: Option<PathBuf>,
-    ) -> PyResult<(usize, usize, Bound<'py, PyBytes>, bool)> {
-        let drawing = self.drawing(py, &size, area, crs, style.as_deref())?;
-        let picture = &drawing.picture;
-        Ok((
-            picture.width,
-            picture.height,
-            PyBytes::new(py, &picture.rgba),
-            drawing.is_rough,
-        ))
+        look: Look,
+        basemap: Option<Service>,
+    ) -> PyResult<Shown<'py>> {
+        let drawn = self.drawing(py, size, area, crs, &look, basemap)?;
+        Ok(Shown::of(py, &drawn))
     }
 
-    /// The same as a PNG file. Returns whether it is rough.
+    /// The same as a PNG file. Returns whether it is rough, and what it lacks.
     #[allow(clippy::too_many_arguments)]
     fn save_picture(
         &self,
@@ -228,50 +292,74 @@ impl Raster {
         size: Size,
         area: Option<Corners>,
         crs: Option<String>,
-        style: Option<PathBuf>,
+        look: Look,
+        basemap: Option<Service>,
         overwrite: bool,
-    ) -> PyResult<bool> {
-        let drawing = self.drawing(py, &size, area, crs, style.as_deref())?;
+    ) -> PyResult<(bool, Vec<String>)> {
+        let drawn = self.drawing(py, size, area, crs, &look, basemap)?;
         let file = self.open.with(py, |open| open.raster.info().path.clone())?;
         let mut sources = vec![file.as_path()];
-        sources.extend(style.as_deref());
-        py.detach(|| drawing.picture.save_png(&result, &sources, overwrite))
+        sources.extend(look.file());
+        let picture = &drawn.drawing.picture;
+        py.detach(|| picture.save_png_credited(&result, &sources, overwrite, &drawn.credits))
             .map_err(failed)?;
-        Ok(drawing.is_rough)
+        Ok((drawn.drawing.is_rough, drawn.notes))
     }
 }
 
 impl Raster {
+    pub fn of_edits(view: EditedView) -> geotiffy_core::Result<Self> {
+        Ok(Raster {
+            open: Open::new(Opened::open(Source::Edited(view.clone()))?),
+            view: Some(Open::new(view)),
+        })
+    }
+
     fn drawing(
         &self,
         py: Python,
-        size: &Size,
+        size: Size,
         area: Option<Corners>,
         crs: Option<String>,
-        style: Option<&Path>,
-    ) -> PyResult<Drawing> {
+        look: &Look,
+        basemap: Option<Service>,
+    ) -> PyResult<MapPicture> {
         let crs = read(crs)?;
         let area = area.map(area_of);
         if area.is_some_and(|area| !(area.width() > 0.0 && area.height() > 0.0)) {
             return Err(Error::new_err("the area to draw is empty"));
         }
-        (self.open.with(py, |open| {
-            let style = open.raster.style(style)?;
-            let placed = open.on_map(crs)?;
-            let (width, height) = match (size, area) {
-                (&Size::LongestSide(longest), None) => return placed.draw_whole(&style, longest),
-                (&Size::LongestSide(longest), Some(area)) => sides(area, longest),
-                (&Size::Exactly(width, height), _) => (width, height),
+        let service = basemap.map(Service::known).transpose()?;
+        self.open.with(py, |open| {
+            let style = look.style(&open.raster)?;
+            let placed = open.on_map(crs.clone()).map_err(failed)?;
+            let (width, height) = match (size.into(), area) {
+                (PictureSize::Longest(longest), None) => placed.whole_size(longest),
+                (PictureSize::Longest(longest), Some(area)) => sides(area, longest),
+                (PictureSize::Exactly(width, height), _) => (width, height),
             };
-            let drawn = raster_layer(placed, &style);
-            draw_map(
-                &[drawn],
-                area.unwrap_or_else(|| placed.extent()),
-                width,
-                height,
-            )
-        })?)
-        .map_err(failed)
+            let area = area.unwrap_or_else(|| placed.extent());
+            let Some(service) = service else {
+                let drawing = draw_map(&[raster_layer(placed, &style)], area, width, height);
+                return Ok(MapPicture {
+                    drawing: drawing.map_err(failed)?,
+                    credits: Vec::new(),
+                    notes: Vec::new(),
+                });
+            };
+            job::run(None, |on_progress| {
+                let (size, web) = ((width, height), web());
+                placed.draw_over(
+                    &service,
+                    crs.as_ref(),
+                    &style,
+                    area,
+                    size,
+                    &web,
+                    on_progress,
+                )
+            })
+        })?
     }
 }
 

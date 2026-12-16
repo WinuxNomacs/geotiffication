@@ -36,8 +36,7 @@ impl Style {
     /// Writes the style as a file. A failure leaves an existing one as it was. `sources` are never replaced.
     pub fn save(&self, file: &Path, sources: &[&Path], overwrite: bool) -> Result<()> {
         let save = || {
-            let text = serde_json::to_string_pretty(&Document::of(self))
-                .map_err(|error| Error::new(error.to_string()))?;
+            let text = self.to_json()?;
             let new = NewFile::create(file, sources, overwrite)?;
             File::create_new(new.path())
                 .and_then(|mut file| {
@@ -50,6 +49,17 @@ impl Style {
         save().map_err(|error: Error| {
             error.context(format_args!("cannot save the style {}", file.display()))
         })
+    }
+
+    /// What a file with the style holds.
+    pub fn to_json(&self) -> Result<String> {
+        serde_json::to_string_pretty(&Document::of(self))
+            .map_err(|error| Error::new(error.to_string()))
+    }
+
+    /// Reads what a file with a style holds. Whether it suits a raster is for [`Style::check`] to say.
+    pub fn from_json(text: &str) -> Result<Style> {
+        parse(text.as_bytes()).map_err(|error| error.context("cannot use the style"))
     }
 
     /// Reads a style from a file. Whether it suits a raster is for [`Style::check`] to say.
@@ -337,12 +347,12 @@ impl Document {
         }
     }
 
-    /// `None` when something in it makes no sense.
     /// Whether this version of the program knows what it says.
     pub(crate) fn is_known(&self) -> bool {
         self.geotiffy_style <= VERSION
     }
 
+    /// `None` when something in it makes no sense.
     pub(crate) fn style(self) -> Option<Style> {
         let colours = match self.show {
             Show::Bands { red, green, blue } => {
