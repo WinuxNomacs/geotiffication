@@ -92,6 +92,8 @@ enum Command {
     Picture(picture::Arguments),
     /// Open a file or a project in the window
     View { file: PathBuf },
+    /// Print the licences of geotiffy and of everything built into it
+    Licences,
 }
 
 /// Exit codes: 0 for success, 1 when the work failed, 2 (from clap) when the command line is wrong, 130 when
@@ -120,6 +122,7 @@ fn main() -> ExitCode {
         Some(Command::Overviews { file, overwrite }) => overviews::run(&file, overwrite),
         Some(Command::Picture(arguments)) => picture::run(&arguments),
         Some(Command::View { file }) => view(file),
+        Some(Command::Licences) => output::print(geotiffy_core::LICENCES),
         None => match arguments.file {
             // As a double-click does. The window itself says when the file cannot be opened.
             Some(file) if console::is_hidden() => app::run(Some(file)),
@@ -155,9 +158,10 @@ fn view(file: PathBuf) -> Result<(), Box<dyn Error>> {
 
 fn version() -> String {
     format!(
-        "{} (GDAL {})",
+        "{} (GDAL {}, PROJ {})",
         env!("CARGO_PKG_VERSION"),
-        geotiffy_core::engine_version()
+        geotiffy_core::engine_version(),
+        geotiffy_core::proj_version()
     )
 }
 

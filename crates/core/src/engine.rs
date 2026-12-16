@@ -130,6 +130,14 @@ pub fn engine_version() -> String {
     gdal::version::version_info("RELEASE_NAME")
 }
 
+/// The version of the library for coordinate systems linked into this build, such as `9.9.0`.
+pub fn proj_version() -> String {
+    let (mut major, mut minor, mut patch) = (0, 0, 0);
+    // SAFETY: only writes the three numbers.
+    unsafe { gdal_sys::OSRGetPROJVersion(&mut major, &mut minor, &mut patch) };
+    format!("{major}.{minor}.{patch}")
+}
+
 /// What GDAL has reported as an error since [`forget_error`], also when the function that met it went on.
 pub(crate) fn failure() -> Option<Error> {
     // SAFETY: only reads this thread's last error.

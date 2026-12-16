@@ -20,7 +20,7 @@ from the top left corner. Bands are counted from 1.
 from ._basics import Bounds, InexactConversion, Window
 from ._crs import Crs
 from ._editing import Edited, Editing, LossySave, UnsavedEdits, Where
-from ._engine import Error, engine_version
+from ._engine import Error, engine_version, licences
 from ._looks import Basemap, IncompletePicture, RoughPicture, basemaps
 from ._options import Changes, Place
 from ._projects import Layer, Project, open_project
@@ -64,6 +64,7 @@ __all__ = [
     "calculate",
     "create",
     "engine_version",
+    "licences",
     "merge",
     "open",
     "open_project",

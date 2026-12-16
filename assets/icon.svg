@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <!-- Three rasters on top of each other, as layers of a map. The colours are those of a map of heights. -->
+  <rect x="8" y="8" width="240" height="240" rx="52" fill="#16324F"/>
+  <g stroke="#16324F" stroke-width="7" stroke-linejoin="round">
+    <path d="M128 124l94 47-94 47-94-47z" fill="#2A7F8E"/>
+    <path d="M128 82l94 47-94 47-94-47z" fill="#8AB17D"/>
+    <path d="M128 36l94 47-94 47-94-47z" fill="#F2D06B"/>
+  </g>
+  <!-- Some pixels of the uppermost. It has 4 by 4. -->
+  <path d="M128 36l47 23.5-23.5 11.75-47-23.5z" fill="#FBF3D5"/>
+  <path d="M57.5 71.25l23.5 11.75-23.5 11.75-23.5-11.75zM151.5 94.75l23.5 11.75-23.5 11.75-23.5-11.75z" fill="#FBF3D5"/>
+  <path d="M128 59.5l47 23.5-47 23.5-47-23.5z" fill="#F4A261"/>
+  <path d="M128 59.5l23.5 11.75-23.5 11.75-23.5-11.75z" fill="#E76F51"/>
+</svg>
