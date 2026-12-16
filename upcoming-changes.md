@@ -262,7 +262,8 @@ PyPI gets one wheel each for Windows, Linux and macOS.
 
 ### Parts
 
-**Where the work stands (2026-12-16):** part 1 is done and merged ([results](#results-of-packaging-part-1)). Part 2 is next.
+**Where the work stands (2026-12-16):** parts 1 and 2 are done and merged (results of [part 1](#results-of-packaging-part-1) and
+[part 2](#results-of-packaging-part-2)). Part 3 is next.
 
 Each part is a branch, merged when tested, with `README.md` and `upcoming-changes.md` kept current.
 
@@ -359,6 +360,23 @@ replaces a published package, so the engine cannot go there as it is).
 **Found out for part 2:** WiX 7.0.1 needs only the .NET runtime (tried with 10.0.16 as an unpacked zip), not the SDK: its package from NuGet is
 unpacked, and `dotnet wix.dll build -acceptEula wix7` runs it. `WixUI_Advanced` has the pages for the licence, "only for me" or "for everyone", the
 folder and the parts to install. Its own notes call it "still in active development", so each way through it is tested.
+
+### Results of packaging, part 2
+
+2026-12-16, on the branch `phase-packages`.
+
+- **`cargo xtask package`** (`crates/xtask/src/package.rs`) makes zip and MSI on Windows, and the tarball on Linux and macOS, in `dist`.
+  `cargo xtask checksums` writes `SHA256SUMS`. A program built on the development computer is refused unless `--trial` is given, and one
+  built in the container is not.
+- **Installer** (`installer/geotiffy.wxs`): made with WiX 7.0.1, which is downloaded with a fixed checksum, and checked with Windows Installer's own rules.
+- **Found by looking at its pages:** an installation for everyone would have gone to the folder of one user, since Windows points "Program Files"
+  there until everyone is chosen. Corrected.
+- **Found with an upgrade in mind:** an installer asks every window of the program to close. Ours stayed open for unsaved edits, but no longer
+  drew anything, since winit's invisible window beside it was gone. Corrected (`crates/geotiffy/src/app/helper_window.rs`).
+- **Checked:** the zip in a folder with spaces and other alphabets, the tarball on clean Ubuntu 24.04, Debian 12 and Fedora 43, its menu entry and
+  file types on Ubuntu, the pages of the installer in a copy that cannot install, and closing for an installer with and without unsaved edits.
+- **Open, for part 3:** nothing has been installed yet. Installing, upgrading and uninstalling are tried on GitHub's machines. The
+  text on the installer's last page was missing in a picture that may be at fault, so it is looked at there.
 
 ## Done: Python SDK
 

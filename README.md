@@ -188,6 +188,10 @@ cargo build --release
 The first command downloads the source code of GDAL and PROJ, and the correction grids. The first build compiles them, which
 takes several minutes. The program is then in `target/release`.
 
+`cargo xtask package --trial` puts it into a zip and an installer on Windows (which needs the .NET runtime 8 or later), and into a
+tarball on Linux and macOS, all in `dist`. Without `--trial` it makes the files of a release, and refuses a program that names
+the folders of whoever built it.
+
 ## Goals
 
 - **One file to run.** No GDAL, Python or runtime to install first.
