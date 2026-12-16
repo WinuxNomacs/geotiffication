@@ -2,8 +2,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use geotiffy_core::{
-    Area, Basemap, Colours, Crs, Drawn, LayerContent, MOST_LAYERS, Picture, PlacedRaster, Project,
-    ProjectLayer, Ramp, Raster, Service, Style, Tiles, Web, draw_map,
+    Area, Basemap, Colours, Crs, Drawn, LayerContent, MOST_LAYERS, Picture, PictureSize,
+    PlacedRaster, Project, ProjectLayer, Ramp, Raster, Service, Style, Tiles, Web, draw_map,
 };
 use tempfile::TempDir;
 use test_files::tile_server::{TileServer, tile_colour};
@@ -315,6 +315,44 @@ fn a_project_draws_its_shown_layers_in_order_over_its_view() {
     assert!(error.starts_with("cannot draw"), "{error}");
 }
 
+#[test]
+fn a_picture_can_have_an_exact_size_and_a_map_without_a_system_gets_that_of_its_lowest_raster() {
+    let (folder, _file, mut project) = survey();
+    let web = Web::new(None);
+    let mut add = |place: usize, name: &str, write: &dyn Fn(&Path)| {
+        let file = folder.path().join(name);
+        write(&file);
+        let style = Raster::open(&file).unwrap().first_style().unwrap();
+        let layer = ProjectLayer {
+            name: name.into(),
+            is_visible: true,
+            opacity: 1.0,
+            content: LayerContent::File { file, style },
+        };
+        project.layers.insert(place, layer);
+    };
+    // The first is in degrees, and lies in view. The last has no system, so it cannot give the map one.
+    add(0, "degrees.tif", &|file| {
+        test_files::write_hills(file, 4326, (-81.0, 40.649), (0.00001, -0.00001));
+    });
+    add(3, "nowhere.tif", &|file| {
+        test_files::write_numbers(file, (2, 2), &[1_f32, 2.0, 3.0, 4.0]);
+    });
+    let draw = |project: &Project| {
+        let drawn = project.draw(PictureSize::Exactly(200, 200), &web, &[]);
+        drawn.unwrap().drawing.picture
+    };
+    let expected = draw(&project);
+    project.crs = None;
+    assert!(draw(&project) == expected, "the layers lie elsewhere");
+    project.layers[0].is_visible = false;
+    assert!(draw(&project) != expected, "the layer in degrees is seen");
+
+    let wide = project.draw(PictureSize::Exactly(700, 30), &web, &[]);
+    let picture = wide.unwrap().drawing.picture;
+    assert_eq!((picture.width, picture.height), (700, 30));
+}
+
 /// A service that a user added, with a key, served from 127.0.0.1.
 fn own_service(server: &TileServer) -> Service {
     Service::own(
@@ -457,6 +495,21 @@ fn a_project_draws_a_basemap_under_its_rasters_only_from_a_service_this_computer
         beside > 1000 && on > 1000,
         "{beside} beside, {on} on the raster"
     );
+
+    // A raster alone over the same tiles looks the same.
+    let ProjectLayer {
+        content: LayerContent::File { file, style },
+        ..
+    } = &project.layers[0]
+    else {
+        unreachable!("it is a file");
+    };
+    let hills = PlacedRaster::new(Raster::open(file).unwrap(), Some(&crs)).unwrap();
+    let style = hills.find_ranges(style, view).unwrap();
+    let own = own_service(&server);
+    let size = (picture.width, picture.height);
+    let alone = (hills.draw_over(&own, Some(&crs), &style, view, size, &web)).unwrap();
+    assert!(alone.drawing.picture == *picture && alone.credits == known.credits);
 
     // Tiles that cannot be downloaded are left out, and said so.
     let failing = TileServer::start(|_| test_files::tile_server::Reply::new(500, Vec::new()));

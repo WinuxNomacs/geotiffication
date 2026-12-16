@@ -95,7 +95,9 @@ pub use picture::Picture;
 pub use pixels::{Blank, NewRaster, Stored};
 pub use placed::{Area, Drawing, PlacedRaster};
 pub use profile::{Profile, ProfilePoint, ProfileValues};
-pub use project::{LayerContent, MOST_LAYERS, MapPicture, PROJECT_ENDING, Project, ProjectLayer};
+pub use project::{
+    LayerContent, MOST_LAYERS, MapPicture, PROJECT_ENDING, PictureSize, Project, ProjectLayer,
+};
 pub use ramps::{Purpose, Ramp};
 pub use raster::{BandInfo, MAX_PIXELS_PER_READ, Placement, Raster, RasterInfo, Window};
 pub use reclassify::{MOST_ROWS, Reclassification, Row};

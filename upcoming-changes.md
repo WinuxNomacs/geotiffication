@@ -378,7 +378,7 @@ project.save_picture("site.png", 2000)
 
 Steps:
 
-- [ ] Engine: styles as text, a picture of an exact size, the metadata helper shared with the command
+- [x] Engine: styles as text, a picture of an exact size, the metadata helper shared with the command
 - [ ] Editing in Python, with tests
 - [ ] Projects, styles and basemaps in Python, with tests
 - [ ] `docs/python.md`, with examples that a test runs, and the README

@@ -268,15 +268,7 @@ impl Changes {
         }
         for_bands(&self.name, bands, |band, name| band.name.clone_from(name))?;
         for (name, text) in &self.metadata {
-            let old = to.metadata.iter().position(|entry| entry.0 == *name);
-            match (old, text.is_empty()) {
-                (Some(old), true) => {
-                    to.metadata.remove(old);
-                }
-                (Some(old), false) => to.metadata[old].1.clone_from(text),
-                (None, true) => return Err(format!("there is no entry {name} to take away").into()),
-                (None, false) => to.metadata.push((name.clone(), text.clone())),
-            }
+            to.set_metadata(name, Some(text.as_str()).filter(|text| !text.is_empty()))?;
         }
         Ok(())
     }

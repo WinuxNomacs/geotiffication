@@ -78,6 +78,22 @@ impl BandDescription {
 }
 
 impl Description {
+    /// Gives an entry of the metadata a text, or takes it away. Fails when there is none to take away.
+    pub fn set_metadata(&mut self, name: &str, text: Option<&str>) -> Result<()> {
+        let old = self.metadata.iter().position(|entry| entry.0 == name);
+        match (old, text) {
+            (Some(old), None) => {
+                self.metadata.remove(old);
+            }
+            (Some(old), Some(text)) => text.clone_into(&mut self.metadata[old].1),
+            (None, None) => {
+                return Err(Error::new(format!("there is no entry {name} to take away")));
+            }
+            (None, Some(text)) => self.metadata.push((name.to_owned(), text.to_owned())),
+        }
+        Ok(())
+    }
+
     pub(crate) fn of(raster: &Raster) -> Result<Self> {
         let info = raster.info();
         let bands = (1..=info.bands.len())

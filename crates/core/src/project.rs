@@ -67,6 +67,21 @@ pub enum LayerContent {
     Basemap(Service),
 }
 
+/// How many pixels a picture of a map has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PictureSize {
+    /// The longer side has at most this many, and they are no finer than those of the finest raster.
+    Longest(usize),
+    /// Width and height.
+    Exactly(usize, usize),
+}
+
+impl From<usize> for PictureSize {
+    fn from(longest_side: usize) -> Self {
+        PictureSize::Longest(longest_side)
+    }
+}
+
 /// A picture of a map, with the credits of the services it shows, and what was left out of it.
 #[derive(Debug)]
 pub struct MapPicture {
@@ -147,32 +162,50 @@ impl Project {
         names
     }
 
-    /// Draws the shown layers over each other, with their styles, over the view or else everything. The longer side of
-    /// the picture has at most `longest_side` pixels, and they are no finer than those of the finest raster. Basemaps are
-    /// downloaded through `web`; tiles that cannot be are left out, and said so in the notes. A service that a user added
-    /// is drawn only when it is among `own`, the services this computer knows by the same name and address: a project
-    /// alone never makes the program connect to an address it names.
-    pub fn draw(&self, longest_side: usize, web: &Web, own: &[Service]) -> Result<MapPicture> {
-        enum Placed<'a> {
-            Raster(&'a ProjectLayer, &'a Style, Box<PlacedRaster>),
-            Basemap(&'a ProjectLayer, Basemap),
+    /// Draws the shown layers over each other, with their styles, over the view or else everything. Basemaps are downloaded
+    /// through `web`; tiles that cannot be are left out, and said so in the notes. A service that a user added is drawn only
+    /// when it is among `own`, the services this computer knows by the same name and address: a project alone never makes
+    /// the program connect to an address it names. Without a coordinate system, the map has that of its lowest raster that
+    /// has one.
+    pub fn draw(
+        &self,
+        size: impl Into<PictureSize>,
+        web: &Web,
+        own: &[Service],
+    ) -> Result<MapPicture> {
+        enum Shown {
+            Raster(Style, f32, Box<PlacedRaster>),
+            Basemap(Basemap, f32),
         }
         let mut notes = Vec::new();
-        let shown = self.layers.iter().rev();
-        let shown = shown.filter(|layer| layer.is_visible && layer.opacity > 0.0);
-        let mut placed = Vec::new();
-        for layer in shown {
+        let layers = self.layers.iter().rev();
+        let layers: Vec<&ProjectLayer> = layers
+            .filter(|layer| layer.is_visible && layer.opacity > 0.0)
+            .collect();
+        let cannot = |file: &Path, error: Error| {
+            error.context(format_args!("cannot draw {}", file.display()))
+        };
+        let mut rasters = Vec::new();
+        for layer in &layers {
+            if let LayerContent::File { file, style } = &layer.content {
+                let raster = Raster::open(file).and_then(|raster| {
+                    style.check(raster.info())?;
+                    Ok(raster)
+                });
+                rasters.push(raster.map_err(|error| cannot(file, error))?);
+            }
+        }
+        let crs = (self.crs.clone())
+            .or_else(|| rasters.iter().find_map(|raster| raster.info().crs.clone()));
+        let mut rasters = rasters.into_iter();
+        let mut shown = Vec::new();
+        for layer in layers {
             match &layer.content {
                 LayerContent::File { file, style } => {
-                    let open = || {
-                        let raster = Raster::open(file)?;
-                        style.check(raster.info())?;
-                        PlacedRaster::new(raster, self.crs.as_ref())
-                    };
-                    let raster = open().map_err(|error: Error| {
-                        error.context(format_args!("cannot draw {}", file.display()))
-                    })?;
-                    placed.push(Placed::Raster(layer, style, Box::new(raster)));
+                    let raster = rasters.next().expect("each has been opened above");
+                    let placed = PlacedRaster::new(raster, crs.as_ref())
+                        .map_err(|error| cannot(file, error))?;
+                    shown.push(Shown::Raster(style.clone(), layer.opacity, placed.into()));
                 }
                 LayerContent::Basemap(kept) => {
                     let known = own.iter().find(|known| known.is_same(kept));
@@ -188,89 +221,28 @@ impl Project {
                             continue;
                         }
                     };
-                    let crs = self.crs.as_ref().ok_or_else(|| {
+                    let crs = crs.as_ref().ok_or_else(|| {
                         Error::new(format!(
                             "cannot draw the basemap {}: the map has no coordinate system",
                             service.name
                         ))
                     })?;
-                    placed.push(Placed::Basemap(layer, Basemap::new(service.clone(), crs)?));
+                    shown.push(Shown::Basemap(
+                        Basemap::new(service.clone(), crs)?,
+                        layer.opacity,
+                    ));
                 }
             }
         }
-        let rasters = || {
-            placed.iter().filter_map(|placed| match placed {
-                Placed::Raster(_, _, raster) => Some(&**raster),
-                Placed::Basemap(..) => None,
-            })
-        };
-        let everything = rasters()
-            .map(PlacedRaster::extent)
-            .reduce(|all, extent| all.with(&extent));
-        let Some(area) = self.view.or(everything) else {
-            return Err(Error::new("the project shows nothing to draw"));
-        };
-        let finest = rasters()
-            .map(PlacedRaster::pixel_size)
-            .fold(f64::INFINITY, f64::min);
-        let longest = area.width().max(area.height());
-        let pixel = (longest / longest_side.max(1) as f64).max(finest);
-        let side = |length: f64| ((length / pixel).round() as usize).clamp(1, longest_side.max(1));
-        let (width, height) = (side(area.width()), side(area.height()));
-
-        let mut credits: Vec<String> = Vec::new();
-        let found = placed
-            .iter()
-            .map(|placed| match placed {
-                Placed::Raster(_, style, raster) => {
-                    Ok((Some(raster.find_ranges(style, area)?), None))
-                }
-                Placed::Basemap(_, basemap) => {
-                    let service = basemap.service();
-                    let Some(level) = basemap.level(area, width, height) else {
-                        return Ok((None, None));
-                    };
-                    let needed = basemap.needed(area, width, height, level);
-                    let (tiles, errors) = web.tiles(service, &needed);
-                    let is_new = !service.credit.is_empty() && !credits.contains(&service.credit);
-                    if is_new && !tiles.is_empty() {
-                        credits.push(service.credit.clone());
-                    }
-                    if let Some(first) = errors.first() {
-                        notes.push(format!(
-                            "{} of the {} tiles of {} are missing: {first}",
-                            errors.len(),
-                            needed.len(),
-                            service.name
-                        ));
-                    }
-                    Ok((None, Some((level, tiles))))
-                }
-            })
-            .collect::<Result<Vec<(Option<Style>, Option<(u8, Tiles)>)>>>()?;
-        let drawn: Vec<Drawn> = (placed.iter().zip(&found))
-            .filter_map(|(placed, (style, tiles))| match (placed, style, tiles) {
-                (Placed::Raster(layer, _, raster), Some(style), _) => Some(Drawn::Raster {
-                    raster,
-                    style,
-                    opacity: layer.opacity,
-                }),
-                (Placed::Basemap(layer, basemap), _, Some((level, tiles))) => {
-                    Some(Drawn::Basemap {
-                        basemap,
-                        level: *level,
-                        tiles,
-                        opacity: layer.opacity,
-                    })
-                }
-                _ => None,
+        let placed: Vec<Placed> = (shown.iter())
+            .map(|shown| match shown {
+                Shown::Raster(style, opacity, raster) => Placed::Raster(raster, style, *opacity),
+                Shown::Basemap(basemap, opacity) => Placed::Basemap(basemap, *opacity),
             })
             .collect();
-        Ok(MapPicture {
-            drawing: draw_map(&drawn, area, width, height)?,
-            credits,
-            notes,
-        })
+        let mut drawn = draw_placed(&placed, self.view, size.into(), web)?;
+        notes.append(&mut drawn.notes);
+        Ok(MapPicture { notes, ..drawn })
     }
 
     fn document(&self, folder: &Path) -> Result<ProjectFile> {
@@ -318,6 +290,129 @@ impl Project {
             layers: layers.collect::<Result<_>>()?,
         })
     }
+}
+
+impl PlacedRaster {
+    /// Draws a part of a map with a basemap under this raster, whose tiles are downloaded as by [`Project::draw`]. `map` is
+    /// what the raster was placed on.
+    pub fn draw_over(
+        &self,
+        service: &Service,
+        map: Option<&Crs>,
+        style: &Style,
+        area: Area,
+        (width, height): (usize, usize),
+        web: &Web,
+    ) -> Result<MapPicture> {
+        let info = self.raster().info();
+        let own = info.crs.as_ref().ok_or_else(|| {
+            Error::new(format!(
+                "cannot draw a basemap under {}: it has no coordinate system",
+                info.path.display()
+            ))
+        })?;
+        let basemap = Basemap::new(service.clone(), map.unwrap_or(own))?;
+        let layers = [
+            Placed::Basemap(&basemap, 1.0),
+            Placed::Raster(self, style, 1.0),
+        ];
+        draw_placed(
+            &layers,
+            Some(area),
+            PictureSize::Exactly(width, height),
+            web,
+        )
+    }
+}
+
+/// A layer of a picture, with its opacity.
+enum Placed<'a> {
+    Raster(&'a PlacedRaster, &'a Style, f32),
+    Basemap(&'a Basemap, f32),
+}
+
+/// Draws layers over each other, the first one at the bottom, over an area or else all that the rasters cover.
+fn draw_placed(
+    layers: &[Placed],
+    area: Option<Area>,
+    size: PictureSize,
+    web: &Web,
+) -> Result<MapPicture> {
+    let rasters = || {
+        layers.iter().filter_map(|layer| match layer {
+            Placed::Raster(raster, ..) => Some(*raster),
+            Placed::Basemap(..) => None,
+        })
+    };
+    let everything = rasters()
+        .map(PlacedRaster::extent)
+        .reduce(|all, extent| all.with(&extent));
+    let Some(area) = area.or(everything) else {
+        return Err(Error::new("the project shows nothing to draw"));
+    };
+    let (width, height) = match size {
+        PictureSize::Exactly(width, height) => (width, height),
+        PictureSize::Longest(longest_side) => {
+            let finest = rasters()
+                .map(PlacedRaster::pixel_size)
+                .fold(f64::INFINITY, f64::min);
+            let longest = area.width().max(area.height());
+            let pixel = (longest / longest_side.max(1) as f64).max(finest);
+            let side =
+                |length: f64| ((length / pixel).round() as usize).clamp(1, longest_side.max(1));
+            (side(area.width()), side(area.height()))
+        }
+    };
+
+    let (mut credits, mut notes): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
+    let found = layers
+        .iter()
+        .map(|layer| match layer {
+            Placed::Raster(raster, style, _) => Ok((Some(raster.find_ranges(style, area)?), None)),
+            Placed::Basemap(basemap, _) => {
+                let service = basemap.service();
+                let Some(level) = basemap.level(area, width, height) else {
+                    return Ok((None, None));
+                };
+                let needed = basemap.needed(area, width, height, level);
+                let (tiles, errors) = web.tiles(service, &needed);
+                let is_new = !service.credit.is_empty() && !credits.contains(&service.credit);
+                if is_new && !tiles.is_empty() {
+                    credits.push(service.credit.clone());
+                }
+                if let Some(first) = errors.first() {
+                    notes.push(format!(
+                        "{} of the {} tiles of {} are missing: {first}",
+                        errors.len(),
+                        needed.len(),
+                        service.name
+                    ));
+                }
+                Ok((None, Some((level, tiles))))
+            }
+        })
+        .collect::<Result<Vec<(Option<Style>, Option<(u8, Tiles)>)>>>()?;
+    let drawn: Vec<Drawn> = (layers.iter().zip(&found))
+        .filter_map(|(layer, (style, tiles))| match (layer, style, tiles) {
+            (&Placed::Raster(raster, _, opacity), Some(style), _) => Some(Drawn::Raster {
+                raster,
+                style,
+                opacity,
+            }),
+            (&Placed::Basemap(basemap, opacity), _, Some((level, tiles))) => Some(Drawn::Basemap {
+                basemap,
+                level: *level,
+                tiles,
+                opacity,
+            }),
+            _ => None,
+        })
+        .collect();
+    Ok(MapPicture {
+        drawing: draw_map(&drawn, area, width, height)?,
+        credits,
+        notes,
+    })
 }
 
 fn read(file: &Path) -> Result<Project> {
