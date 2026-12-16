@@ -22,6 +22,7 @@ cargo nextest run
 cargo clippy --all-targets -- -D warnings
 cargo fmt --all --check
 cargo deny check
+cargo xtask package --trial                  # the files of a release in dist, from the built program: zip and MSI, or tarball
 cargo xtask notices                          # after a change of a library: writes THIRD-PARTY.txt (needs cargo-about, and says how to get it)
 uv run --no-editable --project crates/python pytest crates/python    # builds the Python package, and tests it
 uv run --no-editable --project crates/python ruff check crates/python    # and: ruff format crates/python
@@ -39,6 +40,8 @@ docker run --rm -v "${PWD}:/src:ro" -v geotiffy-cargo-el9:/cache geotiffy-build:
 docker run --rm -v "${PWD}:/src:ro" -v geotiffy-cargo-el9:/cache geotiffy-build:el9 uv run --locked --no-editable --project crates/python pytest crates/python
 ```
 
+The tarball for Linux is made there too: make `dist`, and add `-v "${PWD}/dist:/src/dist"` to `docker run` for `cargo xtask package`.
+
 After a change to the app, use the `check-window` skill: the tests draw without a real window and miss driver crashes.
 
 ## Structure
@@ -55,7 +58,9 @@ After a change to the app, use the `check-window` skill: the tests draw without 
 - `crates/python`: the Python package, with PyO3 and maturin. It only translates between Python and the engine.
 - `THIRD-PARTY.txt`: the notices of everything built in, which every copy of the program carries (`licences.rs` in the core). The lists in
   `crates/xtask/src/notices.rs` name what is not written in Rust.
-- `assets`: the icon. After a change to `icon.svg`, run `make_icons.py`.
+- `assets`: the icon, and the pictures of the installer. After a change to `icon.svg`, run `make_icons.py`.
+- `installer`: what the packages hold besides the program: the Windows installer (`geotiffy.wxs`, whose upgrade code must never change) and
+  the files for Linux desktops. `crates/xtask/src/package.rs` makes the packages. Never install a trial on the user's machine without asking.
 - `crates/test-files`: writes the synthetic GeoTIFFs the tests use.
 - `crates/xtask`: development commands.
 - `cmake/toolchain.cmake`: settings for every C and C++ library, read through `.cargo/config.toml`.

@@ -9,6 +9,8 @@ mod downloads;
 mod editing;
 mod exporting;
 mod files;
+#[cfg(windows)]
+mod helper_window;
 mod identify;
 mod jobs;
 mod layers;
@@ -80,6 +82,8 @@ pub fn run(file: Option<PathBuf>) -> Result<(), Box<dyn Error>> {
         "geotiffy",
         options,
         Box::new(|context| {
+            #[cfg(windows)]
+            helper_window::protect(helper_window::HELPER);
             let mut app = App::new(&context.egui_ctx);
             let settings =
                 (context.storage).and_then(|storage| eframe::get_value(storage, settings::KEY));

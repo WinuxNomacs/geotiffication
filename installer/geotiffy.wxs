@@ -1,0 +1,130 @@
+<!-- The installer for Windows, made by `cargo xtask package` with the WiX Toolset. It puts in what the zip holds, and
+     registers it with Windows. WixUI_Advanced brings the pages. -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <!-- The upgrade code says that all versions are one product. It must never change. -->
+  <Package Name="geotiffy" Manufacturer="WinuxNomacs" Version="$(Version)" Scope="perUserOrMachine"
+           UpgradeCode="DBCD4A19-ABA0-46C0-8D7E-4D574717A2A7">
+    <SummaryInformation Description="geotiffy $(Version): view, edit and analyse GeoTIFF files" />
+    <!-- After InstallInitialize, removing the old version belongs to the same transaction: when the new one fails, the
+         old one comes back. -->
+    <MajorUpgrade Schedule="afterInstallInitialize"
+                  DowngradeErrorMessage="A newer version of geotiffy is already installed. To go back to this one, uninstall the newer first. Settings and projects are kept." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Icon Id="geotiffy.ico" SourceFile="$(Assets)\icon.ico" />
+    <Property Id="ARPPRODUCTICON" Value="geotiffy.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/WinuxNomacs/geotiffy" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/WinuxNomacs/geotiffy/issues" />
+
+    <ui:WixUI Id="WixUI_Advanced" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(Licence)" />
+    <WixVariable Id="WixUIBannerBmp" Value="$(Assets)\installer-banner.bmp" />
+    <WixVariable Id="WixUIDialogBmp" Value="$(Assets)\installer-dialog.bmp" />
+    <Property Id="ApplicationFolderName" Value="geotiffy" />
+    <!-- Only for this user, unless chosen otherwise: that asks for no administrator. -->
+    <Property Id="WixAppFolder" Value="WixPerUserFolder" />
+    <!-- Where Windows itself puts the programs of one user. WiX would take the folder "Apps". -->
+    <SetProperty Id="WixPerUserFolder" Value="[LocalAppDataFolder]Programs\geotiffy" After="WixSetDefaultPerUserFolder" Sequence="both" />
+    <!-- Not ProgramFiles64Folder, as WiX has it: Windows points that to the folder of the user until everyone is chosen. -->
+    <SetProperty Id="WixPerMachineFolder" Value="[%ProgramW6432]\geotiffy" After="WixSetDefaultPerMachine64Folder" Sequence="both" />
+
+    <!-- Windows keeps the programs of a user and those of everyone apart, so it would let both be installed side by side. -->
+    <Property Id="FORUSER" Secure="yes">
+      <RegistrySearch Root="HKCU" Key="Software\geotiffy" Name="Folder" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="FOREVERYONE" Secure="yes">
+      <RegistrySearch Root="HKLM" Key="Software\geotiffy" Name="Folder" Type="raw" Bitness="always64" />
+    </Property>
+    <CustomAction Id="RefuseForEveryone"
+                  Error="geotiffy is already installed for you alone. Uninstall it first in the Windows settings, and then install it for everyone. Settings and projects are kept." />
+    <CustomAction Id="RefuseForUser"
+                  Error="geotiffy is already installed for everyone on this computer. To update it, choose Advanced and then the installation for all users." />
+    <InstallExecuteSequence>
+      <Custom Action="RefuseForEveryone" Before="InstallInitialize" Condition="NOT Installed AND ALLUSERS = 1 AND FORUSER" />
+      <Custom Action="RefuseForUser" Before="InstallInitialize" Condition="NOT Installed AND NOT (ALLUSERS = 1) AND FOREVERYONE" />
+    </InstallExecuteSequence>
+
+    <StandardDirectory Id="ProgramFiles6432Folder">
+      <Directory Id="APPLICATIONFOLDER" Name="geotiffy" />
+    </StandardDirectory>
+
+    <Feature Id="Program" Title="geotiffy" AllowAbsent="no"
+             Description="The program, an entry in the Start menu, projects that open with a double-click, and geotiffy in the list &quot;Open with&quot; of GeoTIFF files.">
+      <ComponentGroupRef Id="Program" />
+    </Feature>
+    <Feature Id="Terminal" Title="Use it in a terminal"
+             Description="Adds geotiffy to the PATH, so that its commands work in every new terminal window.">
+      <ComponentGroupRef Id="Terminal" />
+    </Feature>
+    <!-- Above the usual level, so not ticked. -->
+    <Feature Id="Desktop" Title="Shortcut on the desktop" Level="2">
+      <ComponentRef Id="Desktop" />
+    </Feature>
+  </Package>
+
+  <!-- HKMU is the registry of the user or of the computer, whichever it is installed for. -->
+  <Fragment>
+    <ComponentGroup Id="Program" Directory="APPLICATIONFOLDER">
+      <Component Id="Program">
+        <File Id="geotiffy.exe" Source="$(Stage)\geotiffy.exe" KeyPath="yes" />
+        <RegistryValue Root="HKMU" Key="Software\geotiffy" Name="Folder" Value="[APPLICATIONFOLDER]" />
+
+        <!-- Projects are ours. -->
+        <RegistryKey Root="HKMU" Key="Software\Classes\geotiffy.Project">
+          <RegistryValue Value="geotiffy project" />
+          <RegistryValue Key="DefaultIcon" Value="&quot;[#geotiffy.exe]&quot;,0" />
+          <RegistryValue Key="shell\open\command" Value="&quot;[#geotiffy.exe]&quot; &quot;%1&quot;" />
+        </RegistryKey>
+        <RegistryValue Root="HKMU" Key="Software\Classes\.geotiffy" Value="geotiffy.Project" />
+        <RegistryValue Root="HKMU" Key="Software\Classes\.geotiffy\OpenWithProgids" Name="geotiffy.Project" Value="" />
+
+        <!-- GeoTIFF files stay with the program that opens them now. geotiffy is offered for them. -->
+        <RegistryKey Root="HKMU" Key="Software\Classes\geotiffy.GeoTIFF">
+          <RegistryValue Value="GeoTIFF file" />
+          <RegistryValue Key="DefaultIcon" Value="&quot;[#geotiffy.exe]&quot;,0" />
+          <RegistryValue Key="shell\open\command" Value="&quot;[#geotiffy.exe]&quot; &quot;%1&quot;" />
+        </RegistryKey>
+        <RegistryValue Root="HKMU" Key="Software\Classes\.tif\OpenWithProgids" Name="geotiffy.GeoTIFF" Value="" />
+        <RegistryValue Root="HKMU" Key="Software\Classes\.tiff\OpenWithProgids" Name="geotiffy.GeoTIFF" Value="" />
+
+        <!-- For "Default apps" in the settings of Windows. -->
+        <RegistryKey Root="HKMU" Key="Software\geotiffy\Capabilities">
+          <RegistryValue Name="ApplicationName" Value="geotiffy" />
+          <RegistryValue Name="ApplicationDescription" Value="View, edit and analyse GeoTIFF files" />
+          <RegistryValue Key="FileAssociations" Name=".geotiffy" Value="geotiffy.Project" />
+          <RegistryValue Key="FileAssociations" Name=".tif" Value="geotiffy.GeoTIFF" />
+          <RegistryValue Key="FileAssociations" Name=".tiff" Value="geotiffy.GeoTIFF" />
+        </RegistryKey>
+        <RegistryValue Root="HKMU" Key="Software\RegisteredApplications" Name="geotiffy" Value="Software\geotiffy\Capabilities" />
+      </Component>
+      <File Source="$(Stage)\LICENSE-MIT.txt" />
+      <File Source="$(Stage)\LICENSE-APACHE.txt" />
+      <File Source="$(Stage)\THIRD-PARTY.txt" />
+      <Component Id="StartMenu" Directory="ProgramMenuFolder">
+        <RegistryValue Root="HKMU" Key="Software\geotiffy" Name="StartMenu" Value="1" Type="integer" KeyPath="yes" />
+        <Shortcut Id="StartMenu" Name="geotiffy" Target="[APPLICATIONFOLDER]geotiffy.exe" WorkingDirectory="PersonalFolder"
+                  Description="View, edit and analyse GeoTIFF files" />
+      </Component>
+    </ComponentGroup>
+
+    <ComponentGroup Id="Terminal" Directory="APPLICATIONFOLDER">
+      <Component Id="TerminalForUser" Condition="NOT (ALLUSERS = 1)">
+        <RegistryValue Root="HKMU" Key="Software\geotiffy" Name="Terminal" Value="1" Type="integer" KeyPath="yes" />
+        <Environment Id="PathOfUser" Name="PATH" Value="[APPLICATIONFOLDER]" Part="last" Action="set" System="no" />
+      </Component>
+      <Component Id="TerminalForEveryone" Condition="ALLUSERS = 1">
+        <RegistryValue Root="HKMU" Key="Software\geotiffy" Name="TerminalForEveryone" Value="1" Type="integer" KeyPath="yes" />
+        <Environment Id="PathOfComputer" Name="PATH" Value="[APPLICATIONFOLDER]" Part="last" Action="set" System="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <Component Id="Desktop" Directory="DesktopFolder">
+      <RegistryValue Root="HKMU" Key="Software\geotiffy" Name="Desktop" Value="1" Type="integer" KeyPath="yes" />
+      <Shortcut Id="Desktop" Name="geotiffy" Target="[APPLICATIONFOLDER]geotiffy.exe" WorkingDirectory="PersonalFolder"
+                Description="View, edit and analyse GeoTIFF files" />
+    </Component>
+
+    <StandardDirectory Id="ProgramMenuFolder" />
+    <StandardDirectory Id="DesktopFolder" />
+  </Fragment>
+</Wix>

@@ -63,6 +63,13 @@ shows the window for another service (`basemap-form.png`, and `basemap-form-empt
 hills alone after "Leave it out" (`basemap-left-out.png`) and the map under them after "Show it" (`basemap-shown.png`).
 After a failure, `failed.png` shows the window as it was. The scripts share `drive-window.ps1`, which starts the program and presses its buttons.
 
+After a change to how the window closes, or to the version of eframe or winit, also ask it to close as an installer does. Expect
+"answer to the installer: 351" (it stays open), "window stays open: True" and "closes when told so: True":
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .claude/skills/check-window/asked-by-installer.ps1 -Out $out -File "$out\hills.tif"
+```
+
 ## Linux
 
 Build in the container, copying the program out of the cache volume to `$out`:

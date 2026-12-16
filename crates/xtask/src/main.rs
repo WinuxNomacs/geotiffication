@@ -6,6 +6,7 @@ use std::{env, fs};
 mod downloads;
 
 mod notices;
+mod package;
 
 use downloads::Download;
 
@@ -16,9 +17,14 @@ fn main() -> ExitCode {
         ["fetch"] => fetch_all(),
         ["notices"] => notices::run(false),
         ["notices", "--check"] => notices::run(true),
+        ["package", ref options @ ..] => package(options),
+        ["checksums"] => package::write_checksums(),
         _ => Err("\
 usage: cargo xtask fetch              download what is built into the program
-       cargo xtask notices [--check]  write THIRD-PARTY.txt, or only see whether it is up to date"
+       cargo xtask notices [--check]  write THIRD-PARTY.txt, or only see whether it is up to date
+       cargo xtask package [--trial] [--program FILE]
+                                      put the built program into the files of a release, in dist
+       cargo xtask checksums          write dist/SHA256SUMS"
             .into()),
     };
     match result {
@@ -30,9 +36,46 @@ usage: cargo xtask fetch              download what is built into the program
     }
 }
 
+fn package(options: &[&str]) -> Result<(), String> {
+    let mut program = None;
+    let mut is_trial = false;
+    let mut options = options.iter();
+    while let Some(option) = options.next() {
+        match *option {
+            "--trial" => is_trial = true,
+            "--program" => {
+                let file = options.next().ok_or("--program needs a file")?;
+                program = Some(PathBuf::from(file));
+            }
+            other => return Err(format!("package has no option {other}")),
+        }
+    }
+    let built = format!("release/geotiffy{}", env::consts::EXE_SUFFIX);
+    package::run_package(&package::Options {
+        program: program.unwrap_or_else(|| target().join(built)),
+        is_trial,
+    })
+}
+
+/// Runs a program to its end, and shows what it says.
+fn run(command: &mut Command) -> Result<(), String> {
+    let name = command.get_program().to_string_lossy().into_owned();
+    match command.status() {
+        Ok(status) if status.success() => Ok(()),
+        Ok(status) => Err(format!("{name} failed: {status}")),
+        Err(error) => Err(format!("cannot run {name}: {error}")),
+    }
+}
+
 /// The folder of the repository.
 fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    let mut folders = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors();
+    folders.nth(2).expect("crates/xtask is in it").to_owned()
+}
+
+/// Where cargo puts what it builds.
+fn target() -> PathBuf {
+    env::var_os("CARGO_TARGET_DIR").map_or_else(|| root().join("target"), PathBuf::from)
 }
 
 fn fetch_all() -> Result<(), String> {

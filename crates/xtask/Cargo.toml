@@ -8,5 +8,10 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+# Reads what the built program needs. Nothing of it gets into the program.
+object = { version = "=0.41.1", default-features = false, features = ["read", "std"] }
 serde_json.workspace = true
 sha2 = "=0.11.3"
+
+[dev-dependencies]
+tempfile.workspace = true

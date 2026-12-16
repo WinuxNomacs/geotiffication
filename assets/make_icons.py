@@ -22,3 +22,12 @@ def drawn(size: int) -> Image.Image:
 pictures = [drawn(size) for size in SIZES]
 pictures[-1].save(HERE / "icon.png", optimize=True)
 pictures[-1].save(HERE / "icon.ico", sizes=[(size, size) for size in SIZES], append_images=pictures[:-1])
+
+# The pictures of the installer for Windows: one behind the headings of its pages, one on its first and last.
+banner = Image.new("RGB", (493, 58), "white")
+banner.paste(drawn(44), (440, 7), drawn(44))
+banner.save(HERE / "installer-banner.bmp")
+dialog = Image.new("RGB", (493, 312), "white")
+dialog.paste("#16324F", (0, 0, 164, 312))
+dialog.paste(drawn(132), (16, 90), drawn(132))
+dialog.save(HERE / "installer-dialog.bmp")

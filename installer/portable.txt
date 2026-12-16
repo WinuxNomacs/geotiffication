@@ -1,0 +1,12 @@
+geotiffy VERSION
+View, edit and analyse GeoTIFF files.
+
+Start geotiffy to open the window, or use it in a terminal: "geotiffy --help" lists its commands.
+Nothing needs to be installed. To remove it, delete this folder.
+
+What geotiffy remembers, such as the files opened last, is kept in your user folder. To keep it with the
+program instead, for example on a USB stick, make a folder "geotiffy-settings" beside the program.
+
+Manual, questions and new versions: https://github.com/WinuxNomacs/geotiffy
+Licences: LICENSE-MIT.txt or LICENSE-APACHE.txt, whichever you prefer. THIRD-PARTY.txt has the notices of what
+is built in.
