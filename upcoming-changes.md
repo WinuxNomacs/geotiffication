@@ -373,7 +373,9 @@ folder and the parts to install. Its own notes call it "still in active developm
   there until everyone is chosen. Corrected.
 - **Found with an upgrade in mind:** an installer asks every window of the program to close. Ours stayed open for unsaved edits, but no longer
   drew anything, since winit's invisible window beside it was gone. Corrected (`crates/geotiffy/src/app/helper_window.rs`).
-- **Checked:** the zip in a folder with spaces and other alphabets, the tarball on clean Ubuntu 24.04, Debian 12 and Fedora 43, its menu entry and
+- **Found by the check of the notices:** they also listed libraries that only the development commands use. Now only what the program and the
+  Python package hold counts (`rust_licences` in `crates/xtask/src/notices.rs`).
+- **Checked:** 658 tests on Windows, 656 on Linux, 144 of the Python package on Windows. The zip in a folder with spaces and other alphabets, the tarball on clean Ubuntu 24.04, Debian 12 and Fedora 43, its menu entry and
   file types on Ubuntu, the pages of the installer in a copy that cannot install, and closing for an installer with and without unsaved edits.
 - **Open, for part 3:** nothing has been installed yet. Installing, upgrading and uninstalling are tried on GitHub's machines. The
   text on the installer's last page was missing in a picture that may be at fault, so it is looked at there.

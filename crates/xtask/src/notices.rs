@@ -1,7 +1,7 @@
 //! Writes `THIRD-PARTY.txt`: the notices of everything that is built into the program. It is kept in the repository, so that
 //! building the program needs no further tools, and has to be written again when a library changes.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -316,27 +316,32 @@ fn rust_licences() -> Result<Vec<Licence>, String> {
              cargo install --locked --features cli --version {CARGO_ABOUT} --root ignored/tools cargo-about"
         ));
     }
-    let found = run_json(
-        Command::new(&program)
-            .args(["generate", "--locked", "--offline", "--workspace", "--fail"])
-            .args(["--format", "json", "--config", "crates/xtask/about.toml"]),
-        "cargo-about",
-    )?;
-    let licences = found["licenses"].as_array();
-    let mut licences: Vec<Licence> = (licences.into_iter().flatten())
-        .map(|licence| {
+    // What is given away. What only the commands for development use is not in it.
+    let mut users: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
+    for product in ["crates/geotiffy/Cargo.toml", "crates/python/Cargo.toml"] {
+        let found = run_json(
+            Command::new(&program)
+                .args(["generate", "--locked", "--offline", "--fail"])
+                .args(["--manifest-path", product])
+                .args(["--format", "json", "--config", "crates/xtask/about.toml"]),
+            "cargo-about",
+        )?;
+        for licence in found["licenses"].as_array().into_iter().flatten() {
+            let text = |key: &str| licence[key].as_str().unwrap_or_default().to_owned();
             let used_by = licence["used_by"].as_array().into_iter().flatten();
-            let names: BTreeSet<String> = used_by
-                .filter_map(|user| {
-                    let name = user["crate"]["name"].as_str()?;
-                    Some(format!("{name} {}", user["crate"]["version"].as_str()?))
-                })
-                .collect();
-            Licence {
-                name: licence["name"].as_str().unwrap_or_default().to_owned(),
-                text: licence["text"].as_str().unwrap_or_default().to_owned(),
-                used_by: names.into_iter().collect(),
-            }
+            let names = used_by.filter_map(|user| {
+                let name = user["crate"]["name"].as_str()?;
+                Some(format!("{name} {}", user["crate"]["version"].as_str()?))
+            });
+            let key = (text("name"), text("text"));
+            users.entry(key).or_default().extend(names);
+        }
+    }
+    let mut licences: Vec<Licence> = (users.into_iter())
+        .map(|((name, text), used_by)| Licence {
+            name,
+            text,
+            used_by: used_by.into_iter().collect(),
         })
         .collect();
     if licences.is_empty() || licences.iter().any(|licence| licence.text.is_empty()) {
