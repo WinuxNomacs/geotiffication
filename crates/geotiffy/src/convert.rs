@@ -296,6 +296,7 @@ impl Place {
         Ok(ConvertOptions {
             cut: self.cut()?,
             crs: self.crs.map(Crs::from_epsg).transpose()?,
+            made_from: self.polygons.iter().cloned().collect(),
             pixel_size: self.pixel_size,
             resampling: self.resampling.map(|resampling| match resampling {
                 Resample::Nearest => Resampling::Nearest,

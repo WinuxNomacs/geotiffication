@@ -63,6 +63,7 @@ pub struct PlacedRaster {
     to_pixels: Affine,
     extent: Area,
     pixel_size: f64,
+    shorter_side: f64,
 }
 
 /// Part of a map, drawn.
@@ -147,6 +148,7 @@ impl PlacedRaster {
             to_pixels,
             extent,
             pixel_size,
+            shorter_side: (across.0.hypot(across.1)).min(down.0.hypot(down.1)),
         })
     }
 
@@ -162,6 +164,11 @@ impl PlacedRaster {
     /// The side of a pixel near the middle of the raster, in the units of the map.
     pub fn pixel_size(&self) -> f64 {
         self.pixel_size
+    }
+
+    /// The shorter side of a pixel there. Steps of this length along a line pass over none.
+    pub fn shorter_side(&self) -> f64 {
+        self.shorter_side
     }
 
     /// Whether the file says where it lies. If not, its pixels are counted from 0, 0.
@@ -518,6 +525,13 @@ impl Affine {
     pub(crate) fn apply(&self, (x, y): (f64, f64)) -> (f64, f64) {
         let t = &self.0;
         (t[0] + x * t[1] + y * t[2], t[3] + x * t[4] + y * t[5])
+    }
+
+    /// The same numbers for pixels that are counted from this column and row.
+    pub(crate) fn from(&self, (column, row): (f64, f64)) -> [f64; 6] {
+        let (x, y) = self.apply((column, row));
+        let [_, across, x_down, _, y_across, down] = self.0;
+        [x, across, x_down, y, y_across, down]
     }
 
     /// `None` when the pixels have no size, or lie on one line.

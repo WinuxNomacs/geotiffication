@@ -35,6 +35,7 @@ pub struct Options {
 impl Options {
     /// Reads the file with polygons, if there is one.
     pub fn read(self) -> PyResult<ConvertOptions> {
+        let made_from = self.polygons.iter().cloned().collect();
         let cut = match (self.polygons, self.area) {
             (Some(file), _) => Some(Cut::load(&file).map_err(failed)?),
             (None, Some(corners)) => Some(Cut {
@@ -55,6 +56,7 @@ impl Options {
             compression: compression(&self.compression, self.quality, self.tolerance)?,
             layout: layout(&self.layout)?,
             overwrite: self.overwrite,
+            made_from,
         })
     }
 }

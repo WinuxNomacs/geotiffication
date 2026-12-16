@@ -315,8 +315,8 @@ impl Computing {
             if button.clicked()
                 && let Some(classes) = classes
             {
-                let conversion = raster.info.bands[band - 1].conversion;
-                self.use_rows(&Reclassification::rows_of(classes, conversion));
+                let about = &raster.info.bands[band - 1];
+                self.use_rows(&Reclassification::rows_of(classes, about));
             }
         });
         let name = |keeps: bool| match keeps {

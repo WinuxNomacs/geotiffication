@@ -385,20 +385,20 @@ people, names in folders or metadata. Coordinates are those of cities, and of th
 
 **Calculations (engine)**
 
-- [ ] C1. `stats --values` merges whole numbers beyond 2^53 and names numbers that are not in the file (`statistics.rs`, `counting.rs`).
-- [ ] C2. A unit of heights that is not known counts as metres without a word (`relief.rs`, `metres`).
-- [ ] C3. `reclassify` puts a 32 bit value on a limit in the wrong row (`reclassify.rs`).
-- [ ] C4. `reclassify` misses single values in bands with a scale, such as 0.3 stored as 3.
-- [ ] C5. `volume --against` ignores different units when there is no coordinate system (`volumes.rs`).
-- [ ] C6. `profile` leaves out pixels that are not square (`profile.rs`: the step is the mean of both sides).
-- [ ] C7. `area_without_data` is wrong for self-crossing polygons, and for long sides in degrees, that reach beyond the raster (`within.rs`).
-- [ ] C8. A tiny file with one very wide row takes all memory and aborts the program (`compute.rs`, `contours.rs`, `patches.rs`).
-- [ ] C9. Slope is wrong in systems whose axes are not at right angles on the ground, such as sinusoidal far from its middle (`relief.rs`).
-- [ ] C10. `calculate --fit stretch` does not stretch when one result is infinite (`compute.rs`).
-- [ ] C11. `contours` to DXF without any line gives an error of GDAL (`lines.rs`).
-- [ ] C12. `contours` of a raster one pixel wide gives a misleading message (`contours.rs`).
+- [x] C1. `stats --values` merges whole numbers beyond 2^53 and names numbers that are not in the file (`statistics.rs`, `counting.rs`).
+- [x] C2. A unit of heights that is not known counts as metres without a word (`relief.rs`, `metres`).
+- [x] C3. `reclassify` puts a 32 bit value on a limit in the wrong row (`reclassify.rs`).
+- [x] C4. `reclassify` misses single values in bands with a scale, such as 0.3 stored as 3.
+- [x] C5. `volume --against` ignores different units when there is no coordinate system (`volumes.rs`).
+- [x] C6. `profile` leaves out pixels that are not square (`profile.rs`: the step is the mean of both sides).
+- [x] C7. `area_without_data` is wrong for self-crossing polygons, and for long sides in degrees, that reach beyond the raster (`within.rs`).
+- [x] C8. A tiny file with one very wide row takes all memory and aborts the program (`compute.rs`, `contours.rs`, `patches.rs`).
+- [x] C9. Slope is wrong in systems whose axes are not at right angles on the ground, such as sinusoidal far from its middle (`relief.rs`).
+- [x] C10. `calculate --fit stretch` does not stretch when one result is infinite (`compute.rs`).
+- [x] C11. `contours` to DXF without any line gives an error of GDAL (`lines.rs`).
+- [x] C12. `contours` of a raster one pixel wide gives a misleading message (`contours.rs`).
 - [ ] C13. The text about `sieve` promises more than GDAL does (`docs/command-line.md`).
-- [ ] C14. With a negative scale, a value on the limit of a class falls in the next one when classes become a table (`reclassify.rs`, `rows_of`).
+- [x] C14. With a negative scale, a value on the limit of a class falls in the next one when classes become a table (`reclassify.rs`, `rows_of`).
 
 **Command line, Python and documents**
 
@@ -406,10 +406,10 @@ people, names in folders or metadata. Coordinates are those of cities, and of th
 - [ ] D2. `merge` and `stack` change real values that equal the other file's value for no data: class 0 becomes 1, without a word (`convert.rs`).
 - [ ] D3. Python: `write(..., like=...)` makes results without data that equal the other file's value for no data, also in the README's own
   example (`_writing.py`).
-- [ ] D4. `contours --overwrite` can replace the file of its own `--polygons` (`contours.rs`).
+- [x] D4. `contours --overwrite` can replace the file of its own `--polygons` (`contours.rs`).
 - [ ] D5. Other options are ignored without a word when what they belong to is missing: `--area-crs`, `--distance`, `--zones-band`, `--name`,
   `--against-band`, `--outline-crs`, `--replace-nodata` with `none`; in Python `zones_band` and `against_band`.
-- [ ] D6. Ctrl+C in `contours` can take minutes: progress is looked at only between large blocks, and not while lines are finished (`contours.rs`).
+- [x] D6. Ctrl+C in `contours` can take minutes: progress is looked at only between large blocks, and not while lines are finished (`contours.rs`).
 - [ ] D7. `picture` and `Project.save` write into files with any ending, so a picture can replace a raster (`map_picture.rs`, `project.rs`).
 - [ ] D8. `edit` to a new file does not say that detail or the cloud-optimized layout is lost, as `--in-place` does. Nor does `save_as` in Python.
 - [ ] D9. When nobody reads stderr any more, the program ends with code 101 although the file is complete (`eprintln!`).

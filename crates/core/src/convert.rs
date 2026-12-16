@@ -127,6 +127,8 @@ pub struct ConvertOptions {
     pub layout: Layout,
     /// Whether an existing result may be replaced.
     pub overwrite: bool,
+    /// Files that the options come from, such as the one with the polygons of `cut`. The result never replaces them.
+    pub made_from: Vec<PathBuf>,
 }
 
 /// What a conversion will make, known before it starts.
@@ -291,6 +293,7 @@ fn make(
 ) -> Result<()> {
     let files: Vec<&Path> = (sources.iter())
         .map(|source| source.info().path.as_path())
+        .chain(options.made_from.iter().map(PathBuf::as_path))
         .collect();
     write_new(&files, result, options.overwrite, |new| {
         let plan = Plan::new(sources, joining, options)?;

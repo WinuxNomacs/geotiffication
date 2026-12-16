@@ -555,10 +555,78 @@ fn what_gives_no_lines_is_refused() {
         let error = refusal(&file, &levels, "lines.shp");
         assert!(error.contains(problem), "{error}");
     }
+    // GDAL does not open a drawing that holds no line.
+    let error = refusal(&file, &Levels::At(vec![1e9]), "lines.dxf");
+    assert!(error.contains("the values go from"), "{error}");
+    let (narrow, wide) = (at("narrow.tif"), at("wide.tif"));
+    test_files::write_numbers(&narrow, (1, 4), &[1.0_f32, 2.0, 3.0, 4.0]);
+    test_files::write_empty(&wide, (17_000_000, 2));
     let some = every(1.0, 0.5);
+    let error = refusal(&narrow, &some, "lines.shp");
+    assert!(error.contains("two rows and two columns"), "{error}");
+    let error = refusal(&wide, &some, "lines.shp");
+    assert!(error.contains("its rows have 17000000 pixels"), "{error}");
     assert!(refusal(&file, &some, "lines.kml").contains(".geojson, .shp or .dxf"));
     assert!(refusal(&unplaced, &some, "lines.geojson").contains("longitudes"));
     attempt(&unplaced, &some, "lines.dxf", &plain).unwrap();
+}
+
+#[test]
+fn lines_never_replace_the_file_with_the_polygons_they_are_cut_to() {
+    let (_folder, at) = folder();
+    let (file, polygons) = (at("hills.tif"), at("area.geojson"));
+    write_hills(&file);
+    fs::write(&polygons, "an area").unwrap();
+    let options = ConvertOptions {
+        overwrite: true,
+        made_from: vec![polygons.clone()],
+        ..Default::default()
+    };
+    let source = Raster::open(&file).unwrap();
+    let outcome = write_contours(
+        &source,
+        1,
+        &every(10.0, 0.0),
+        &polygons,
+        &options,
+        &mut go_on,
+    );
+    let error = outcome.unwrap_err().to_string();
+    assert!(error.contains("is the file being read"), "{error}");
+    assert_eq!(fs::read(&polygons).unwrap(), b"an area");
+}
+
+/// All rows of a small file are read at once, and the lines in them can still take long.
+#[test]
+fn drawing_can_be_stopped_between_two_parts_that_are_read() {
+    let (_folder, at) = folder();
+    let file = at("hills.tif");
+    write_hills(&file);
+    let source = Raster::open(&file).unwrap();
+    let draw = |levels: &Levels, name: &str| {
+        let mut asked = 0;
+        let outcome = write_contours(
+            &source,
+            1,
+            levels,
+            &at(name),
+            &Default::default(),
+            &mut |_| {
+                asked += 1;
+                ControlFlow::Continue(())
+            },
+        );
+        (asked, outcome.unwrap().lines)
+    };
+    // What reads asks at its begin and its end, and all 200 rows are read at once.
+    let (for_rows, lines) = draw(&Levels::At(vec![50.0]), "one.shp");
+    assert!(for_rows >= 2 + 4, "{for_rows} for {lines} lines");
+    // It also asks while there are many lines, and for each thousand of them when they are read back.
+    let (asked, lines) = draw(&every(0.05, 0.0), "many.shp");
+    assert!(
+        asked > for_rows + lines / 1000 + 10,
+        "{asked} for {lines} lines"
+    );
 }
 
 #[test]

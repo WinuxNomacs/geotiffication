@@ -290,6 +290,7 @@ impl Request {
             layout: form.layout,
             // The dialog asks about a file that exists.
             overwrite: false,
+            made_from: (form.polygons.iter().map(|it| it.file.clone())).collect(),
         })
     }
 }

@@ -97,7 +97,7 @@ impl Raster {
                 })?;
                 let zones = found.into_iter().zip(&outlines.list).enumerate();
                 let zones = zones.map(|(index, (mut found, outline))| {
-                    found.without_data += within.beside(index, found.area + found.without_data);
+                    found.without_data += within.beside(index);
                     found.summed(ZoneName::Text(outline.name.clone()), &most_common)
                 });
                 Ok(Zoned {

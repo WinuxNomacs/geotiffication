@@ -1,6 +1,6 @@
 //! Computing a new file from the values of others.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::colouring::Colouring;
 use crate::compute::{Computed, Marking, Work, WorkRule};
@@ -18,7 +18,7 @@ use crate::patches::Patches;
 use crate::placed::Affine;
 use crate::raster::{BandInfo, Raster, check_block_size};
 use crate::reclassify::Reclassification;
-use crate::relief::{Ground, metres};
+use crate::relief::{Ground, metres_of};
 use crate::sheets::{Grid, Joining, Sheet, arrange};
 use crate::style::Style;
 use crate::terrain::{Survey, Terrain};
@@ -73,6 +73,7 @@ pub fn compute(
 ) -> Result<()> {
     let sources: Vec<&Path> = (files.iter())
         .map(|file| file.raster.info().path.as_path())
+        .chain(options.made_from.iter().map(PathBuf::as_path))
         .collect();
     write_new(&sources, result, options.overwrite, |new| {
         let plan = planned(task, files, options)?;
@@ -137,7 +138,9 @@ fn planned<'a>(task: &Task, files: &[Named<'a>], options: &ConvertOptions) -> Re
                 numbers: table.numbers(old),
                 has_classes: table.gives_classes(),
                 can_make_gaps: table.can_make_gaps(),
-                rule: WorkRule::Table(table.lookup(old == Some(Numbers::Float32))),
+                rule: WorkRule::Table(
+                    table.lookup(Numbers::named(&about.data_type), about.conversion),
+                ),
                 unit: String::new(),
             };
             let inputs = [Input {
@@ -178,7 +181,12 @@ fn planned<'a>(task: &Task, files: &[Named<'a>], options: &ConvertOptions) -> Re
                 rule: WorkRule::Terrain(Survey {
                     terrain,
                     ground: Ground::of(source),
-                    unit: metres(&unit),
+                    unit: match terrain {
+                        Terrain::Slope { .. } | Terrain::Hillshade(_) => metres_of(Some(&unit))?,
+                        // The same in every unit.
+                        Terrain::Aspect => 1.0,
+                        Terrain::Ruggedness | Terrain::Roughness | Terrain::Position => 1.0,
+                    },
                 }),
             };
             let inputs = [Input { source, band }];

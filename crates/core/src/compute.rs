@@ -34,6 +34,19 @@ use crate::translate::name_of;
 /// The most values held in memory at once, for all bands together, unless one block of each band holds more.
 const VALUES_AT_ONCE: usize = 16 * 1024 * 1024;
 
+/// The most pixels in a row, where whole rows are held in memory. A small file can say that it has a hundred times as many.
+const WIDEST: usize = 16 * 1024 * 1024;
+
+/// Fails for rows that take too much memory.
+pub(crate) fn check_rows(width: usize) -> Result<()> {
+    match width > WIDEST {
+        true => Err(Error::new(format!(
+            "its rows have {width} pixels, and this works with at most {WIDEST}: take a part of it, or larger pixels"
+        ))),
+        false => Ok(()),
+    }
+}
+
 /// Starting a thread for fewer pixels takes longer than working them out.
 const LEAST_PER_THREAD: usize = 64 * 1024;
 
@@ -522,6 +535,7 @@ impl Computed<'_> {
         take: &mut dyn FnMut(&[f64], usize) -> Result<()>,
     ) -> Result<()> {
         let Window { width, height, .. } = self.window;
+        check_rows(width)?;
         let (source, number) = self.bands[self.colours[0] - 1];
         let block = source.info().bands[number - 1].block_size.1.max(1);
         let most = (VALUES_AT_ONCE / 2 / self.layers() / width).max(1);
@@ -557,8 +571,9 @@ impl Computed<'_> {
             report(on_progress, done, parts.count())?;
             self.read(part, &mut pixels)?;
             let colours = self.layers() * part.width * part.height;
-            for &value in &pixels.values[..colours] {
-                // Both pass over what is not a number.
+            // An infinite one, as from a logarithm, says nothing about the others, and ends up at an end of the range.
+            let values = pixels.values[..colours].iter();
+            for &value in values.filter(|value| value.is_finite()) {
                 lowest = lowest.min(value);
                 highest = highest.max(value);
             }

@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use crate::areas::PixelAreas;
+use crate::compute::check_is_exact;
 use crate::error::{Error, Result};
 use crate::finish::Finish;
 use crate::identify::shortest;
@@ -197,9 +198,15 @@ impl Raster {
     /// than [`MOST_COUNTED`] different values.
     pub fn count_values(&self, band: usize, on_progress: OnProgress) -> Result<Counted> {
         let areas = PixelAreas::of(self);
+        let data_type = &self.number_band(band)?.data_type;
+        let holds_large = ["Int64", "UInt64"].contains(&data_type.as_str());
         let mut sizes = Vec::new();
         let mut counts: HashMap<u64, (u64, f64)> = HashMap::new();
         self.each_part(band, on_progress, &mut |window, values| {
+            if holds_large {
+                // Two of them can look the same here.
+                values.iter().try_for_each(|&value| check_is_exact(value))?;
+            }
             for (row, values) in values.chunks_exact(window.width).enumerate() {
                 areas.row(window.y + row, window.x, window.width, &mut sizes);
                 let mut start = 0;
@@ -222,7 +229,7 @@ impl Raster {
             }
             Ok(())
         })?;
-        let is_short = self.number_band(band)?.data_type == "Float32";
+        let is_short = data_type == "Float32";
         let mut values: Vec<ValueCount> = (counts.into_iter())
             .map(|(value, (pixels, area))| ValueCount {
                 value: match is_short {

@@ -6,6 +6,7 @@ use std::ptr;
 use gdal::raster::RasterBand;
 use gdal::{Dataset, DatasetOptions, GdalOpenFlags};
 
+use crate::compute::check_rows;
 use crate::engine;
 use crate::error::{Error, Result};
 use crate::job::{OnProgress, Watcher, report, watch};
@@ -79,6 +80,7 @@ impl Patches {
     /// Fails when there are too many for GDAL, which otherwise takes all memory there is.
     fn check_pieces(&self, raster: &Raster, most: u64, on_progress: OnProgress) -> Result<()> {
         let (width, height) = (raster.info().width, raster.info().height);
+        check_rows(width)?;
         let mut pieces = Pieces {
             with_corners: self.with_corners,
             above: Vec::new(),

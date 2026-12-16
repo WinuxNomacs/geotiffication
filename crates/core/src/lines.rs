@@ -73,11 +73,12 @@ impl LineFile {
     }
 
     /// Writes the lines that `draw_all` draws, whose points have coordinates of `crs`, and reads them back. Returns how many
-    /// there are.
+    /// there are. Without any, the file is not complete. `look` fails when the work is to stop.
     pub(crate) fn write(
         self,
         file: &Path,
         crs: Option<&Crs>,
+        look: &dyn Fn() -> Result<()>,
         draw_all: impl FnOnce(Draw) -> Result<()>,
     ) -> Result<usize> {
         let (reference, conversion) = match (self, crs) {
@@ -103,7 +104,11 @@ impl LineFile {
             LineFile::Dxf => draw_dxf(file, reference.as_ref(), draw_all)?,
             _ => self.draw(&written, reference.as_ref(), conversion.as_ref(), draw_all)?,
         };
-        if self.count(&written)? != count {
+        if count == 0 {
+            // GDAL does not open a drawing without any.
+            return Ok(0);
+        }
+        if self.count(&written, look)? != count {
             return Err(Error::new("the new file does not hold all its lines"));
         }
         if written != file {
@@ -166,7 +171,7 @@ impl LineFile {
     }
 
     /// Reads every line.
-    fn count(self, file: &Path) -> Result<usize> {
+    fn count(self, file: &Path, look: &dyn Fn() -> Result<()>) -> Result<usize> {
         engine::forget_error();
         let options = DatasetOptions {
             open_flags: GdalOpenFlags::GDAL_OF_READONLY | GdalOpenFlags::GDAL_OF_VECTOR,
@@ -174,12 +179,21 @@ impl LineFile {
             ..Default::default()
         };
         let count = Dataset::open_ex(file, options).map(|dataset| {
-            let layer = dataset.layer(0);
-            layer.map_or(0, |mut layer| layer.features().count())
+            let mut count = 0;
+            if let Ok(mut layer) = dataset.layer(0) {
+                for _ in layer.features() {
+                    count += 1;
+                    if count % 1000 == 0 {
+                        look()?;
+                    }
+                }
+            }
+            Ok(count)
         });
         match (count, engine::failure()) {
+            (Ok(Err(stopped)), _) => Err(stopped),
             (_, Some(error)) => Err(error.context("the new file cannot be read back")),
-            (count, None) => Ok(count?),
+            (count, None) => count?,
         }
     }
 }

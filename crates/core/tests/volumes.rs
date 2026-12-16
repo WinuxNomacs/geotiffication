@@ -224,6 +224,35 @@ fn another_raster_is_a_base_also_with_other_pixels_and_units() {
 }
 
 #[test]
+fn two_surfaces_without_a_place_are_compared_in_the_unit_of_the_first() {
+    let (_folder, at) = folder();
+    let (file, feet, other) = (at("metres.tif"), at("feet.tif"), at("other.tif"));
+    test_files::write_numbers(&file, (2, 2), &[10.0_f64; 4]);
+    test_files::write_numbers(&feet, (2, 2), &[10.0_f64; 4]);
+    test_files::measure_in_feet(&feet);
+    test_files::write_numbers(&other, (2, 2), &[10.0_f64; 4]);
+    test_files::measure_in(&other, "cubits");
+    let against = |ground: &Path| {
+        let raster = Raster::open(ground).unwrap();
+        let base = Base::Raster {
+            raster: &raster,
+            band: 1,
+        };
+        measure(&file, None, &base)
+    };
+    let found = against(&feet).unwrap();
+    assert!(!found.in_metres);
+    assert_close(found.volumes[0].above, 4.0 * (10.0 - 3.048), 1e-9);
+    // A guess would be wrong by some factor.
+    let error = against(&other).unwrap_err();
+    assert!(
+        error.contains("other.tif: its values are in \"cubits\""),
+        "{error}"
+    );
+    assert_close(against(&file).unwrap().volumes[0].above, 0.0, 0.0);
+}
+
+#[test]
 fn heights_in_feet_give_cubic_metres() {
     let (_folder, at) = folder();
     let file = at("cone.tif");

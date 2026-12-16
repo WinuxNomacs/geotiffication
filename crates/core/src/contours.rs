@@ -1,9 +1,12 @@
 //! Lines of equal height.
 
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
-use std::ops::Range;
-use std::path::Path;
+use std::iter;
+use std::ops::{ControlFlow, Range};
+use std::path::{Path, PathBuf};
 
+use crate::compute::check_rows;
 use crate::convert::{ConvertOptions, Outlook, about_making};
 use crate::error::{Error, Result};
 use crate::job::OnProgress;
@@ -21,6 +24,10 @@ const MOST_HELD: usize = 64 * 1024 * 1024;
 
 /// What a line costs besides its points, counted in points.
 const LINE_COST: usize = 8;
+
+/// How many rows, and how many points of lines, are worked on before it asks again whether to stop.
+const ROWS_BETWEEN: usize = 64;
+const POINTS_BETWEEN: usize = 100_000;
 
 /// The heights that lines are drawn at.
 #[derive(Debug, Clone, PartialEq)]
@@ -61,33 +68,64 @@ pub fn write_contours(
     options: &ConvertOptions,
     on_progress: OnProgress,
 ) -> Result<Contours> {
-    let mut write = || {
+    let write = || {
         let levels = Ladder::new(levels)?;
         let file = LineFile::named(result)?;
-        let path = source.info().path.as_path();
-        let new = NewFile::create_with(result, file.others(), &[path], options.overwrite)?;
+        let others = options.made_from.iter().map(PathBuf::as_path);
+        let sources: Vec<&Path> = iter::once(source.info().path.as_path())
+            .chain(others)
+            .collect();
+        let new = NewFile::create_with(result, file.others(), &sources, options.overwrite)?;
         let plan = values_of(source, band, options)?;
+        if plan.window.width < 2 || plan.window.height < 2 {
+            return Err(Error::new(format!(
+                "lines lie between the middles of pixels, so it takes two rows and two columns or more: there are {} x {} pixels",
+                plan.window.width, plan.window.height
+            )));
+        }
+        check_rows(plan.window.width)?;
         let values = plan.computed.as_ref().expect("they are always computed");
         let crs = options.crs.as_ref().or(source.info().crs.as_ref());
         let transform = Affine(plan.transform.unwrap_or(Affine::UNPLACED.0));
         let mut reached = (f64::INFINITY, f64::NEG_INFINITY);
         let mut drawn = (f64::INFINITY, f64::NEG_INFINITY);
-        let lines = file.write(new.path(), crs, |draw| {
+        // Many rows are read at once, and the lines in them can take minutes. So whether to stop is asked in between, too.
+        let (on_progress, done) = (RefCell::new(on_progress), Cell::new(0.0));
+        let look = || match (*on_progress.borrow_mut())(done.get()) {
+            ControlFlow::Continue(()) => Ok(()),
+            ControlFlow::Break(()) => Err(Error::cancelled()),
+        };
+        let lines = file.write(new.path(), crs, &look, |draw| {
             let mut points = Vec::new();
+            let mut since = 0;
             let mut place = |height: f64, line: &[(f64, f64)]| {
+                since += line.len() + LINE_COST;
+                if since > POINTS_BETWEEN {
+                    since = 0;
+                    look()?;
+                }
                 drawn = (drawn.0.min(height), drawn.1.max(height));
                 points.clear();
                 points.extend(line.iter().map(|&point| transform.apply(point)));
                 draw(height, &points)
             };
             let mut tracer = Tracer::new(&levels, plan.window.width, &mut place);
-            values.rows(on_progress, &mut |rows, _| {
+            let mut note = |part: f64| {
+                done.set(part);
+                (*on_progress.borrow_mut())(part)
+            };
+            values.rows(&mut note, &mut |rows, _| {
                 for &value in rows.iter().filter(|value| value.is_finite()) {
                     reached = (reached.0.min(value), reached.1.max(value));
                 }
                 levels.check(reached)?;
-                rows.chunks_exact(plan.window.width)
-                    .try_for_each(|row| tracer.add(row))
+                for (index, row) in rows.chunks_exact(plan.window.width).enumerate() {
+                    if index % ROWS_BETWEEN == 0 {
+                        look()?;
+                    }
+                    tracer.add(row)?;
+                }
+                Ok(())
             })?;
             tracer.finish()
         })?;
