@@ -199,11 +199,11 @@ fn getting_tiles_can_be_stopped_while_a_service_does_not_answer() {
 fn a_computer_that_does_not_answer_again_and_again_is_left_alone_for_a_while() {
     let is_down = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let down = is_down.clone();
-    let server = TileServer::start(move |_| {
-        let delay = Duration::from_secs(if down.load(Ordering::SeqCst) { 2 } else { 0 });
-        Reply::new(200, tile_png(3, 4, 5)).after(delay)
+    let server = TileServer::start(move |_| match down.load(Ordering::SeqCst) {
+        true => Reply::none(),
+        false => Reply::new(200, tile_png(3, 4, 5)),
     });
-    let web = Web::with_timeout(None, Duration::from_millis(100));
+    let web = Web::with_timeout(None, Duration::from_secs(30));
     let get = |x| {
         let tile = TileNumber { x, ..TILE };
         web.tile(&service(&server), tile)
@@ -213,14 +213,17 @@ fn a_computer_that_does_not_answer_again_and_again_is_left_alone_for_a_while() {
         // An answer between the failures makes good for them.
         is_down.store(true, Ordering::SeqCst);
         for x in 0..7 {
-            assert!(get(x).unwrap_err().ends_with("took too long to answer"));
+            let error = get(x).unwrap_err();
+            assert!(!error.contains("in a row"), "{error}");
         }
         is_down.store(false, Ordering::SeqCst);
-        assert!(get(7).is_ok());
+        get(7).unwrap();
     }
-    is_down.store(true, Ordering::SeqCst);
+
+    // It answers too late. Nothing here has to arrive within the short time, so a busy computer changes nothing.
+    let server = TileServer::start(|_| Reply::new(200, Vec::new()).after(Duration::from_secs(600)));
+    let web = Web::with_timeout(None, Duration::from_millis(100));
     let tiles: Vec<TileNumber> = (0..100).map(|x| TileNumber { x, ..TILE }).collect();
-    let asked = server.requests().len();
     let (found, errors) = web
         .tiles(
             &service(&server),
@@ -232,10 +235,11 @@ fn a_computer_that_does_not_answer_again_and_again_is_left_alone_for_a_while() {
     let expected = "127.0.0.1 did not answer 8 times in a row, and is not asked again for";
     let not_asked = errors
         .iter()
-        .filter(|error| error.to_string().contains(expected));
-    assert!(not_asked.count() >= 91, "{errors:?}");
-    // Two are under way at once, so one more can have begun.
-    assert!((8..=9).contains(&(server.requests().len() - asked)));
+        .filter(|error| error.to_string().contains(expected))
+        .count();
+    // Two are under way at once, so one more than 8 can have begun.
+    assert!((91..=92).contains(&not_asked), "{errors:?}");
+    assert!(server.requests().len() <= 9);
 }
 
 #[test]

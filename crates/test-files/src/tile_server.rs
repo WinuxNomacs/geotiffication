@@ -44,6 +44,8 @@ pub struct Reply {
     pub body: Vec<u8>,
     /// Waited before answering.
     pub delay: Duration,
+    /// Closes the connection without an answer.
+    pub hangs_up: bool,
 }
 
 impl Reply {
@@ -53,6 +55,14 @@ impl Reply {
             headers: Vec::new(),
             body,
             delay: Duration::ZERO,
+            hangs_up: false,
+        }
+    }
+
+    pub fn none() -> Reply {
+        Reply {
+            hangs_up: true,
+            ..Reply::new(0, Vec::new())
         }
     }
 
@@ -157,6 +167,9 @@ fn serve(mut stream: TcpStream, answer: &dyn Fn(&Request) -> Reply, kept: &Mutex
     let request = Request { path, headers };
     kept.lock().unwrap().push(request.clone());
     let reply = answer(&request);
+    if reply.hangs_up {
+        return;
+    }
     let mut text = format!("HTTP/1.1 {} Test\r\nConnection: close\r\n", reply.status);
     if !matches!(reply.status, 204 | 304) {
         text += &format!("Content-Length: {}\r\n", reply.body.len());

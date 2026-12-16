@@ -1636,6 +1636,53 @@ fn picture_draws_a_basemap_under_a_file_from_tiles_it_downloads_once() {
     assert!(!at("no.png").exists());
 }
 
+/// `127.0.0.1` is this computer, under a name that Windows takes for another one: nothing leaves it.
+#[cfg(windows)]
+#[test]
+fn picture_opens_files_of_a_project_on_other_computers_only_when_allowed() {
+    let (folder, _path) = sample("sample.tif");
+    let at = |name: &str| folder.path().join(name);
+    let layer = |file: &str, is_shown: bool| {
+        json!({"file": file, "name": "Sample", "shown": is_shown, "opacity": 1.0,
+               "style": {"geotiffy_style": 1, "show": {"relief": {"band": 1, "light": {"direction": 315, "height": 45, "exaggeration": 1}}}}})
+    };
+    let file = at("map.geotiffy");
+    let draw = |far: &str, is_shown: bool, more: &[&str]| {
+        let layers = [layer("sample.tif", true), layer(far, is_shown)];
+        let project = json!({"geotiffy_project": 1, "crs": null, "view": null, "layers": layers});
+        fs::write(&file, project.to_string()).unwrap();
+        let mut command = geotiffy();
+        command.arg("picture").arg(&file).arg(at("map.png"));
+        let output = command.args(more).output().unwrap();
+        let errors = String::from_utf8_lossy(&output.stderr).into_owned();
+        (output.status.code(), errors)
+    };
+    let far = r"\\127.0.0.1\no-such-share\far.tif";
+    for (far, is_shown) in [
+        (far, true),
+        (far, false),
+        ("//127.0.0.1/no-such-share/far.tif", true),
+    ] {
+        let (code, errors) = draw(far, is_shown, &[]);
+        assert_eq!(code, Some(1), "{far}");
+        assert!(
+            errors.contains("other computers: 127.0.0.1. If you trust it, give --other-computers"),
+            "{errors}"
+        );
+        assert!(!at("map.png").exists());
+    }
+
+    let (code, errors) = draw(far, true, &["--other-computers"]);
+    assert_eq!(code, Some(1));
+    assert!(
+        errors.contains("cannot draw") && errors.contains("no-such-share"),
+        "it was looked for: {errors}"
+    );
+    let allowed = draw(far, false, &["--other-computers"]);
+    assert_eq!(allowed, (Some(0), String::new()));
+    assert!(at("map.png").exists());
+}
+
 #[test]
 fn picture_of_a_project_leaves_out_a_service_it_names_but_draws_one_it_is_given() {
     use test_files::tile_server::TileServer;

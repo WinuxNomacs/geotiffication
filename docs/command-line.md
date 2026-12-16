@@ -21,7 +21,7 @@ geotiffy colours map.tif new.tif [--style ...] [the options of convert]
 geotiffy contours ground.tif lines.dxf --interval HEIGHT | --at HEIGHT,... [--base ...] [--band N] [--overwrite]
 geotiffy overviews map.tif [--overwrite]
 geotiffy picture map.tif map.png [--style ...] [--size ...] [--basemap ...] [--overwrite]
-geotiffy picture map.geotiffy map.png [--size ...] [--basemap ...] [--overwrite]
+geotiffy picture map.geotiffy map.png [--size ...] [--basemap ...] [--other-computers] [--overwrite]
 geotiffy help convert                    describes a command and its options
 ```
 
@@ -428,6 +428,10 @@ Given a [project](#projects) (a name ending in `.geotiffy`), it draws the projec
 and opacity, over the part of the map the project shows, in the map's coordinate system. `--style` is then an error. A layer whose file
 is missing or cannot be read is an error too, which names the file.
 
+On Windows, a project can name files on other computers (`\\server\maps\a.tif`), and opening one offers that computer your login. Such a
+project is an error that names the computers, also when the layer is not shown, unless `--other-computers` is given. The computer that
+the project itself lies on does not count.
+
 - `--style`: a style saved in the window. Without it, the style kept beside the file (`map.tif.style.json`) is used, and
   without that one the look in which the window first opens the file.
 - `--size`: the longer side of the picture in pixels, 2000 by default and at most 10000. The picture never has more pixels
@@ -436,6 +440,7 @@ is missing or cannot be read is an error too, which names the file.
   `openstreetmap`, `sentinel-2-cloudless` (satellite pictures of 2025, for non-commercial use only), or the address of another
   service, with `{z}`, `{x}` and `{y}` where the level, column and row of a tile go
   (`https://tiles.example.com/{z}/{x}/{y}.png`). A file without a coordinate system is then an error.
+- `--other-computers`: opens the files of a project that lie on other computers. Give it only for a project you trust.
 - `--overwrite`: replaces an existing result. Without it, that is an error.
 
 Tiles of a basemap are kept on the disk and used again while their service says they are fresh, so a tile is downloaded once:

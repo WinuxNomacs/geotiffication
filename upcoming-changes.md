@@ -372,7 +372,10 @@ with dsm.edit() as edit:
     now left alone for a minute (`web.rs`), and in Python Ctrl+C works while tiles are downloaded.
   - Metadata with an empty text, or one that begins with a space, could be given but not saved: "the new file differs in its metadata". GDAL drops such texts. They are refused
     when they are given, with the reason (`description.rs`).
-- **Open:** the command `picture` opens the files of a project on other computers without asking, while the window asks and Python refuses. It could refuse too, with an option to allow it.
+- **Decided by the user after it (2026-12-15):** the command `picture` refuses a project with files on other computers too, unless `--other-computers` is given. It opened them without
+  asking. Code in `picture.rs`, test in `crates/geotiffy/tests/command_line.rs`.
+- **A test that depended on speed:** the one of silent servers gave a healthy server 100 ms to answer, and failed once on a busy computer (38 of 250 copies run at once).
+  The server now hangs up where it has to fail, and nothing has to answer within a short time: 250 of 250 pass.
 - **Checked:** 644 tests of the engine, the commands and the window pass on Windows and 643 on Linux; those of the package on Python 3.11, 3.12 and 3.14 on Linux, and 3.14 on
   Windows (149 tests, 50 s). Of 160 deliberate mistakes in the Python and Rust code, 15 went unnoticed at first. Tests now notice all but two: one changes nothing, and one only lets
   `Basemap` ignore an argument that does not exist. A project made in Python opens in the window, and the command `picture` draws the same picture of it, byte for byte. Encrypted
