@@ -418,7 +418,7 @@ people, names in folders or metadata. Coordinates are those of cities, and of th
 - [x] D9. When nobody reads stderr any more, the program ends with code 101 although the file is complete (`eprintln!`).
 - [x] D10. `edit --value 255,0,0` says "set to 255, 0" (`edit.rs`; the window has the same, `editing/work.rs`).
 - [x] D11. The formula with a quoted file name in the guide fails in Windows PowerShell 5.1 (`docs/command-line.md`).
-- [ ] D12. The documents have to say, with the release: where to get it, glibc 2.34 or newer on Linux, no macOS yet, no source package.
+- [x] D12. The documents have to say, with the release: where to get it, glibc 2.34 or newer on Linux, no macOS yet, no source package.
 - [x] D13. Python: `crs=numpy.int64(4326)` raises `TypeError` (`_crs.py`).
 
 **Packaging**

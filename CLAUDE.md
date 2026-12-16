@@ -50,7 +50,9 @@ After a change to the app, use the `check-window` skill: the tests draw without 
   written through `new_file.rs`, and `web.rs` is the only place that uses the network.
 - `crates/geotiffy`: the program: command line (`main.rs` and a file for each command) and window (`app/`).
 - `docs/command-line.md`: the commands. Scripts depend on its JSON names and exit codes, so change them with care.
-- `docs/python.md`: the guide to the Python package. A test runs its examples, and those of the README.
+- `docs/python.md`: the guide to the Python package. A test runs its examples, and those of the README and of `crates/python/README.md`,
+  which is the page of the package on PyPI.
+- `CHANGELOG.md`: what changed for users. The section of a version is also the text of its release, and the tag needs one.
 - `crates/gdal-src`: builds the official releases of GDAL and PROJ, with datum grids and a newer libpng inside, and replaces the
   crates.io package of that name. To update one, change its version and checksum in `downloads.rs`. `border.rs` changes two grids and
   PROJ's database: after an update of PROJ the build stops once and prints a new checksum for it. After an update of GDAL, check whether it still needs
@@ -93,4 +95,5 @@ The repo is public, so a push publishes the code and its whole history. An ordin
 - A tag `v*` starts `.github/workflows/release.yml`: it builds, tests and packages, installs the Windows installer on a throwaway machine
   (`installer/test-installer.ps1`), and makes a draft release. The tag has to be that of the version in `Cargo.toml`.
 - Started by hand (`gh workflow run release.yml --ref <branch>`), it does the same without the draft: do so after a change to what it runs.
+  `gh workflow run pypi.yml --ref <branch> -f run=<number>` then uploads the packages of that run to TestPyPI, which needs the user's yes.
 - Publishing the draft, which only the user does, starts `pypi.yml`: it uploads the Python packages to PyPI, where a version can never be replaced.

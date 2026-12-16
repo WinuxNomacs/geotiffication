@@ -5,9 +5,49 @@
 View, edit and analyse GeoTIFF files, and read PNG, JPEG, ERDAS Imagine and ASCII grid files, from one self-contained program: a native desktop app, a command line for
 automation, and an SDK for Rust and Python, all on the same engine.
 
-**Status: early development.** There are no downloads yet. So far it can describe, measure, check,
-convert, edit, merge, draw and calculate with rasters from the command line, and show several on a map. The same is there for Python. The design and the order of work are in
-[upcoming-changes.md](upcoming-changes.md).
+**Status: the first release.** Commands, their JSON and the Python interface can still change before 1.0, and the [changelog](CHANGELOG.md)
+then says so. What comes next is in [upcoming-changes.md](upcoming-changes.md).
+
+## Install
+
+The files are on the page of the [latest release](https://github.com/WinuxNomacs/geotiffy/releases/latest). All of them hold the same
+single program, with nothing else to install. They are for 64-bit Intel and AMD processors. There is no version for macOS yet.
+
+| File | For |
+|---|---|
+| `geotiffy-...-windows-x64.msi` | Windows, with an installer: shortcuts, the file types, and the command `geotiffy` in every terminal |
+| `geotiffy-...-windows-x64.zip` | Windows, without installing: unpack it anywhere and start `geotiffy.exe` |
+| `geotiffy-...-linux-x64.tar.gz` | Linux with glibc 2.34 or newer, as in Ubuntu 22.04, Debian 12, Fedora 35 and RHEL 9 |
+| `pip install geotiffy` | Python 3.11 and later, on the same systems. It brings the library, not the program |
+
+**Windows warns at the first start** ("Windows protected your PC"), since the files are not signed yet. Check the download as below if you
+like, and then choose "More info" and "Run anyway".
+
+**The installer** asks whether to install for you alone, which needs no administrator, or for everyone. A newer version replaces the one
+that is there. Uninstalling leaves your settings and projects.
+
+**To open `.tif` files with Geotiffy,** right-click one, choose "Open with" and "Choose another app", and then Geotiffy and "Always". Windows
+lets no installer do this for you.
+
+**On Linux,** unpack the archive anywhere and start `bin/geotiffy` in it. Unpacked into `~/.local`, it also gets an entry in the menu of
+programs and opens projects with a double-click, once these have run:
+
+```
+tar -xzf geotiffy-0.1.0-linux-x64.tar.gz -C ~/.local --strip-components=1
+update-mime-database ~/.local/share/mime
+update-desktop-database ~/.local/share/applications
+```
+
+To remove it there, delete the files that `tar -tzf geotiffy-0.1.0-linux-x64.tar.gz` lists.
+
+**To check a download,** compare it with the file `SHA256SUMS` of the release (`sha256sum --check --ignore-missing SHA256SUMS`, or
+`Get-FileHash` in PowerShell). With [GitHub's command line](https://cli.github.com), this proves that it was built from the code here:
+
+```
+gh attestation verify geotiffy-0.1.0-windows-x64.msi --repo WinuxNomacs/geotiffy
+```
+
+## Use it
 
 ```
 geotiffy elevation.tif                 # shows it in a window
@@ -125,8 +165,7 @@ read the services added in the window.
 ## From Python
 
 The package `geotiffy` brings the same engine to scripts, for Python 3.11 and later: it describes, reads, writes, edits and draws files, and
-has the tools of the command line. It is not on PyPI yet: after "Build it" below, `pip install ./crates/python` (or
-`uv pip install ./crates/python`) builds and installs it, along with numpy. [The guide](docs/python.md) goes through all of it.
+has the tools of the command line. `pip install geotiffy` brings it, along with numpy. [The guide](docs/python.md) goes through all of it.
 
 ```python
 import geotiffy
@@ -188,7 +227,7 @@ cargo build --release
 ```
 
 The first command downloads the source code of GDAL and PROJ, and the correction grids. The first build compiles them, which
-takes several minutes. The program is then in `target/release`.
+takes several minutes. The program is then in `target/release`. `pip install ./crates/python` builds and installs the Python package.
 
 `cargo xtask package --trial` puts it into a zip and an installer on Windows (which needs the .NET runtime 8 or later), and into a
 tarball on Linux, all in `dist`. Without `--trial` it makes the files of a release, and refuses a program that names

@@ -1,0 +1,32 @@
+# Changelog
+
+What changed in each version of Geotiffy. The numbers follow [Semantic Versioning](https://semver.org): before 1.0, a new minor version
+(0.2.0) can change commands, their JSON, the Python interface and files that Geotiffy writes. This list then says so.
+
+## 0.1.0 - 2026-12-16
+
+The first release: one program to view, edit and analyse GeoTIFF files, for Windows and Linux, and a package for Python.
+
+**In the window**
+
+- Rasters as layers on a map, also from different coordinate systems, with styles, relief and legends. Projects keep them.
+- Basemaps from OpenStreetMap, Sentinel-2 cloudless, or a service that you add.
+- Editing with undo: values, gaps, smoothing, and what a file says about itself. The file changes only when you save.
+- Lengths, areas, volumes, histograms, profiles and zones, and export to other coordinate systems, areas, kinds of number and
+  compressions.
+
+**On the command line**
+
+- The same tools as commands, with JSON for scripts: `info`, `stats`, `profile`, `zones`, `volume`, `validate`, `convert`, `edit`, `merge`,
+  `stack`, `fill`, `calculate`, `reclassify`, `sieve`, `terrain`, `contours`, `colours`, `overviews` and `picture`.
+
+**For Python**
+
+- `pip install geotiffy`, for Python 3.11 and later: the same tools on files, and pixels as numpy arrays.
+
+**Good to know**
+
+- The files for Windows are not signed yet, so Windows warns at the first start. The README says what to do.
+- Linux needs glibc 2.34 or newer, as in Ubuntu 22.04, Debian 12, Fedora 35 and RHEL 9. Both systems need a 64-bit Intel or AMD
+  processor.
+- There is no version for macOS yet. It is next.

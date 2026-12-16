@@ -43,6 +43,7 @@ jobs:
             echo "::error::The tag is $GITHUB_REF_NAME, and Cargo.toml says $version"
             exit 1
           fi
+          grep -q "^## $version - " CHANGELOG.md || { echo "::error::CHANGELOG.md says nothing of $version"; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
   windows:
@@ -221,14 +222,21 @@ jobs:
       id-token: write # says who signs the proof of origin
       attestations: write # keeps the proof of origin
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release
           path: dist
+      - name: Take its text from the changelog
+        run: |
+          awk -v title="## ${GITHUB_REF_NAME#v} - " '/^## / { here = index($0, title) == 1; next } here' CHANGELOG.md > notes.md
+          test -s notes.md
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: dist/*
       - name: Make the draft
-        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "Geotiffy ${GITHUB_REF_NAME#v}"
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "Geotiffy ${GITHUB_REF_NAME#v}" --notes-file notes.md
         env:
           GH_TOKEN: ${{ github.token }}

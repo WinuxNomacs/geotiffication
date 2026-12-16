@@ -7,8 +7,27 @@ name = "geotiffy"
 description = "View, edit and analyse GeoTIFF files"
 requires-python = ">=3.11"
 dependencies = ["numpy>=1.26"]
+readme = "README.md"
 license = "MIT OR Apache-2.0"
+keywords = ["geotiff", "gis", "raster", "elevation", "orthophoto", "gdal"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Rust",
+    "Topic :: Scientific/Engineering :: GIS",
+    "Typing :: Typed",
+]
 dynamic = ["version"]
+
+[project.urls]
+Homepage = "https://github.com/WinuxNomacs/geotiffy"
+Documentation = "https://github.com/WinuxNomacs/geotiffy/blob/main/docs/python.md"
+Changelog = "https://github.com/WinuxNomacs/geotiffy/blob/main/CHANGELOG.md"
+Issues = "https://github.com/WinuxNomacs/geotiffy/issues"
 
 [dependency-groups]
 dev = [
@@ -24,6 +43,7 @@ dev = [
 # When one of these changes, the package is built again.
 cache-keys = [
     { file = "pyproject.toml" },
+    { file = "README.md" },
     { file = "geotiffy/**/*" },
     { file = "src/**/*.rs" },
     { file = "../core/src/**/*.rs" },
