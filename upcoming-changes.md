@@ -432,7 +432,8 @@ people, names in folders or metadata. Coordinates are those of cities, and of th
 
 - **Documents:** `CHANGELOG.md`, whose section is also the text of the draft release, "Install" in the README, and a page for PyPI
   (`crates/python/README.md`). The workflow stops a tag that the changelog says nothing of.
-- **Rehearsal of the upload:** `pypi.yml`, started by hand with the number of a trial run, uploads its packages to TestPyPI. Not run yet. It
+- **Rehearsal of the upload:** `pypi.yml`, started by hand with the number of a trial run, uploads its packages to TestPyPI. Tried once
+  (run 49915517606): TestPyPI refused it, since no pending publisher there matches. The user compares the entries, on PyPI too. It
   can be 0.1.0, since TestPyPI and PyPI count versions apart.
 - **Trial run** 49909620296 is green, with the installer tested on GitHub's machine. Its files were then tried here: the tarball as the README
   says on clean Ubuntu 24.04 and Debian 12, the zip in a folder with a space and an accent, and both Python packages with Python 3.11. The
