@@ -80,7 +80,7 @@ jobs:
       - name: Try the program
         run: |
           mkdir "$RUNNER_TEMP/new folder" && cd "$RUNNER_TEMP/new folder"
-          unzip -q "$GITHUB_WORKSPACE/dist/geotiffy-$VERSION-windows-x64.zip"
+          "$SYSTEMROOT/System32/tar.exe" -xf "$GITHUB_WORKSPACE/dist/geotiffy-$VERSION-windows-x64.zip"
           PATH="/usr/bin:/c/Windows/System32" sh "$GITHUB_WORKSPACE/installer/try-program.sh" \
             "./geotiffy-$VERSION-windows-x64/geotiffy.exe" "$GITHUB_WORKSPACE/$SAMPLE" "$VERSION"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -14,7 +14,8 @@ get() { # address, SHA-256
         *) echo "$2  $file" | sha256sum -c - ;;
     esac
     case "$file" in
-        *.zip) unzip -qoj "$file" ;;
+        # The tar of Windows. That of Git, which comes first, cannot read zip files.
+        *.zip) "$SYSTEMROOT/System32/tar.exe" -xf "$file" ;;
         *) tar -xzf "$file" ;;
     esac
     rm "$file"
