@@ -261,7 +261,8 @@ PyPI gets one wheel each for Windows and Linux.
 
 **Where the work stands (2026-12-16):** parts 1 to 3 are done and merged (results of [part 1](#results-of-packaging-part-1),
 [part 2](#results-of-packaging-part-2) and [part 3](#results-of-packaging-part-3)). Of part 4, the [review](#results-of-the-release-part-41-the-review) is done and
-merged, and the documents are next.
+merged. The documents and a trial run are done on the branch `release/0.1.0`
+([results](#results-of-the-release-part-42-and-43)). Waiting for the user: trying the installer and the zip, and a yes to the upload to TestPyPI.
 
 Each part is a branch, merged when tested, with `README.md` and `upcoming-changes.md` kept current.
 
@@ -424,6 +425,18 @@ people, names in folders or metadata. Coordinates are those of cities, and of th
 **Packaging**
 
 - [x] P1. `pypi.yml` reads the proof of origin without asking for the permission `attestations: read`.
+
+### Results of the release, part 4.2 and 4.3
+
+2026-12-16, on the branch `release/0.1.0`, which is merged right before the tag, since its README links to the release.
+
+- **Documents:** `CHANGELOG.md`, whose section is also the text of the draft release, "Install" in the README, and a page for PyPI
+  (`crates/python/README.md`). The workflow stops a tag that the changelog says nothing of.
+- **Rehearsal of the upload:** `pypi.yml`, started by hand with the number of a trial run, uploads its packages to TestPyPI. Not run yet. It
+  can be 0.1.0, since TestPyPI and PyPI count versions apart.
+- **Trial run** 49909620296 is green, with the installer tested on GitHub's machine. Its files were then tried here: the tarball as the README
+  says on clean Ubuntu 24.04 and Debian 12, the zip in a folder with a space and an accent, and both Python packages with Python 3.11. The
+  files are in `ignored/trial` on the development computer.
 
 ### Results of packaging, part 1
 
