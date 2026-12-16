@@ -346,6 +346,7 @@ with dsm.edit() as edit:
   that used the raster being worked on waited forever: now it gets an error.
 - **Checked against** numpy (values, statistics, histograms, zones) and geometry (slopes, light, volumes, distances). 155 deliberate mistakes in the
   Python and Rust code made a test fail, after tests were added for the 17 that did not at first.
+- **The tests run on** Python 3.11, 3.12 and 3.14 on Linux, and 3.14 on Windows, where they take 34 s.
 - **An idea for later:** a change of coordinate system between two datums takes 0.8 s for a tiny file, half of it to say how far places can be off. It looks up
   the ways from one to the other twice, as the command does.
 

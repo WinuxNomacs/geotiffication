@@ -6,6 +6,9 @@
         print(dsm.crs, dsm.bounds)
         heights = dsm.read()                       # a numpy array, with NaN where there is no data
         geotiffy.write("doubled.tif", heights * 2, like=dsm)
+        dsm.contours("lines.shp", 5)               # its tools make files, or return numbers
+
+    geotiffy.calculate("A - B", ["dsm.tif", "dtm.tif"], "height.tif")
 
 Coordinates are the easting and then the northing, or the longitude and then the latitude. Columns and rows are counted from 0,
 from the top left corner. Bands are counted from 1.
