@@ -259,14 +259,8 @@ PyPI gets one wheel each for Windows and Linux.
 
 ### Parts
 
-**Where the work stands (2026-12-16):** parts 1 and 2 are done and merged (results of [part 1](#results-of-packaging-part-1) and
-[part 2](#results-of-packaging-part-2)). Part 3 is in progress on the branch `phase-release-workflow`. Written, and not run yet:
-
-- `.github/workflows/release.yml`, with the tools it gets (`.github/get-tools.sh`).
-- `installer/test-installer.ps1`, which installs, upgrades and uninstalls on GitHub's machines only, and `installer/try-program.sh`.
-- `cargo xtask package --trial --as-version 0.0.1`, for the older installer that an upgrade starts from.
-
-It is on `main` already, since GitHub starts a workflow by hand only when it is there. Next: trial runs until all of it is green.
+**Where the work stands (2026-12-16):** parts 1 to 3 are done and merged (results of [part 1](#results-of-packaging-part-1),
+[part 2](#results-of-packaging-part-2) and [part 3](#results-of-packaging-part-3)). Part 4 is next.
 
 Each part is a branch, merged when tested, with `README.md` and `upcoming-changes.md` kept current.
 
@@ -380,6 +374,22 @@ folder and the parts to install. Its own notes call it "still in active developm
   file types on Ubuntu, the pages of the installer in a copy that cannot install, and closing for an installer with and without unsaved edits.
 - **Open, for part 3:** nothing has been installed yet. Installing, upgrading and uninstalling are tried on GitHub's machines. The
   text on the installer's last page was missing in a picture that may be at fault, so it is looked at there.
+
+### Results of packaging, part 3
+
+2026-12-16, on the branch `phase-release-workflow`.
+
+- **`release.yml`** builds, tests and packages on GitHub's machines in about 25 minutes, and puts all files with their checksums together. It starts with a
+  version tag or by hand, and only a tag makes a draft release. **`pypi.yml`** uploads the Python packages once a release is published. It has
+  never run, since it needs a real release.
+- **The installer, really installed** (`installer/test-installer.ps1`): for one user and for everyone, without its pages and through them; a project opened
+  with a double-click; an upgrade with the window open; one that fails halfway, after which the old version is back; an older version over a newer
+  one, and a second copy beside the first, both refused; uninstalled without leftovers, with settings and projects kept.
+- **Found on the way:** the Linux package for Python had a name that PyPI refuses, which would have shown only after publishing. The workflow now
+  checks the names. A test of folders that cannot be written failed on an account that may make folders anywhere: the test was at fault.
+- **macOS was taken out** by the user's decision, see [below](#macos-for-the-session-on-the-users-mac).
+- **For part 4:** PyPI shows no description yet (`readme`, links and classifiers are missing in `crates/python/pyproject.toml`), and the draft
+  release has no text (it is to come from `CHANGELOG.md`).
 
 ## Done: Python SDK
 

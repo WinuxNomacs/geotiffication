@@ -121,7 +121,8 @@ jobs:
               cargo build --release --locked
               cargo nextest run --release --locked --workspace --no-fail-fast
               cargo xtask package
-              uv build --wheel --out-dir dist crates/python
+              # PyPI takes only packages that say which systems they run on: those with this glibc or a newer one.
+              uv build --wheel --out-dir dist -C build-args="--compatibility manylinux_2_34" crates/python
               export UV_PROJECT_ENVIRONMENT=/cache/test-environment
               uv sync --locked --no-install-project --project crates/python
               uv pip install --python /cache/test-environment dist/*.whl
@@ -194,12 +195,13 @@ jobs:
       - name: Are all of them there
         run: |
           cd dist && ls -l
-          for file in windows-x64.msi windows-x64.zip linux-x64.tar.gz; do
+          expected=(windows-x64.msi windows-x64.zip linux-x64.tar.gz
+            cp311-abi3-win_amd64.whl cp311-abi3-manylinux_2_34_x86_64.whl)
+          for file in "${expected[@]}"; do
             test -s "geotiffy-$VERSION-$file"
           done
-          wheels=(geotiffy-"$VERSION"-*.whl) all=(*)
-          test "${#wheels[@]}" = 2
-          test "${#all[@]}" = 5
+          all=(*)
+          test "${#all[@]}" = "${#expected[@]}"
       - run: cargo xtask checksums
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

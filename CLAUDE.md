@@ -86,4 +86,9 @@ After a change to the app, use the `check-window` skill: the tests draw without 
 
 ## What a push publishes
 
-The repo is public, so a push publishes the code and its whole history. There are no GitHub Actions workflows.
+The repo is public, so a push publishes the code and its whole history. An ordinary push starts no workflow.
+
+- A tag `v*` starts `.github/workflows/release.yml`: it builds, tests and packages, installs the Windows installer on a throwaway machine
+  (`installer/test-installer.ps1`), and makes a draft release. The tag has to be that of the version in `Cargo.toml`.
+- Started by hand (`gh workflow run release.yml --ref <branch>`), it does the same without the draft: do so after a change to what it runs.
+- Publishing the draft, which only the user does, starts `pypi.yml`: it uploads the Python packages to PyPI, where a version can never be replaced.
