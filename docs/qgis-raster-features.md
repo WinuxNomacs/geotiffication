@@ -1,4 +1,4 @@
-# QGIS raster features: what geotiffy will cover
+# QGIS raster features: what Geotiffy will cover
 
 **Agreed by the user, 2026-12-12.**
 

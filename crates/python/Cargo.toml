@@ -1,6 +1,6 @@
 [package]
 name = "geotiffy-python"
-description = "The Python package of geotiffy"
+description = "The Python package of Geotiffy"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

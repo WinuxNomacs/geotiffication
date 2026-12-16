@@ -1,4 +1,4 @@
-//! "About geotiffy" in the menu "File": which version this is, and the licences of everything inside.
+//! "About Geotiffy" in the menu "File": which version this is, and the licences of everything inside.
 
 use eframe::egui::{self, Id, TextureHandle, vec2};
 use geotiffy_core::LICENCES;
@@ -38,7 +38,7 @@ impl App {
             ui.horizontal(|ui| {
                 ui.add(egui::Image::new(&about.icon).fit_to_exact_size(vec2(64.0, 64.0)));
                 ui.vertical(|ui| {
-                    ui.heading(format!("geotiffy {}", env!("CARGO_PKG_VERSION")));
+                    ui.heading(format!("Geotiffy {}", env!("CARGO_PKG_VERSION")));
                     ui.label(format!(
                         "With GDAL {} and PROJ {}",
                         geotiffy_core::engine_version(),

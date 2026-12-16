@@ -171,8 +171,8 @@ fn a_settings_file_that_cannot_be_written_is_reported_and_one_that_can_is_left_a
 fn about_names_the_versions_and_shows_the_licences_of_everything_inside() {
     let mut window = window();
     click(&mut window, "File");
-    click(&mut window, "About geotiffy");
-    window.get_by_label(&format!("geotiffy {}", env!("CARGO_PKG_VERSION")));
+    click(&mut window, "About Geotiffy");
+    window.get_by_label(&format!("Geotiffy {}", env!("CARGO_PKG_VERSION")));
     let engines = format!(
         "With GDAL {} and PROJ {}",
         geotiffy_core::engine_version(),

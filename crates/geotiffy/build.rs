@@ -12,7 +12,8 @@ fn main() {
         winresource::WindowsResource::new()
             .set_icon(icon)
             // Windows shows this as the name of the program, for instance under "Open with".
-            .set("FileDescription", "geotiffy")
+            .set("FileDescription", "Geotiffy")
+            .set("ProductName", "Geotiffy")
             .set("LegalCopyright", "Licensed under MIT or Apache-2.0")
             .set("OriginalFilename", "geotiffy.exe")
             .compile_for("geotiffy")

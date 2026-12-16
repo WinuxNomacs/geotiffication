@@ -1,6 +1,6 @@
 ![Geotiffy: view, edit and analyse GeoTIFFs. Three map layers float above each other, and the pixels of the uppermost rise into a mountain](assets/splash.jpg)
 
-# geotiffy
+# Geotiffy
 
 View, edit and analyse GeoTIFF files, and read PNG, JPEG, ERDAS Imagine and ASCII grid files, from one self-contained program: a native desktop app, a command line for
 automation, and an SDK for Rust and Python, all on the same engine.
@@ -50,7 +50,7 @@ style, and "Find the file" brings it back. The window asks before it opens files
 The window remembers its size and place, where its panels are, the folder each file dialog was last in, and the 10 files and
 projects opened last ("Recent" in the menu "File", and a list on the empty map). They are kept in `%APPDATA%\geotiffy\data` on
 Windows and `~/.local/share/geotiffy` on Linux; deleting that folder starts afresh. To carry them
-along with the program, for example on a USB stick, make a folder `geotiffy-settings` beside it: everything that geotiffy keeps
+along with the program, for example on a USB stick, make a folder `geotiffy-settings` beside it: everything that Geotiffy keeps
 then goes there. The variable `GEOTIFFY_SETTINGS` can name any other file for them.
 
 - Drag to move, turn the wheel to zoom. The arrow keys, `+`, `-` and Home (show everything) work too.
@@ -99,7 +99,7 @@ then goes there. The variable `GEOTIFFY_SETTINGS` can name any other file for th
 
 ## Basemaps
 
-A basemap is a layer of map tiles downloaded from a service, under the rasters, in any coordinate system. geotiffy lists two:
+A basemap is a layer of map tiles downloaded from a service, under the rasters, in any coordinate system. Geotiffy lists two:
 OpenStreetMap, and Sentinel-2 cloudless by EOX, satellite pictures of 2025 that are free for non-commercial use only. The address
 of any other service that serves tiles by level, column and row (`https://tiles.example.com/{z}/{x}/{y}.png`) can be given too.
 
@@ -204,4 +204,4 @@ Licensed under either the [Apache License 2.0](LICENSE-APACHE) or the [MIT licen
 
 The program contains the work of many others, such as GDAL and PROJ, the correction grids of the survey agencies
 ([NOTICES.md](NOTICES.md)), the colour ramps of Fabio Crameri, Nathaniel Smith and Stefan van der Walt, and egui. Their notices are in
-[THIRD-PARTY.txt](THIRD-PARTY.txt), and inside the program: "About geotiffy" in the menu "File", or `geotiffy licences`.
+[THIRD-PARTY.txt](THIRD-PARTY.txt), and inside the program: "About Geotiffy" in the menu "File", or `geotiffy licences`.

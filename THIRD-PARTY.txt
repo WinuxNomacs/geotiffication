@@ -1,5 +1,5 @@
-geotiffy contains the work of many others. These are their names and the terms they give it under.
-geotiffy itself is under the MIT licence or the Apache License 2.0: see https://github.com/WinuxNomacs/geotiffy
+Geotiffy contains the work of many others. These are their names and the terms they give it under.
+Geotiffy itself is under the MIT licence or the Apache License 2.0: see https://github.com/WinuxNomacs/geotiffy
 
 ================================================================================
 GDAL

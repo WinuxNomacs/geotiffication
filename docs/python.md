@@ -1,4 +1,4 @@
-# geotiffy in Python
+# Geotiffy in Python
 
 The package `geotiffy` reads, writes, edits, analyses and draws GeoTIFF files. It gives and takes numpy arrays. GDAL and PROJ are inside
 it, so nothing else has to be installed. It needs Python 3.11 or later.
@@ -28,7 +28,7 @@ pip install ./crates/python
 ```
 
 This brings numpy along, and only the library: the program with its window and commands is a separate file. `geotiffy.licences()` gives
-the licences of geotiffy and of everything inside the package.
+the licences of Geotiffy and of everything inside the package.
 
 ## Open and read
 
@@ -253,7 +253,7 @@ picture = again.picture((1000, 1000))
 
 - `crs` is the coordinate system of the map. Without it, the map has that of the lowest raster.
 - A project file names its rasters and holds their styles, not their pixels.
-- A project that someone gives you can name any address and any computer. A basemap that geotiffy does not know is left out, with a
+- A project that someone gives you can name any address and any computer. A basemap that Geotiffy does not know is left out, with a
   warning, until your script puts its own `Basemap` into the layers. Files on other computers are refused unless you open the project with
   `other_computers=True`.
 

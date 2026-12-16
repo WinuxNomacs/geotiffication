@@ -1,4 +1,4 @@
-//! The raster engine behind the geotiffy app, command line and SDK.
+//! The raster engine behind the Geotiffy app, command line and SDK.
 //!
 //! GDAL is an implementation detail: none of its types appear in this crate's public API.
 

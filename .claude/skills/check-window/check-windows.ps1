@@ -24,7 +24,7 @@ $env:GEOTIFFY_SETTINGS = Join-Path (Resolve-Path (Split-Path -Parent $Out)) 'set
 $clock = [Diagnostics.Stopwatch]::StartNew()
 $p = if ($File) { Start-Process $exe -ArgumentList "`"$File`"" -PassThru } else { Start-Process $exe -PassThru }
 $null = $p.Handle   # keeps the exit code readable
-while ($p.MainWindowTitle -ne 'geotiffy' -and -not $p.HasExited -and $clock.ElapsedMilliseconds -lt 15000) {
+while ($p.MainWindowTitle -ne 'Geotiffy' -and -not $p.HasExited -and $clock.ElapsedMilliseconds -lt 15000) {
   Start-Sleep -Milliseconds 25; $p.Refresh()
 }
 "window after $($clock.ElapsedMilliseconds) ms"

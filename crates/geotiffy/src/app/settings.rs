@@ -30,7 +30,7 @@ pub fn problem_with(file: &Path) -> Option<String> {
     });
     let error = outcome.err()?;
     Some(format!(
-        "What geotiffy remembers cannot be kept in {}: {error}",
+        "What Geotiffy remembers cannot be kept in {}: {error}",
         file.display()
     ))
 }

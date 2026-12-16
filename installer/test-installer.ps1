@@ -1,4 +1,4 @@
-# Installs, upgrades and uninstalls geotiffy, for one user and for everyone, and looks at what Windows then knows about it. It
+# Installs, upgrades and uninstalls Geotiffy, for one user and for everyone, and looks at what Windows then knows about it. It
 # changes the machine it runs on, so it runs only on GitHub's, which are thrown away. Wants in dist the installer of this
 # version, and as a trial that of 0.0.1. Pictures of the pages go to $Out.
 param([Parameter(Mandatory)][string]$Version, [Parameter(Mandatory)][string]$Out)
@@ -23,7 +23,7 @@ function Invoke-Installer([string]$what, [string]$arguments, [int]$expected, [st
 }
 function Get-Installed {
   $places = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*'
-  @(Get-ItemProperty $places -ErrorAction SilentlyContinue | Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq 'geotiffy' } | ForEach-Object DisplayVersion)
+  @(Get-ItemProperty $places -ErrorAction SilentlyContinue | Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -ceq 'Geotiffy' } | ForEach-Object DisplayVersion)
 }
 function Get-Value([string]$key, [string]$name) {
   $item = Get-Item -LiteralPath "Registry::$key" -ErrorAction SilentlyContinue
@@ -38,8 +38,8 @@ function Test-Installation([string]$scope, [string]$version, [bool]$withDesktop)
   $program = "$folder\geotiffy.exe"
   $path = [Environment]::GetEnvironmentVariable('PATH', $(if ($isUser) { 'User' } else { 'Machine' }))
   $inPath = @("$path" -split ';' | Where-Object { $_.TrimEnd('\') -eq $folder }).Count
-  $start = Join-Path ([Environment]::GetFolderPath($links[0])) 'geotiffy.lnk'
-  $desktop = Join-Path ([Environment]::GetFolderPath($links[1])) 'geotiffy.lnk'
+  $start = Join-Path ([Environment]::GetFolderPath($links[0])) 'Geotiffy.lnk'
+  $desktop = Join-Path ([Environment]::GetFolderPath($links[1])) 'Geotiffy.lnk'
   $classes = "$root\Software\Classes"
   $installed = @(Get-Installed)
 
@@ -165,8 +165,8 @@ Test-Installation 'user' $Version $false
 Test-That 'the settings are still there' (-not ($settings | Where-Object { -not (Test-Path $_.FullName) }))
 
 '== An older version, and one for everyone beside it, are refused'
-Invoke-Installer 'an older version over a newer one' "/i `"$old`"" 1603 'A newer version of geotiffy is already installed'
-Invoke-Installer 'for everyone beside that of the user' "/i `"$old`" ALLUSERS=1" 1603 'geotiffy is already installed for you alone'
+Invoke-Installer 'an older version over a newer one' "/i `"$old`"" 1603 'A newer version of Geotiffy is already installed'
+Invoke-Installer 'for everyone beside that of the user' "/i `"$old`" ALLUSERS=1" 1603 'Geotiffy is already installed for you alone'
 # The same installer once more repairs what is there, whatever it is told.
 Invoke-Installer 'the same installer for everyone' "/i `"$new`" ALLUSERS=1" 0
 Test-That 'nothing is in the folder for everyone' (-not (Test-Path $ofEveryone))
@@ -180,7 +180,7 @@ Test-That 'settings and projects stay' ((Test-Path $settings[0].FullName) -and (
 '== For everyone, with all parts'
 Invoke-Installer 'install for everyone' "/i `"$old`" ALLUSERS=1 ADDLOCAL=ALL" 0
 Test-Installation 'everyone' '0.0.1' $true
-Invoke-Installer 'for one user beside that of everyone' "/i `"$new`"" 1603 'geotiffy is already installed for everyone'
+Invoke-Installer 'for one user beside that of everyone' "/i `"$new`"" 1603 'Geotiffy is already installed for everyone'
 Invoke-Installer 'upgrade for everyone' "/i `"$new`" ALLUSERS=1" 0
 Test-Installation 'everyone' $Version $true
 Invoke-Installer 'uninstall for everyone' "/x `"$new`"" 0

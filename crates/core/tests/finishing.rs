@@ -198,7 +198,7 @@ fn unique_values_still_match_after_they_have_been_saved() {
     let error = Style::from_json("{}").unwrap_err().to_string();
     assert_eq!(
         error,
-        "cannot use the style: it is not a style made by geotiffy"
+        "cannot use the style: it is not a style made by Geotiffy"
     );
     let draw = |style: &Style| raster.draw(style, raster.extent(), 1, 1).unwrap();
     assert_eq!(draw(&saved), draw(&style));

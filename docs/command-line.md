@@ -482,10 +482,10 @@ The window saves a map as a project: a JSON file ending in `.geotiffy`. It opens
 - `crs` is the map's coordinate system, as PROJJSON in `definition`, or else by its `epsg` code alone. `null` lets the first layer set it.
 - `view` is the part of the map in view, in its coordinate system, or `null`.
 - `style` is what a style file holds.
-- A layer has either `file` and `style`, or `basemap`. A basemap names a service geotiffy lists by its word in `service`
+- A layer has either `file` and `style`, or `basemap`. A basemap names a service Geotiffy lists by its word in `service`
   (`openstreetmap` or `sentinel-2-cloudless`), or another by `name`, `address`, `finest_level` (at most 22, 19 when left out)
   and `credit`. The address is kept without what follows its `?`, so a key in it never goes into the project.
-- A project with a basemap is version 2; one without is still written as version 1, which earlier versions of geotiffy open.
+- A project with a basemap is version 2; one without is still written as version 1, which earlier versions of Geotiffy open.
 
 `picture` draws the basemaps of listed services. A basemap of a service that a user added is left out, and a note on stderr
 says so: the command line does not know the services added in the window, and the project holds no key.
