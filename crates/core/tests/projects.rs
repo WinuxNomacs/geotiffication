@@ -246,6 +246,11 @@ fn saving_never_replaces_a_layer_and_replaces_a_project_only_when_asked() {
     let before = fs::read(&layer).unwrap();
     assert!(project.save(&layer, true).is_err());
     assert_eq!(fs::read(&layer).unwrap(), before);
+    let other = file.with_file_name("other.tif");
+    fs::write(&other, "a raster").unwrap();
+    let error = project.save(&other, true).unwrap_err().to_string();
+    assert!(error.contains("must end in .geotiffy"), "{error}");
+    assert_eq!(fs::read_to_string(&other).unwrap(), "a raster");
 
     project.save(&file, false).unwrap();
     let mut other = project.clone();

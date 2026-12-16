@@ -4,11 +4,12 @@ use std::str::FromStr;
 
 use clap::Args;
 use geotiffy_core::{
-    Area, Change, Crs, Cut, Description, Edit, Edited, Editing, NewMarking, Raster, Shape, Spot,
+    Area, Change, Crs, Cut, Description, Edit, Edited, Editing, NewMarking, Raster, Saving, Shape,
+    Spot,
 };
 
 use crate::convert::{Numeric, epsg, wrong};
-use crate::output::print;
+use crate::output::{note, print};
 use crate::progress::Progress;
 
 #[derive(Args)]
@@ -52,10 +53,20 @@ struct Pixels {
     fill: bool,
     /// How far from the pixels that data may lie, from 1 to 1000 pixels. By default far enough to reach their middle, or 100 with
     /// --only-gaps
-    #[arg(long, value_name = "PIXELS", requires = "fill")]
+    #[arg(
+        long,
+        value_name = "PIXELS",
+        requires = "fill",
+        conflicts_with_all = ["value", "no_data", "add", "multiply"]
+    )]
     distance: Option<usize>,
     /// Fill only the pixels without data. With --everywhere it is always so
-    #[arg(long, requires = "fill")]
+    // With one of these others, clap would not miss "fill" any more, and every pixel would change.
+    #[arg(
+        long,
+        requires = "fill",
+        conflicts_with_all = ["value", "no_data", "add", "multiply"]
+    )]
     only_gaps: bool,
     /// Added to what the pixels mean: one value for all bands, or one for each. Values that the file cannot hold are cut off
     #[arg(
@@ -95,7 +106,13 @@ struct Pixels {
     )]
     area: Option<Numeric<4>>,
     /// The EPSG code of the coordinate system that the area is given in, if it is another than that of the file
-    #[arg(long, value_name = "EPSG", value_parser = epsg, requires = "area")]
+    #[arg(
+        long,
+        value_name = "EPSG",
+        value_parser = epsg,
+        requires = "area",
+        conflicts_with_all = ["polygons", "pixel", "everywhere"]
+    )]
     area_crs: Option<u32>,
     /// Change one pixel, counted from 0 from the top left corner
     #[arg(long, value_name = "COLUMN,ROW", value_parser = pixel, group = "place")]
@@ -299,6 +316,10 @@ pub fn run(arguments: &Arguments) -> Result<(), Box<dyn Error>> {
     if edit.is_none() && arguments.description.are_none() {
         wrong("say what to change, such as --value 0 --polygons area.geojson, or --nodata -9999");
     }
+    let changes = &arguments.description;
+    if changes.replace_nodata && matches!(changes.nodata, Some(Nodata(None))) {
+        wrong("--replace-nodata needs a new value, and --nodata none gives it none");
+    }
     // It is closed here, since an open file cannot be replaced on Windows.
     let mut editing = Editing::new(&Raster::open(&arguments.source)?)?;
     let saving = editing.saving()?;
@@ -327,21 +348,14 @@ pub fn run(arguments: &Arguments) -> Result<(), Box<dyn Error>> {
         editing.save_as(result, arguments.overwrite, &mut |done| {
             progress.update(done)
         })?;
+        drop(progress);
+        tell_losses(&saving, edit.is_some(), "the new file");
     } else if editing.has_unsaved() {
         let mut progress = Progress::new("Saving");
         let copy = editing.prepare_save(&mut |done| progress.update(done))?;
         drop(progress);
         let old = editing.finish_save(copy, arguments.keep_old)?;
-        if saving.is_lossy && edit.is_some() {
-            eprintln!(
-                "note: the file is a JPEG inside, so a little detail is lost where pixels changed"
-            );
-        }
-        if saving.loses_layout {
-            eprintln!(
-                "note: the file is not cloud-optimized any more: `convert --layout cog` makes it so"
-            );
-        }
+        tell_losses(&saving, edit.is_some(), "the file");
         if let Some(old) = old {
             print(&format!("the old file is {}\n", old.display()))?;
         }
@@ -354,14 +368,29 @@ pub fn run(arguments: &Arguments) -> Result<(), Box<dyn Error>> {
     }
 }
 
+/// What the file that was written has no longer, unlike the one it comes from.
+fn tell_losses(saving: &Saving, has_new_pixels: bool, file: &str) {
+    if saving.is_lossy && has_new_pixels {
+        note(format_args!(
+            "{file} is a JPEG inside, so a little detail is lost where pixels changed"
+        ));
+    }
+    if saving.loses_layout {
+        note(format_args!(
+            "{file} is not cloud-optimized any more: `convert --layout cog` makes it so"
+        ));
+    }
+}
+
 fn about(change: &Change, edited: &Edited) -> String {
     let count = match edited.pixels {
         1 => "1 pixel".to_owned(),
         count => format!("{count} pixels"),
     };
     let list = |values: &[f64]| {
-        let mut values = values.to_vec();
-        values.dedup();
+        // One for each band, unless all are the same.
+        let are_same = values.windows(2).all(|pair| pair[0] == pair[1]);
+        let values = if are_same { &values[..1] } else { values };
         let values: Vec<String> = values.iter().map(f64::to_string).collect();
         values.join(", ")
     };

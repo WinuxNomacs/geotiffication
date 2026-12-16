@@ -236,18 +236,15 @@ class Editing:
             view.close()
         old = self._engine.finish_save(copy, self._raster._engine, bool(keep_old))
         self._raster._refresh()
-        if is_lossy:
-            message = "the file is a JPEG inside, so a little detail is lost where pixels changed"
-            warnings.warn(message, LossySave, stacklevel=2)
-        if loses_layout:
-            message = 'the file is not cloud-optimized any more: convert(..., layout="cog") makes a file that is'
-            warnings.warn(message, LossySave, stacklevel=2)
+        warn_about_losses("the file", is_lossy, loses_layout)
         return None if old is None else os.fspath(old)
 
     def save_as(self, path: Path, *, overwrite: bool = False, progress: Progress | None = None) -> None:
         """Writes the raster with its edits to a new GeoTIFF file. The old file stays as it is, and keeps its unsaved edits."""
+        is_lossy, loses_layout = self._engine.losses()
         self._engine.save_as(to_path(path), bool(overwrite), progress)
         self._is_kept = True
+        warn_about_losses("the new file", is_lossy and self.has_unsaved, loses_layout)
 
     def close(self) -> None:
         """Gives up the edits that are not saved. `with` does this at its end."""
@@ -281,6 +278,16 @@ def give_up(engine: _engine.Editing, views: weakref.WeakSet[Raster]) -> None:
     for view in list(views):
         view.close()
     engine.close()
+
+
+def warn_about_losses(file: str, is_lossy: bool, loses_layout: bool) -> None:
+    """For the line that called the method that calls this."""
+    if is_lossy:
+        message = f"{file} is a JPEG inside, so a little detail is lost where pixels changed"
+        warnings.warn(message, LossySave, stacklevel=3)
+    if loses_layout:
+        message = f'{file} is not cloud-optimized any more: convert(..., layout="cog") makes one that is'
+        warnings.warn(message, LossySave, stacklevel=3)
 
 
 def to_values(value: float | Iterable[float]) -> list[float]:

@@ -397,30 +397,30 @@ people, names in folders or metadata. Coordinates are those of cities, and of th
 - [x] C10. `calculate --fit stretch` does not stretch when one result is infinite (`compute.rs`).
 - [x] C11. `contours` to DXF without any line gives an error of GDAL (`lines.rs`).
 - [x] C12. `contours` of a raster one pixel wide gives a misleading message (`contours.rs`).
-- [ ] C13. The text about `sieve` promises more than GDAL does (`docs/command-line.md`).
+- [x] C13. The text about `sieve` promises more than GDAL does (`docs/command-line.md`).
 - [x] C14. With a negative scale, a value on the limit of a class falls in the next one when classes become a table (`reclassify.rs`, `rows_of`).
 
 **Command line, Python and documents**
 
-- [ ] D1. `edit --only-gaps` without `--fill` is ignored, so `--everywhere --value 1 --only-gaps --in-place` overwrites every pixel (`edit.rs`).
-- [ ] D2. `merge` and `stack` change real values that equal the other file's value for no data: class 0 becomes 1, without a word (`convert.rs`).
-- [ ] D3. Python: `write(..., like=...)` makes results without data that equal the other file's value for no data, also in the README's own
+- [x] D1. `edit --only-gaps` without `--fill` is ignored, so `--everywhere --value 1 --only-gaps --in-place` overwrites every pixel (`edit.rs`).
+- [x] D2. `merge` and `stack` change real values that equal the other file's value for no data: class 0 becomes 1, without a word (`convert.rs`).
+- [x] D3. Python: `write(..., like=...)` makes results without data that equal the other file's value for no data, also in the README's own
   example (`_writing.py`).
 - [x] D4. `contours --overwrite` can replace the file of its own `--polygons` (`contours.rs`).
-- [ ] D5. Other options are ignored without a word when what they belong to is missing: `--area-crs`, `--distance`, `--zones-band`, `--name`,
+- [x] D5. Other options are ignored without a word when what they belong to is missing: `--area-crs`, `--distance`, `--zones-band`, `--name`,
   `--against-band`, `--outline-crs`, `--replace-nodata` with `none`; in Python `zones_band` and `against_band`.
 - [x] D6. Ctrl+C in `contours` can take minutes: progress is looked at only between large blocks, and not while lines are finished (`contours.rs`).
-- [ ] D7. `picture` and `Project.save` write into files with any ending, so a picture can replace a raster (`map_picture.rs`, `project.rs`).
-- [ ] D8. `edit` to a new file does not say that detail or the cloud-optimized layout is lost, as `--in-place` does. Nor does `save_as` in Python.
-- [ ] D9. When nobody reads stderr any more, the program ends with code 101 although the file is complete (`eprintln!`).
-- [ ] D10. `edit --value 255,0,0` says "set to 255, 0" (`edit.rs`; the window has the same, `editing/work.rs`).
-- [ ] D11. The formula with a quoted file name in the guide fails in Windows PowerShell 5.1 (`docs/command-line.md`).
+- [x] D7. `picture` and `Project.save` write into files with any ending, so a picture can replace a raster (`map_picture.rs`, `project.rs`).
+- [x] D8. `edit` to a new file does not say that detail or the cloud-optimized layout is lost, as `--in-place` does. Nor does `save_as` in Python.
+- [x] D9. When nobody reads stderr any more, the program ends with code 101 although the file is complete (`eprintln!`).
+- [x] D10. `edit --value 255,0,0` says "set to 255, 0" (`edit.rs`; the window has the same, `editing/work.rs`).
+- [x] D11. The formula with a quoted file name in the guide fails in Windows PowerShell 5.1 (`docs/command-line.md`).
 - [ ] D12. The documents have to say, with the release: where to get it, glibc 2.34 or newer on Linux, no macOS yet, no source package.
-- [ ] D13. Python: `crs=numpy.int64(4326)` raises `TypeError` (`_crs.py`).
+- [x] D13. Python: `crs=numpy.int64(4326)` raises `TypeError` (`_crs.py`).
 
 **Packaging**
 
-- [ ] P1. `pypi.yml` reads the proof of origin without asking for the permission `attestations: read`.
+- [x] P1. `pypi.yml` reads the proof of origin without asking for the permission `attestations: read`.
 
 ### Results of packaging, part 1
 

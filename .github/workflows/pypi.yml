@@ -19,6 +19,7 @@ jobs:
       url: https://pypi.org/project/geotiffy/
     permissions:
       contents: read
+      attestations: read # for the proof of where the packages come from
       id-token: write # says to PyPI which workflow this is
     env:
       GH_TOKEN: ${{ github.token }}

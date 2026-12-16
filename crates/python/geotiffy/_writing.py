@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import warnings
 from collections.abc import Iterable, Mapping
 from types import TracebackType
 from typing import Any, TypedDict, Unpack
@@ -17,11 +18,20 @@ from ._raster import Raster
 class NewRaster:
     """A new file that is given its pixels in parts. See `create`."""
 
-    def __init__(self, path: Path, wanted: dict[str, Any], dtype: np.dtype[Any], progress: Progress | None) -> None:
+    def __init__(
+        self,
+        path: Path,
+        wanted: dict[str, Any],
+        dtype: np.dtype[Any],
+        progress: Progress | None,
+        is_nodata_chosen: bool,
+    ) -> None:
         self._engine = _engine.NewRaster(to_path(path), wanted)
         self._shape = (len(wanted["bands"]), wanted["height"], wanted["width"])
         self._nodata: float | None = wanted["nodata"]
         self._dtype = dtype
+        # Whole numbers have no other way to say that a pixel has no data.
+        self._can_surprise = dtype.kind == "f" and not is_nodata_chosen
         self._progress = progress
 
     def write(
@@ -35,6 +45,11 @@ class NewRaster:
         band: counted from 1. Not needed when there is only one, or for all of them.
         window: the column, row, width and height of the part. Without it, everything.
         """
+        self._write(pixels, band, window)
+
+    def _write(
+        self, pixels: npt.ArrayLike, band: int | None = None, window: tuple[int, int, int, int] | None = None
+    ) -> None:
         array = to_pixels(pixels, self._nodata)
         bands, height, width = self._shape
         part = Window(0, 0, width, height) if window is None else to_window(window)
@@ -51,6 +66,14 @@ class NewRaster:
             raise ValueError(
                 f"the file holds {self._dtype}, and these pixels are {array.dtype}: convert them with astype first"
             )
+        if self._can_surprise and self._nodata is not None and np.any(array == self._dtype.type(self._nodata)):
+            self._can_surprise = False
+            message = (
+                f"some of the pixels are {self._nodata}, the nodata value taken over from like, so they count as missing: "
+                f"nodata=float('nan') keeps them, and nodata={self._nodata} says that it is meant"
+            )
+            # For the line that called `write`, here or in the package.
+            warnings.warn(message, stacklevel=3)
         # Whole tiles at a time.
         rows = max(PIXELS_AT_ONCE // part.width // 256 * 256, 256)
         for index, layer in enumerate(array):
@@ -114,12 +137,14 @@ def create(
     The file gets its name at the end of `with`, after every pixel was checked. When an error ends it, nothing stays of it.
     Pixels that are never written hold no data, or 0 when the file has no nodata value.
 
-    like: the file has the size, the position, the coordinate system and the nodata value of this raster, unless they are
-        given. Names, units, scales and metadata are not taken over, since they are about other values.
+    like: the file has the size, the position and the coordinate system of this raster, unless they are given. With the same
+        kind of number it has the same nodata value too. Names, units, scales and metadata are not taken over, since they are
+        about other values.
     window: the column, row, width and height of the part of `like` that the file covers.
     bounds: the west, south, east and north of the file. Or `geotransform`, six numbers in GDAL's order.
-    nodata: marks pixels without data. Without it and `like`, or when the kind of number cannot hold that of `like`, it is
-        NaN for fractions and nothing for whole numbers. `None` for nothing. NaN among the pixels is stored as this value.
+    nodata: marks pixels without data. Without it, it is that of `like` when that holds the same kind of number, and
+        otherwise NaN for fractions and nothing for whole numbers. `None` for nothing. NaN among the pixels is stored as this
+        value.
     names, units: of the bands.
     scale, offset: the pixels stand for themselves times the scale plus the offset.
     opacity: the last band says how opaque pixels are.
@@ -163,14 +188,14 @@ def create(
         "kind": name,
         "crs": definition(crs),
         "geotransform": None if position is None else tuple(float(number) for number in position),
-        "nodata": choose_nodata(nodata, like, kind),
+        "nodata": choose_nodata(nodata, like, name, kind),
         "bands": [(name, unit, float(scale), float(offset)) for name, unit in zip(labels, measures, strict=True)],
         "metadata": [(str(key), str(value)) for key, value in (metadata or {}).items()],
         "opacity": opacity,
         **storing(compression, quality, tolerance, layout, overwrite),
         "sources": [] if like is None else [like.path],
     }
-    return NewRaster(path, wanted, kind, progress)
+    return NewRaster(path, wanted, kind, progress, is_nodata_chosen=not isinstance(nodata, Unset))
 
 
 class Options(TypedDict, total=False):
@@ -217,13 +242,14 @@ def write(path: Path, pixels: npt.ArrayLike, **options: Unpack[Options]) -> None
         )
     count = bands[0] if bands else 1
     with create(path, dtype=array.dtype, bands=count, width=width, height=height, **options) as new:
-        new.write(array)
+        new._write(array)
 
 
-def choose_nodata(nodata: float | Unset | None, like: Raster | None, kind: np.dtype[Any]) -> float | None:
+def choose_nodata(nodata: float | Unset | None, like: Raster | None, name: str, kind: np.dtype[Any]) -> float | None:
     if not isinstance(nodata, Unset):
         return None if nodata is None else float(nodata)
-    own = None if like is None else like.bands[0].nodata
+    # Numbers of another kind mean something else, such as classes made of heights, where 0 is one of them.
+    own = None if like is None or like.bands[0].kind != name else like.bands[0].nodata
     if own is not None and can_hold(kind, own):
         return own
     return float("nan") if kind.kind == "f" else None

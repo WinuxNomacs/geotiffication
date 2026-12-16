@@ -301,6 +301,10 @@ fn a_saved_picture_reads_back_and_replaces_nothing_unasked() {
     );
     picture.save_png(&result, &[], true).unwrap();
     assert!(picture.save_png(&path, &[&path], true).is_err());
+    let error = picture.save_png(&result, &[&result], true).unwrap_err();
+    assert!(error.to_string().contains("being read"), "{error}");
+    let error = picture.save_png(&path, &[], true).unwrap_err();
+    assert!(error.to_string().contains("must end in .png"), "{error}");
     assert!(
         picture
             .save_png(&folder.path().join("no/map.png"), &[], false)

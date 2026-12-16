@@ -137,11 +137,11 @@ fn main() -> ExitCode {
                 .downcast_ref::<geotiffy_core::Error>()
                 .is_some_and(|error| error.is_cancelled()) =>
         {
-            eprintln!("stopped");
+            output::say("stopped");
             ExitCode::from(interrupt::EXIT_CODE)
         }
         Err(error) => {
-            eprintln!("error: {error}");
+            output::say(format_args!("error: {error}"));
             ExitCode::FAILURE
         }
     }

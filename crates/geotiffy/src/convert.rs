@@ -9,6 +9,7 @@ use geotiffy_core::{
     Range, Raster, Resampling, Shape, convert, join, preview, preview_joined,
 };
 
+use crate::output::note;
 use crate::progress::Progress;
 
 #[derive(Args)]
@@ -75,7 +76,13 @@ pub struct Place {
     )]
     area: Option<Numeric<4>>,
     /// The EPSG code of the coordinate system that the area is given in, if it is another than that of the file
-    #[arg(long, value_name = "EPSG", value_parser = epsg, requires = "area")]
+    #[arg(
+        long,
+        value_name = "EPSG",
+        value_parser = epsg,
+        requires = "area",
+        conflicts_with = "polygons"
+    )]
     area_crs: Option<u32>,
     /// Keep only what lies inside the polygons of this GeoJSON file or Shapefile
     #[arg(long, value_name = "FILE")]
@@ -374,6 +381,6 @@ pub fn join_files(arguments: &Joined, joining: Joining) -> Result<(), Box<dyn Er
 pub fn warn_about(outlook: geotiffy_core::Result<Outlook>) {
     let accuracy = outlook.ok().and_then(|outlook| outlook.accuracy);
     if let Some(accuracy) = accuracy.filter(|accuracy| !accuracy.is_exact()) {
-        eprintln!("note: {accuracy}");
+        note(accuracy);
     }
 }

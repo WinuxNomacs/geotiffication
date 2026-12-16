@@ -11,7 +11,7 @@ use crate::accuracy::{Accuracy, accuracy};
 use crate::compute::{Computed, Marking};
 use crate::crs::{Conversion, Crs};
 use crate::cut::{Cut, Fill, Polygon, Shape};
-use crate::description::control_points;
+use crate::description::{control_points, same_nodata};
 use crate::engine::Setting;
 use crate::error::{Error, Result};
 use crate::gaps::{FARTHEST, FillGaps, Gaps};
@@ -296,7 +296,7 @@ fn make(
         .chain(options.made_from.iter().map(PathBuf::as_path))
         .collect();
     write_new(&files, result, options.overwrite, |new| {
-        let plan = Plan::new(sources, joining, options)?;
+        let mut plan = Plan::new(sources, joining, options)?;
         plan.check_room(new, options.compression)?;
         plan.write(new, options, on_progress)
     })
@@ -657,6 +657,32 @@ impl<'a> Plan<'a> {
         } else {
             Marking::Mask
         };
+        // The value that says "no data" in one file can be a real one in another, such as a class with the number 0.
+        let other_markings = nodata
+            .filter(|&nodata| {
+                joining.is_some() && !is_stretched && marking == Marking::Nodata(nodata)
+            })
+            .filter(|&nodata| {
+                let mut bands = sheets.iter().flat_map(Sheet::bands);
+                bands.any(|band| !same_nodata(band.nodata, Some(nodata)))
+            })
+            .map(|nodata| {
+                if !numbers.is_whole() {
+                    vec![Marking::Nodata(f64::NAN)]
+                } else if colours.len() == 1 && !shows_parts {
+                    vec![Marking::Mask]
+                } else {
+                    let (lowest, highest) = numbers.limits();
+                    let spare = numbers.spare();
+                    let other = if spare == lowest { highest } else { lowest };
+                    let limits = [other, spare].into_iter().filter(|&it| it != nodata);
+                    // In a photograph, every value is in use. A mask then shows a pixel that misses a value in one band only.
+                    let mask = (!shows_parts).then_some(Marking::Mask);
+                    mask.into_iter()
+                        .chain(limits.map(Marking::Nodata))
+                        .collect()
+                }
+            });
 
         let crs = new_crs.or(info.crs.as_ref());
         let (window, fill) = kept(options.cut.as_ref(), grid, crs)?;
@@ -691,6 +717,7 @@ impl<'a> Plan<'a> {
                 numbers,
                 fit: options.fit,
                 marking,
+                other_markings,
             }),
             picked,
             resampling,
@@ -727,7 +754,7 @@ impl<'a> Plan<'a> {
     }
 
     pub(crate) fn write(
-        &self,
+        &mut self,
         new: &NewFile,
         options: &ConvertOptions,
         on_progress: OnProgress,
@@ -739,7 +766,7 @@ impl<'a> Plan<'a> {
             layout: options.layout,
             has_classes: self.has_classes,
         };
-        let Some(computed) = &self.computed else {
+        let Some(computed) = &mut self.computed else {
             return self.copy(new.path(), store, on_progress);
         };
         if options.layout != Layout::CloudOptimized {
@@ -764,9 +791,13 @@ impl<'a> Plan<'a> {
     }
 
     /// Writes the pixels to a file that lies beside the new one only as long as that is being written.
-    pub(crate) fn write_aside(&self, new: &NewFile, on_progress: OnProgress) -> Result<PathBuf> {
+    pub(crate) fn write_aside(
+        &mut self,
+        new: &NewFile,
+        on_progress: OnProgress,
+    ) -> Result<PathBuf> {
         let _mask = Setting::set(c"GDAL_TIFF_INTERNAL_MASK", "YES");
-        let computed = (self.computed.as_ref()).expect("a file that is only copied needs none");
+        let computed = (self.computed.as_mut()).expect("a file that is only copied needs none");
         let path = new.path().with_file_name("geotiffy-pixels");
         let quick = Store {
             compression: Compression::Zstd,

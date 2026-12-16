@@ -399,14 +399,19 @@ def test_leaving_unsaved_edits_is_told(hills, heights, tmp_path):
         ("jpeg", "cog", ["the file is a JPEG inside", "the file is not cloud-optimized"]),
     ],
 )
-def test_saving_tells_what_a_file_loses(tmp_path, recwarn, compression, layout, lost):
+@pytest.mark.parametrize("is_new", [False, True])
+def test_saving_tells_what_a_file_loses(tmp_path, recwarn, compression, layout, lost, is_new):
     photo = np.random.default_rng(1).integers(0, 255, (3, 600, 600), "uint8")
     path = tmp_path / "photo.tif"
     geotiffy.write(path, photo, compression=compression, layout=layout)
     with geotiffy.open(path).edit() as edit:
         edit.set((255, 0, 0), area=(10, -40, 30, -20))
-        edit.save()
-    assert all(str(it.message).startswith(what) for it, what in zip(recwarn, lost, strict=True))
+        if is_new:
+            edit.save_as(tmp_path / "new.tif")
+        else:
+            edit.save()
+    starts = [what.replace("the file", "the new file") if is_new else what for what in lost]
+    assert all(str(it.message).startswith(what) for it, what in zip(recwarn, starts, strict=True))
     assert all((it.category, it.filename) == (geotiffy.LossySave, __file__) for it in recwarn)
 
 

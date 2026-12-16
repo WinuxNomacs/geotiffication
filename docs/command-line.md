@@ -111,7 +111,8 @@ Numbers about the values in each of several zones. Either one is needed:
 
 In JSON, `zones` holds for each: `zone` (its name, or the value), `pixels`, `area`, `area_without_data`, `sum`, `mean`, `lowest`,
 `highest`, `standard_deviation`, and for whole numbers `most_common`, the lowest one when there are several. Pixels without data
-only count in `area_without_data`, as does the part of a polygon beside the raster. Values are those that a click on the map
+only count in `area_without_data`, as does the part of a polygon beside the raster, which is measured as one area however often its
+outline crosses itself. Values are those that a click on the map
 shows: with the scale and the offset that the file names. `area_in_square_metres` is as in [stats](#stats). `most_common` is `null`
 for all when the zones hold more than 5 million different values together.
 
@@ -136,8 +137,14 @@ Where to measure:
 In JSON, `volumes` holds for each outline: `outline` (its name), `above`, `below` (not negative), `net` (the first without the
 second), `area`, `area_without_data`, `base_lowest` and `base_highest` in the unit of the surface, and `outline_with_data`: how much of
 the outline, from 0 to 1, has the heights that the base follows from. `in_metres` is `true` when the file has a coordinate system.
-Volumes are then in cubic metres and areas in square metres on the ground, also for a map in degrees. Heights count in the unit that
-the file names, and as metres if it names none. Otherwise a height counts as it is, and areas are in square units of the file.
+Volumes are then in cubic metres and areas in square metres on the ground, also for a map in degrees. Otherwise a height counts as it
+is, and areas are in square units of the file.
+
+<a id="units"></a>
+**Units of heights.** Heights count in the unit that the band names, and as metres if it names none. Known are metres, decimetres,
+centimetres, millimetres and kilometres, and inches, feet, yards, fathoms and miles, also those of the US survey, in short or in
+full. Any other unit is an error, here and in `terrain`, since a guess could be wrong without anyone noticing: `edit --unit`
+changes what the file names.
 
 ## validate
 
@@ -251,7 +258,8 @@ or when the file holds JPEG. The command says which.
 The last four can be given several times.
 
 **JPEG.** In a GeoTIFF file that holds JPEG, the blocks with changed pixels are compressed again, and lose a little detail. The others
-stay as they are. If it was cloud-optimized it is not any more, since that would take compressing all of it again.
+stay as they are. If it was cloud-optimized it is not any more, since that would take compressing all of it again. This is the same
+for a new file, and a note on stderr says so.
 
 **Size.** What the changed blocks took before stays in the file as unused space, so it never gets smaller. `convert` writes a compact
 one.
@@ -266,7 +274,8 @@ they show through. Whole pixels are taken: when any of its bands holds data, all
 - The files must have the same number of bands, the same kind of number (unless `--numbers` names one for the result), and the
   same palette, scale and unit. Otherwise it is an error that names the file.
 - Places that no file covers get the nodata value of the first file that has one. Without one, a fraction becomes NaN there and
-  a whole number is hidden by a mask.
+  a whole number is hidden by a mask. When that value is a real one in another file, such as a class 0, it stays: NaN, a mask or
+  another number that no pixel holds then says where data is missing.
 - All files are open at the same time, so the number of files that the system allows is the limit.
 
 All options of `convert` work here too. Before the result gets its name every block is read back, and its size, position,
@@ -279,7 +288,10 @@ any number of bands, names and units of their own. An opacity band does not beco
 its file.
 
 A pixel can hold data in some bands only, which a mask cannot say. So without a nodata value, whole numbers get one when
-something can be missing: the highest that their kind holds, or the lowest for a kind with negative numbers.
+something can be missing: the highest that their kind holds, or the lowest for a kind with negative numbers. A pixel with data that
+holds this value gets the one beside it. When the nodata value of one file is a real value in another, the result gets another
+nodata value that no pixel holds, and it is an error when neither the highest nor the lowest is free: `--numbers` then names a
+larger kind.
 
 Files without a position can be stacked when they have the same size.
 
@@ -308,7 +320,7 @@ geotiffy calculate "\"first survey@1\" + 0.5" "first survey.tif" raised.tif
 ```
 
 **Files.** `A` is the first file, `B` the second, and so on. A file also goes by its name without the ending, in quotes when it
-is not only letters, digits and `_`. `A@2` is the second band of the first file; without `@` it is the first one.
+is not only letters, digits and `_`. Windows PowerShell 5.1 takes such inner quotes away: use the letters there. `A@2` is the second band of the first file; without `@` it is the first one.
 
 **Values** are those that a click on the map shows, with the scale and the offset that the file names. Where one of the values
 is missing, the result is missing too. Only the part of `if()` that is taken has to be there, and `ifmissing(B, 0)` gives
@@ -341,7 +353,8 @@ Gives the values of a band new ones, by a table.
 
 - `--row FROM,TO,NEW`: values from the first number up to the second one become the third. A value on a limit belongs to the row
   that begins there. A limit that is left empty is none, so `--row ,100,1` is about all values below 100. Where both limits are
-  the same, the row is about that value alone. `nodata` as the new value removes values. Can be given many times, up to 1,000.
+  the same, the row is about that value alone. A limit means the number that the file stores for it: 0.3 finds the 0.3 of a file
+  with 32-bit fractions, or a 3 in a band with the scale 0.1. `nodata` as the new value removes values. Can be given many times, up to 1,000.
 - `--table FILE`: a CSV file with such rows instead, or with two columns, an old value and a new one. The first line may hold
   titles. With semicolons or tabs between the cells, numbers may have a decimal comma.
 - `--others`: what happens to values that no row is about: `keep` (the default) or `nodata`.
@@ -352,7 +365,9 @@ values are an error.
 
 ## sieve
 
-Removes small patches of equal values, such as specks in classes. Each gets the value of the largest patch beside it.
+Removes small patches of equal values, such as specks in classes. Each gets the value of the largest patch beside it, if that one is
+large enough to stay. A patch that has only other small ones or pixels without data beside it stays as it is, so an area that
+consists of specks keeps them.
 
 - `--smallest PIXELS`: patches with fewer pixels than this go. 2 or more.
 - `--corners`: pixels that share only a corner belong to one patch too.
@@ -382,8 +397,8 @@ Works out the shape of the ground from the heights in a band: each pixel from it
   stands above the horizon (45 degrees), and how many times higher the ground is made (1).
 - `--band`: counted from 1, which is the default.
 
-Distances are metres on the ground, also for files in degrees or in Web Mercator. Heights count as what the file says they are
-measured in, or else as metres. The outermost pixels, and those beside gaps, get values too: the ground is taken to go on there
+Distances are metres on the ground, also for files in degrees or in Web Mercator. Heights count in the [unit](#units) that the band
+names. The outermost pixels, and those beside gaps, get values too: the ground is taken to go on there
 as it does on the other side.
 
 ## colours
@@ -423,7 +438,8 @@ for a file of 50 million pixels or more.
 
 ## picture
 
-Draws the whole file as a PNG picture, in the file's own coordinate system. Places without data are see-through.
+Draws the whole file as a PNG picture, in the file's own coordinate system. Places without data are see-through. The name of the
+picture ends in `.png`.
 
 Given a [project](#projects) (a name ending in `.geotiffy`), it draws the project's shown layers over each other, each with its style
 and opacity, over the part of the map the project shows, in the map's coordinate system. `--style` is then an error. A layer whose file
@@ -484,7 +500,7 @@ The window saves a map as a project: a JSON file ending in `.geotiffy`. It opens
 - `style` is what a style file holds.
 - A layer has either `file` and `style`, or `basemap`. A basemap names a service Geotiffy lists by its word in `service`
   (`openstreetmap` or `sentinel-2-cloudless`), or another by `name`, `address`, `finest_level` (at most 22, 19 when left out)
-  and `credit`. The address is kept without what follows its `?`, so a key in it never goes into the project.
+  and `credit`. The address is kept without what follows its `?`, so a key there never goes into the project. A key before the `?`, as in a path, does.
 - A project with a basemap is version 2; one without is still written as version 1, which earlier versions of Geotiffy open.
 
 `picture` draws the basemaps of listed services. A basemap of a service that a user added is left out, and a note on stderr

@@ -140,6 +140,9 @@ impl Picture {
         credits: &[String],
     ) -> Result<()> {
         let save = || {
+            if !(file.extension()).is_some_and(|ending| ending.eq_ignore_ascii_case("png")) {
+                return Err(Error::new("its name must end in .png"));
+            }
             let new = NewFile::create(file, sources, overwrite)?;
             let writer =
                 File::create_new(new.path()).map_err(|error| Error::new(error.to_string()))?;

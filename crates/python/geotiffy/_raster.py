@@ -521,7 +521,7 @@ class Raster:
         *,
         name: str | None = None,
         zones: Raster | Path | None = None,
-        zones_band: int = 1,
+        zones_band: int | None = None,
         band: int = 1,
         progress: Progress | None = None,
     ) -> list[Zone]:
@@ -532,16 +532,19 @@ class Raster:
 
         polygons: a GeoJSON file or a Shapefile. Each of its polygons is a zone, and a pixel belongs to it when its middle lies
             inside. `name` is the column that names them. Without it they are called "1", "2" and so on.
-        zones: or a raster in which the pixels of a zone have the same value, in `zones_band`.
+        zones: or a raster in which the pixels of a zone have the same value, in `zones_band`, which is the first without it.
         """
         if (polygons is None) == (zones is None):
             raise ValueError("give either a file with polygons or a raster whose values are the zones")
         if name is not None and polygons is None:
             raise ValueError("a name is a column of the file with polygons")
+        if zones_band is not None and zones is None:
+            raise ValueError("zones_band is a band of the raster whose values are the zones, and there is none")
         outlines = None if polygons is None else to_path(polygons)
         other = None if zones is None else to_source(zones)
         number = self._one(band)
-        found = _engine.zones(self._engine, number, outlines, name, other, to_count(zones_band), progress)
+        its_band = 1 if zones_band is None else to_count(zones_band)
+        found = _engine.zones(self._engine, number, outlines, name, other, its_band, progress)
         return [Zone(**zone) for zone in found]
 
     def volume(
@@ -550,7 +553,7 @@ class Raster:
         *,
         base: Base | None = None,
         against: Raster | Path | None = None,
-        against_band: int = 1,
+        against_band: int | None = None,
         outline: Iterable[tuple[float, float]] | None = None,
         outline_crs: AnyCrs | None = None,
         band: int = 1,
@@ -561,7 +564,7 @@ class Raster:
         level: the same height everywhere, in the unit of the surface.
         base: from the heights along the outline. "plane" is the tilted plane that comes closest to them, "lowest" the lowest of
             them, and "mean" their mean.
-        against: another surface, such as the ground or an earlier survey, with its `against_band`.
+        against: another surface, such as the ground or an earlier survey. `against_band` is its band, the first without it.
 
         outline: the corners of the part to measure, each with its x and y, in the coordinates of the file or in those of
             `outline_crs`. Without it, everything.
@@ -583,7 +586,7 @@ class Raster:
         name: str | None = None,
         base: Base | None = None,
         against: Raster | Path | None = None,
-        against_band: int = 1,
+        against_band: int | None = None,
         band: int = 1,
         progress: Progress | None = None,
     ) -> list[Volume]:
@@ -729,10 +732,12 @@ def to_rows(rows: Rows) -> list[tuple[float | None, float | None, float | None]]
 
 
 def to_base(
-    level: float | None, base: Base | None, against: Raster | Path | None, against_band: int
+    level: float | None, base: Base | None, against: Raster | Path | None, against_band: int | None
 ) -> float | str | tuple[str | _engine.Raster, int]:
     if [level, base, against].count(None) != 2:
         raise ValueError("give one of level, base and against")
     if against is not None:
-        return to_source(against), to_count(against_band)
+        return to_source(against), 1 if against_band is None else to_count(against_band)
+    if against_band is not None:
+        raise ValueError("against_band is a band of the surface to compare with, and there is none")
     return float(level) if level is not None else str(base)

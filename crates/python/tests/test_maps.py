@@ -3,6 +3,7 @@
 import json
 import os
 import pickle
+import shutil
 import signal
 import sys
 import threading
@@ -344,7 +345,9 @@ def test_mistakes_in_a_project_are_refused(tiles, hills, tmp_path):
     with pytest.raises(geotiffy.Error, match=r"cannot open the project .* damaged"):
         geotiffy.open_project(hills)
     # A picture never takes the place of a file that it shows.
-    style = tmp_path / "style.json"
+    with pytest.raises(geotiffy.Error, match=r"must end in \.png"):
+        geotiffy.open(hills).save_picture(hills, overwrite=True)
+    style, hills = tmp_path / "style.png", shutil.copy(hills, tmp_path / "hills.png")
     style.write_text(json.dumps(geotiffy.open(hills).style()))
     project = geotiffy.Project([geotiffy.Layer(hills, style=style)])
     for source in [hills, style]:
@@ -352,4 +355,4 @@ def test_mistakes_in_a_project_are_refused(tiles, hills, tmp_path):
             project.save_picture(source, overwrite=True)
         with pytest.raises(geotiffy.Error, match="the file being read"):
             geotiffy.open(hills).save_picture(source, style=style, overwrite=True)
-    assert names(tmp_path) == ["hills.tif", "style.json"]
+    assert names(tmp_path) == ["hills.png", "hills.tif", "style.png"]

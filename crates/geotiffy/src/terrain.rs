@@ -9,6 +9,7 @@ use geotiffy_core::{Levels, Light, Raster, Task, Terrain, preview_contours, writ
 
 use crate::compute::run;
 use crate::convert::{Changes, Place, warn_about, wrong};
+use crate::output::note;
 use crate::progress::Progress;
 
 #[derive(Args)]
@@ -172,8 +173,8 @@ pub fn contour(arguments: &Contouring) -> Result<(), Box<dyn Error>> {
     })?;
     drop(progress);
     if contours.has_lost_degrees {
-        eprintln!(
-            "note: the drawing is in degrees, which nothing in a DXF file says. With --crs it is in the units of another coordinate system"
+        note(
+            "the drawing is in degrees, which nothing in a DXF file says. With --crs it is in the units of another coordinate system",
         );
     }
     if options.crs.is_some() {

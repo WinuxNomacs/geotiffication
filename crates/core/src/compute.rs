@@ -95,6 +95,9 @@ pub(crate) struct Computed<'a> {
     pub(crate) numbers: Numbers,
     pub(crate) fit: Fit,
     pub(crate) marking: Marking,
+    /// What can mark pixels instead, the best one last, when a real value of the files is the one that `marking` names: then
+    /// everything is written again with that. `None` when such a value may become the one beside it.
+    pub(crate) other_markings: Option<Vec<Marking>>,
 }
 
 /// What each pixel of the result is worked out with, from the values of other bands there and around it.
@@ -273,7 +276,7 @@ struct Misfits {
 
 impl Computed<'_> {
     pub(crate) fn write(
-        &self,
+        &mut self,
         result: &Path,
         settings: &[String],
         on_progress: OnProgress,
@@ -288,14 +291,25 @@ impl Computed<'_> {
             }
             _ => None,
         };
-        let new = self.create(result, settings, stretch)?;
-        self.fill_in(&new, stretch, &mut |done| {
-            on_progress(begun + done * (1.0 - begun))
-        })?;
-        engine::forget_error();
-        new.close()?;
-        // GDAL can report success on a full disk.
-        engine::system_error().map_or(Ok(()), Err)
+        loop {
+            let new = self.create(result, settings, stretch)?;
+            let is_whole = self.fill_in(&new, stretch, &mut |done| {
+                on_progress(begun + done * (1.0 - begun))
+            })?;
+            engine::forget_error();
+            new.close()?;
+            // GDAL can report success on a full disk.
+            engine::system_error().map_or(Ok(()), Err)?;
+            if is_whole {
+                return Ok(());
+            }
+            self.marking = (self.other_markings.as_mut().and_then(Vec::pop)).ok_or_else(|| {
+                Error::new(
+                    "each value that could mark pixels without data stands for something in one of the files: choose a kind of \
+                     number for the result that holds more values",
+                )
+            })?;
+        }
     }
 
     /// Fails unless the file is what was to be written, and every block of it can be read.
@@ -581,12 +595,13 @@ impl Computed<'_> {
         Ok(Range::new(lowest, highest))
     }
 
+    /// Returns whether it wrote everything. It ends early at a value that has to stay, and that the marking would hide.
     fn fill_in(
         &self,
         new: &Dataset,
         stretch: Option<Stretch>,
         on_progress: OnProgress,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let parts = self.parts(new.rasterband(1)?.block_size());
         let bands: Vec<c_int> = (1..=self.picked.len()).map(whole).collect::<Result<_>>()?;
         let place = |band: usize| self.picked.iter().position(|&picked| picked == band);
@@ -645,6 +660,9 @@ impl Computed<'_> {
                         misfits.highest = misfits.highest.max(value);
                     }
                     if is_avoided(nearest) {
+                        if self.other_markings.is_some() {
+                            return Ok(false);
+                        }
                         // Otherwise the pixel would vanish.
                         nearest = self.numbers.beside(nearest);
                     }
@@ -689,7 +707,8 @@ impl Computed<'_> {
         if !has_data && self.fill.is_some() {
             return Err(Error::new("the area to keep holds no data"));
         }
-        report(on_progress, 1, 1)
+        report(on_progress, 1, 1)?;
+        Ok(true)
     }
 
     /// Reads what becomes this part of the result.

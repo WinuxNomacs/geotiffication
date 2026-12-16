@@ -76,7 +76,7 @@ pub fn compute(
         .chain(options.made_from.iter().map(PathBuf::as_path))
         .collect();
     write_new(&sources, result, options.overwrite, |new| {
-        let plan = planned(task, files, options)?;
+        let mut plan = planned(task, files, options)?;
         plan.check_room(new, options.compression)?;
         let Task::RemovePatches { patches, .. } = task else {
             return plan.write(new, options, on_progress);
@@ -451,6 +451,7 @@ impl Working {
                 numbers,
                 fit: options.fit,
                 marking,
+                other_markings: None,
                 sheets,
             }),
         })

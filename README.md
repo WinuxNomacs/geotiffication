@@ -117,7 +117,9 @@ read the services added in the window.
   settings if those are kept elsewhere. Without a network, kept tiles are still used. Deleting the folder is safe.
 - A service is asked for at most two tiles at once, and left alone as long as it asks to be, as
   OpenStreetMap's tile usage policy asks.
-- A key in the address of a service is never written into a project or an error message. The settings do hold it, as it was typed.
+- A key after the `?` in the address of a service is never written into a project. One that is part of the path is, so look at
+  such a project before you pass it on. Error messages hold neither, and the settings hold both, as they were typed. An address cannot
+  hold a user name or a password.
 - When tiles are missing, the basemap's row in "Layers" says why, and "Try again" asks for them at once.
 
 ## From Python

@@ -354,9 +354,10 @@ pub fn changed_text(edit: &Edit, edited: &Edited) -> String {
         count => format!("{count} pixels"),
     };
     let list = |values: &[f64]| {
-        let mut values = values.to_vec();
-        values.dedup();
-        let values: Vec<String> = values.into_iter().map(number_text).collect();
+        // One for each band, unless all are the same.
+        let are_same = values.windows(2).all(|pair| pair[0] == pair[1]);
+        let values = if are_same { &values[..1] } else { values };
+        let values: Vec<String> = values.iter().copied().map(number_text).collect();
         values.join(", ")
     };
     let mut text = match &edit.change {

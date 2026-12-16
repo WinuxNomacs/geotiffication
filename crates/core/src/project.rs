@@ -123,6 +123,10 @@ impl Project {
     /// replaced.
     pub fn save(&self, file: &Path, overwrite: bool) -> Result<()> {
         let save = || {
+            if !Project::is_project(file) {
+                let text = format!("its name must end in .{PROJECT_ENDING}");
+                return Err(Error::new(text));
+            }
             let file = std::path::absolute(file).map_err(|error| Error::new(error.to_string()))?;
             let folder = file.parent().unwrap_or(Path::new(""));
             let text = serde_json::to_string_pretty(&self.document(folder)?)

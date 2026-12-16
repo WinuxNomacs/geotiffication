@@ -142,20 +142,17 @@ fn a_later_file_lies_over_an_earlier_one_and_shows_it_through_its_gaps() {
         });
         test_files::set_nodata(path, f64::from(nodata));
     };
-    // Below: -, -, 7, 100. Above: -, -, 0, 107.
+    // Below: -, -, 7, 100. Above: -, -, 0, 107. Neither of the two values can mark missing pixels of both.
     write(&files[0], 0, 7);
     write(&files[1], 7, 0);
     let (_result_folder, result) = joined(&files, Joining::OnTop, &Default::default());
-    assert_eq!(result.info().bands[0].nodata, Some(0.0));
-    // The 0 of the second file is data, and 1 is the nearest value that does not mean "no data".
-    assert_eq!(pixels(&result, 1), [0.0, 0.0, 1.0, 107.0]);
+    assert_eq!(shown(&result), [false, false, true, true]);
+    assert_eq!(pixels(&result, 1)[2..], [0.0, 107.0]);
 
     let turned = [files[1].clone(), files[0].clone()];
     let (_result_folder, result) = joined(&turned, Joining::OnTop, &Default::default());
-    assert_eq!(result.info().bands[0].nodata, Some(7.0));
-    assert_eq!(pixels(&result, 1)[..2], [7.0, 7.0]);
-    assert!([6.0, 8.0].contains(&pixels(&result, 1)[2]));
-    assert_eq!(pixels(&result, 1)[3], 100.0);
+    assert_eq!(shown(&result), [false, false, true, true]);
+    assert_eq!(pixels(&result, 1)[2..], [7.0, 100.0]);
 }
 
 #[test]
@@ -172,6 +169,21 @@ fn a_pixel_is_replaced_in_all_bands_or_in_none() {
     let (_result_folder, result) = joined(&files, Joining::OnTop, &Default::default());
     assert_eq!(pixels(&result, 1), [9.0, 1.0]);
     assert_eq!(pixels(&result, 2), [0.0, 2.0]);
+
+    // Beside them, 0 is a real value. So another one marks the pixel that misses a value in one band only.
+    let beside = (CORNER.0 + 20.0, CORNER.1);
+    for (third, marks) in [(5, Some(255.0)), (255, None)] {
+        let write = |_: usize, _: usize, band: usize| if band == 1 { 0 } else { third };
+        let (free, all) = (at("free.tif"), [files[1].clone(), at("free.tif")]);
+        test_files::write_bytes(&free, (1, 1, 2), beside, 10.0, write);
+        let (_result_folder, result) = joined(&all, Joining::OnTop, &Default::default());
+        assert_eq!(result.info().bands[1].nodata, marks);
+        assert_eq!(result.info().has_mask, marks.is_none());
+        assert_eq!(shown(&result)[..], [true, false, true]);
+        assert_eq!(pixels(&result, 1)[2], 0.0);
+        assert_eq!(pixels(&result, 2)[0], marks.unwrap_or(0.0));
+        assert_eq!(pixels(&result, 2)[2], f64::from(third));
+    }
 }
 
 #[test]
@@ -288,6 +300,76 @@ fn opacity_bands_and_masks_decide_what_is_seen_below() {
             assert_eq!(pixels(&result, 2)[WIDTH - 1], 65_535.0);
         }
     }
+}
+
+/// In the first file 0 says that there is no data, and in the second it is one of the classes.
+#[test]
+fn a_value_stays_though_it_marks_missing_pixels_in_another_file() {
+    let (_folder, at) = folder();
+    let files = ["first.tif", "second.tif"].map(&at);
+    let class = |x: usize, y: usize| ((x + y) % 4) as u8;
+    let size = (20, 20, 1);
+    test_files::write_bytes(&files[0], size, CORNER, 2.0, |x, y, _| class(x, y));
+    test_files::set_nodata(&files[0], 0.0);
+    let beside = (CORNER.0 + 60.0, CORNER.1);
+    test_files::write_bytes(&files[1], size, beside, 2.0, |x, y, _| class(x, y));
+    let is_there = |x: usize, y: usize| x < 20 && class(x, y) > 0 || x >= 30;
+    for layout in [Layout::Tiles, Layout::CloudOptimized] {
+        let options = ConvertOptions {
+            layout,
+            ..Default::default()
+        };
+        let (_result_folder, result) = joined(&files, Joining::OnTop, &options);
+        assert!(result.info().has_mask && result.info().bands[0].nodata.is_none());
+        let (values, shown) = (pixels(&result, 1), shown(&result));
+        for (index, (value, shown)) in values.into_iter().zip(shown).enumerate() {
+            let (x, y) = (index % 50, index / 50);
+            assert_eq!(shown, is_there(x, y), "{x}, {y}");
+            if shown {
+                let x = if x < 20 { x } else { x - 30 };
+                assert_eq!(value, f64::from(class(x, y)), "{x}, {y}");
+            }
+        }
+    }
+    let fractions = ConvertOptions {
+        numbers: Some(Numbers::Float32),
+        ..Default::default()
+    };
+    let (_result_folder, result) = joined(&files, Joining::OnTop, &fractions);
+    assert!(result.info().bands[0].nodata.unwrap().is_nan());
+    assert_eq!(pixels(&result, 1)[30], 0.0);
+
+    // Each band of a stack can miss other pixels, so a number has to mark them: one that is free.
+    let stack = |highest: u8, options: &ConvertOptions| {
+        test_files::write_bytes(&files[1], size, CORNER, 2.0, |x, y, _| match class(x, y) {
+            3 => highest,
+            class => class,
+        });
+        joined(&files, Joining::AsBands, options)
+    };
+    let (_result_folder, result) = stack(3, &Default::default());
+    assert_eq!(result.info().bands[1].nodata, Some(255.0));
+    assert_eq!(pixels(&result, 1)[..4], [255.0, 1.0, 2.0, 3.0]);
+    assert_eq!(pixels(&result, 2)[..4], [0.0, 1.0, 2.0, 3.0]);
+    let larger = ConvertOptions {
+        numbers: Some(Numbers::Int16),
+        ..Default::default()
+    };
+    let (_result_folder, result) = stack(255, &larger);
+    assert_eq!(result.info().bands[1].nodata, Some(-32_768.0));
+    assert_eq!(pixels(&result, 2)[..4], [0.0, 1.0, 2.0, 255.0]);
+    let error = refusal(&files, Joining::AsBands, &Default::default());
+    assert!(error.contains("holds more values"), "{error}");
+    // The highest is in use here, and the lowest is free.
+    test_files::write_bytes(&files[0], size, CORNER, 2.0, |x, y, _| class(x, y) + 1);
+    test_files::set_nodata(&files[0], 1.0);
+    test_files::write_bytes(&files[1], size, CORNER, 2.0, |x, y, _| {
+        [1, 2, 3, 255][usize::from(class(x, y))]
+    });
+    let (_result_folder, result) = joined(&files, Joining::AsBands, &Default::default());
+    assert_eq!(result.info().bands[1].nodata, Some(0.0));
+    assert_eq!(pixels(&result, 1)[..4], [0.0, 2.0, 3.0, 4.0]);
+    assert_eq!(pixels(&result, 2)[..4], [1.0, 2.0, 3.0, 255.0]);
 }
 
 #[test]

@@ -156,7 +156,12 @@ def test_zones_can_be_the_values_of_another_raster(hills, heights, tmp_path):
     assert (only.name, only.most_common) == (0, 0)
     [_, second] = both.zones(zones=both, zones_band=2, band=2)
     assert (second.mean, second.most_common) == (4, 4)
-    for options in [{}, {"polygons": "a.geojson", "zones": hills}, {"zones": hills, "name": "x"}]:
+    for options in [
+        {},
+        {"polygons": "a.geojson", "zones": hills},
+        {"zones": hills, "name": "x"},
+        {"polygons": "a.geojson", "zones_band": 1},
+    ]:
         with pytest.raises(ValueError):
             raster.zones(**options)
 
@@ -180,6 +185,8 @@ def test_volumes_are_those_of_a_box(tmp_path):
     assert raster.volume(51).below > 4000
     assert raster.volume(against=tmp_path / "ground.tif", against_band=2).above == box
     assert raster.volume(against=geotiffy.open(tmp_path / "ground.tif")).below == 0
+    with pytest.raises(ValueError, match="against_band"):
+        raster.volume(50, against_band=1)
 
     outline = [(WEST + 25, NORTH - 15), (WEST + 45, NORTH - 15), (WEST + 45, NORTH - 45), (WEST + 25, NORTH - 45)]
     for base in ["plane", "lowest", "mean"]:
