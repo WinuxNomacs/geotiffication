@@ -264,7 +264,7 @@ PyPI gets one wheel each for Windows and Linux.
 merged. The documents and a trial run are done on the branch `release/0.1.0`
 ([results](#results-of-the-release-part-42-and-43)). The user tried the
 installer, the zip and a file of 40,000 x 40,000 pixels, and all worked. With an image from NASA squares stayed on the map: corrected
-([what it was](#squares-that-stayed-on-the-map)), and a new trial run follows. Then: a yes to the tag.
+([what it was](#squares-that-stayed-on-the-map)), and a new trial run is green. Waiting for the user: a yes to the tag.
 
 Each part is a branch, merged when tested, with `README.md` and `upcoming-changes.md` kept current.
 
@@ -459,7 +459,8 @@ Samples are now used only where overviews will replace them, or where more than 
 (`is_worth_reading` in `crates/core/src/picture.rs`, `net` in `crates/core/src/placed.rs`, tests in `crates/core/tests/drawing.rs`, each seen failing).
 
 Checked in the real window with NASA's file at eight zoom levels, and with one of 92,160 x 8,000 pixels, against the program of the trial run: it showed the
-squares, the corrected one shows none. All 705 tests pass on Windows.
+squares, the corrected one shows none. The second trial run (49933286336) is green on Windows and Linux, with Python and the installer. Its zip and
+its tarball (on Ubuntu 24.04) draw NASA's file without samples. Its files are now those in `ignored/trial`.
 
 ### Results of packaging, part 1
 
