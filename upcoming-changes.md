@@ -380,7 +380,7 @@ Steps:
 
 - [x] Engine: styles as text, a picture of an exact size, the metadata helper shared with the command
 - [x] Editing in Python, with tests (`crates/python/geotiffy/_editing.py`, `crates/python/src/editing.rs`)
-- [ ] Projects, styles and basemaps in Python, with tests
+- [x] Projects, styles and basemaps in Python, with tests (`_looks.py`, `_projects.py`, `looks.rs`, `projects.rs`)
 - [ ] `docs/python.md`, with examples that a test runs, and the README
 - [ ] Deliberate mistakes, all systems, merge
 

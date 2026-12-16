@@ -9,6 +9,7 @@ use geotiffy_core::{
 };
 use pyo3::prelude::*;
 
+use crate::looks::Look;
 use crate::options::{Options, unknown};
 use crate::raster::{self, Opened, Raster, Source};
 use crate::{failed, job};
@@ -232,14 +233,11 @@ pub fn colours(
     py: Python,
     raster: &Raster,
     result: PathBuf,
-    style: Option<PathBuf>,
+    look: Look,
     options: Options,
     progress: Progress,
 ) -> PyResult<Option<String>> {
-    let task = |open: &Opened| {
-        let style = open.raster.style(style.as_deref()).map_err(failed)?;
-        Ok(Task::Colour(style))
-    };
+    let task = |open: &Opened| Ok(Task::Colour(look.style(&open.raster)?));
     compute_one(py, raster, task, &result, options, progress)
 }
 

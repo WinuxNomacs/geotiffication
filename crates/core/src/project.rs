@@ -248,6 +248,17 @@ impl Project {
     }
 
     fn document(&self, folder: &Path) -> Result<ProjectFile> {
+        // What could not be opened again.
+        if self.layers.len() > MOST_LAYERS {
+            return Err(Error::new(format!("it has more than {MOST_LAYERS} layers")));
+        }
+        let is_too_long = |layer: &ProjectLayer| layer.name.chars().count() > LONGEST_NAME;
+        if let Some(place) = self.layers.iter().position(is_too_long) {
+            return Err(Error::new(format!(
+                "layer {} has too long a name",
+                place + 1
+            )));
+        }
         let layers = self.layers.iter().map(|layer| {
             let mut entry = LayerEntry {
                 file: None,

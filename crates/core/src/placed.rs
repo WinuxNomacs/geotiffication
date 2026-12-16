@@ -257,16 +257,22 @@ impl PlacedRaster {
 
     /// Draws the whole raster, with its longer side at most `longest_side` pixels, and no finer than the raster itself.
     pub fn draw_whole(&self, style: &Style, longest_side: usize) -> Result<Drawing> {
-        let across = self.extent.width() / self.pixel_size;
-        let down = self.extent.height() / self.pixel_size;
-        let scale = (longest_side as f64 / across.max(down)).min(1.0);
-        let side = |length: f64| ((length * scale).round() as usize).clamp(1, longest_side.max(1));
+        let (width, height) = self.whole_size(longest_side);
         let drawn = Drawn::Raster {
             raster: self,
             style,
             opacity: 1.0,
         };
-        draw_map(&[drawn], self.extent, side(across), side(down))
+        draw_map(&[drawn], self.extent, width, height)
+    }
+
+    /// The width and height of what [`PlacedRaster::draw_whole`] draws.
+    pub fn whole_size(&self, longest_side: usize) -> (usize, usize) {
+        let across = self.extent.width() / self.pixel_size;
+        let down = self.extent.height() / self.pixel_size;
+        let scale = (longest_side as f64 / across.max(down)).min(1.0);
+        let side = |length: f64| ((length * scale).round() as usize).clamp(1, longest_side.max(1));
+        (side(across), side(down))
     }
 
     fn net(&self, area: Area, width: usize, height: usize) -> Net {

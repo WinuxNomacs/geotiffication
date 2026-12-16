@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import math
 import operator
 import os
@@ -33,6 +34,7 @@ from ._basics import (
 )
 from ._crs import AnyCrs, Crs, definition
 from ._editing import Editing
+from ._looks import Basemap, Style, to_look, to_service, warn_of
 from ._options import Changes, Place, wanted
 from ._results import Check, Contours, Damage, Histogram, Profile, Stats, ValueCounts, Volume, Zone, arrays
 
@@ -45,10 +47,6 @@ Rows: TypeAlias = (
     | npt.NDArray[Any]
 )
 """Old values and their new ones: as in {1: 10, 2: None}, or as rows of a lower limit, an upper limit and a new value."""
-
-
-class RoughPicture(UserWarning):
-    """A picture was drawn from samples, since the file is large and has no overviews."""
 
 
 @dataclass(frozen=True)
@@ -251,7 +249,8 @@ class Raster:
         size: int | tuple[int, int] = 1024,
         area: tuple[float, float, float, float] | None = None,
         crs: AnyCrs | None = None,
-        style: Path | None = None,
+        style: Style | None = None,
+        basemap: Basemap | str | None = None,
     ) -> npt.NDArray[np.uint8]:
         """Draws it as the window shows it. The result has rows, columns, and red, green, blue and opacity.
 
@@ -259,12 +258,27 @@ class Raster:
             the file.
         area: the west, south, east and north of the part to draw, in the coordinates of `crs`. Without it, everything.
         crs: the coordinate system of the map. Without it, that of the file.
-        style: a file saved by the window. Without it, the one kept beside the raster, or else the first look.
+        style: a file saved by the window, or a dictionary as `style` gives it. Without it, the one kept beside the raster, or
+            else the first look.
+        basemap: map tiles to draw under it, which are downloaded: "openstreetmap", "sentinel-2-cloudless", the address of
+            another service, or a `Basemap`. Show the credit of the service wherever you show the picture.
         """
-        width, height, pixels, is_rough = self._engine.draw(*drawing(size, area, crs, style))
-        warn_if_rough(is_rough)
-        # A copy, since bytes cannot be changed.
-        return np.frombuffer(pixels, np.uint8).reshape(height, width, 4).copy()
+        width, height, pixels, is_rough, notes = self._engine.draw(*drawing(size, area, crs, style, basemap))
+        warn_of(is_rough, notes)
+        return to_pixels(width, height, pixels)
+
+    def style(self, style: Style | None = None) -> dict[str, Any]:
+        """How it is drawn, as a style file says it: to change it, and to give it to `picture`, `colours` or a `Layer`.
+
+            style = dsm.style()
+            style["show"]["ramp"]["colours"] = "viridis"
+            dsm.save_picture("dsm.png", style=style)
+
+        style: another one, whose ranges are then found for this raster. Without it, the one kept beside the raster, or else
+            the first look.
+        """
+        found: dict[str, Any] = json.loads(self._engine.style(to_look(style)))
+        return found
 
     def save_picture(
         self,
@@ -272,12 +286,13 @@ class Raster:
         size: int | tuple[int, int] = 1024,
         area: tuple[float, float, float, float] | None = None,
         crs: AnyCrs | None = None,
-        style: Path | None = None,
+        style: Style | None = None,
+        basemap: Basemap | str | None = None,
         *,
         overwrite: bool = False,
     ) -> None:
-        """Writes what `picture` draws to a PNG file."""
-        warn_if_rough(self._engine.save_picture(to_path(path), *drawing(size, area, crs, style), overwrite))
+        """Writes what `picture` draws to a PNG file, with the credit of its basemap as its copyright."""
+        warn_of(*self._engine.save_picture(to_path(path), *drawing(size, area, crs, style, basemap), overwrite))
 
     def convert(self, path: Path, *, bands: Iterable[int] | None = None, **options: Unpack[Changes]) -> None:
         """Makes a new GeoTIFF file of it. Without options, a copy with Deflate compression.
@@ -389,15 +404,14 @@ class Raster:
         result = to_path(path)
         tell(_engine.terrain(self._engine, what, result, percent, light, self._one(band), request, progress))
 
-    def colours(self, path: Path, style: Path | None = None, **options: Unpack[Changes]) -> None:
+    def colours(self, path: Path, style: Style | None = None, **options: Unpack[Changes]) -> None:
         """Makes a new file that holds it as it looks on the map, in red, green and blue, with every pixel that it has.
 
-        style: a file saved by the window. Without it, the one kept beside the raster, or else the first look.
+        style: as for `picture`.
         options: see `Changes`.
         """
         request, progress = wanted("colours", options)
-        look = None if style is None else to_path(style)
-        tell(_engine.colours(self._engine, to_path(path), look, request, progress))
+        tell(_engine.colours(self._engine, to_path(path), to_look(style), request, progress))
 
     def contours(
         self,
@@ -673,20 +687,24 @@ def drawing(
     size: int | tuple[int, int],
     area: tuple[float, float, float, float] | None,
     crs: AnyCrs | None,
-    style: Path | None,
-) -> tuple[int | tuple[int, int], Bounds | None, str | None, str | None]:
+    style: Style | None,
+    basemap: Basemap | str | None,
+) -> tuple[int | tuple[int, int], Bounds | None, str | None, tuple[str | None, str | None], dict[str, Any] | None]:
     """What the engine needs to draw."""
+    corners = None if area is None else to_bounds(area)
+    return to_sides(size), corners, definition(crs), to_look(style), to_service(basemap)
+
+
+def to_sides(size: int | tuple[int, int]) -> int | tuple[int, int]:
     sides = operator.index(size) if isinstance(size, (int, np.integer)) else to_size(size)
     if min(sides if isinstance(sides, tuple) else (sides,)) < 1:
         raise ValueError("a picture has at least one pixel")
-    corners = None if area is None else to_bounds(area)
-    return sides, corners, definition(crs), None if style is None else to_path(style)
+    return sides
 
 
-def warn_if_rough(is_rough: bool) -> None:
-    if is_rough:
-        message = "drawn roughly, from samples, since the file is large and has no overviews"
-        warnings.warn(message, RoughPicture, stacklevel=3)
+def to_pixels(width: int, height: int, pixels: bytes) -> npt.NDArray[np.uint8]:
+    """A copy, since bytes cannot be changed."""
+    return np.frombuffer(pixels, np.uint8).reshape(height, width, 4).copy()
 
 
 def to_source(source: Raster | Path) -> str | _engine.Raster:

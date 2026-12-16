@@ -1,13 +1,15 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use geotiffy_core::{
-    Area, BandInfo, Crs, Drawing, EditedView, Number, PlacedRaster, Style, Window, draw_map,
+    Area, BandInfo, Crs, EditedView, MapPicture, Number, PictureSize, PlacedRaster, Style, Window,
+    draw_map,
 };
 use pyo3::prelude::*;
-use pyo3::types::{PyByteArray, PyBytes, PyDict};
+use pyo3::types::{PyByteArray, PyDict};
 
 use crate::crs::{Described, describe, read};
-use crate::{Error, Open, failed};
+use crate::looks::{Look, Service, Shown, web};
+use crate::{Error, Open, failed, job};
 
 /// What can be opened as a raster.
 #[derive(Clone)]
@@ -90,11 +92,20 @@ pub struct Raster {
     view: Option<Open<EditedView>>,
 }
 
-/// What to draw.
-#[derive(FromPyObject)]
-enum Size {
+/// Of a picture: its longer side, or both.
+#[derive(Clone, Copy, FromPyObject)]
+pub enum Size {
     LongestSide(usize),
     Exactly(usize, usize),
+}
+
+impl From<Size> for PictureSize {
+    fn from(size: Size) -> Self {
+        match size {
+            Size::LongestSide(longest) => PictureSize::Longest(longest),
+            Size::Exactly(width, height) => PictureSize::Exactly(width, height),
+        }
+    }
 }
 
 /// West, south, east and north.
@@ -251,26 +262,28 @@ impl Raster {
         Ok(Some((pixel.column, pixel.row, stored, meant)))
     }
 
-    /// Draws a part of a map: its width and height, red, green, blue and opacity of each pixel, and whether it is rough.
+    /// The style it is drawn with, as a file holds it, with its ranges found.
+    fn style(&self, py: Python, look: Look) -> PyResult<String> {
+        let style = self.open.with(py, |open| look.style(&open.raster))??;
+        style.to_json().map_err(failed)
+    }
+
+    /// Draws a part of a map.
+    #[allow(clippy::too_many_arguments)]
     fn draw<'py>(
         &self,
         py: Python<'py>,
         size: Size,
         area: Option<Corners>,
         crs: Option<String>,
-        style: Option<PathBuf>,
-    ) -> PyResult<(usize, usize, Bound<'py, PyBytes>, bool)> {
-        let drawing = self.drawing(py, &size, area, crs, style.as_deref())?;
-        let picture = &drawing.picture;
-        Ok((
-            picture.width,
-            picture.height,
-            PyBytes::new(py, &picture.rgba),
-            drawing.is_rough,
-        ))
+        look: Look,
+        basemap: Option<Service>,
+    ) -> PyResult<Shown<'py>> {
+        let drawn = self.drawing(py, size, area, crs, &look, basemap)?;
+        Ok(Shown::of(py, &drawn))
     }
 
-    /// The same as a PNG file. Returns whether it is rough.
+    /// The same as a PNG file. Returns whether it is rough, and what it lacks.
     #[allow(clippy::too_many_arguments)]
     fn save_picture(
         &self,
@@ -279,16 +292,18 @@ impl Raster {
         size: Size,
         area: Option<Corners>,
         crs: Option<String>,
-        style: Option<PathBuf>,
+        look: Look,
+        basemap: Option<Service>,
         overwrite: bool,
-    ) -> PyResult<bool> {
-        let drawing = self.drawing(py, &size, area, crs, style.as_deref())?;
+    ) -> PyResult<(bool, Vec<String>)> {
+        let drawn = self.drawing(py, size, area, crs, &look, basemap)?;
         let file = self.open.with(py, |open| open.raster.info().path.clone())?;
         let mut sources = vec![file.as_path()];
-        sources.extend(style.as_deref());
-        py.detach(|| drawing.picture.save_png(&result, &sources, overwrite))
+        sources.extend(look.file());
+        let picture = &drawn.drawing.picture;
+        py.detach(|| picture.save_png_credited(&result, &sources, overwrite, &drawn.credits))
             .map_err(failed)?;
-        Ok(drawing.is_rough)
+        Ok((drawn.drawing.is_rough, drawn.notes))
     }
 }
 
@@ -303,33 +318,48 @@ impl Raster {
     fn drawing(
         &self,
         py: Python,
-        size: &Size,
+        size: Size,
         area: Option<Corners>,
         crs: Option<String>,
-        style: Option<&Path>,
-    ) -> PyResult<Drawing> {
+        look: &Look,
+        basemap: Option<Service>,
+    ) -> PyResult<MapPicture> {
         let crs = read(crs)?;
         let area = area.map(area_of);
         if area.is_some_and(|area| !(area.width() > 0.0 && area.height() > 0.0)) {
             return Err(Error::new_err("the area to draw is empty"));
         }
-        (self.open.with(py, |open| {
-            let style = open.raster.style(style)?;
-            let placed = open.on_map(crs)?;
-            let (width, height) = match (size, area) {
-                (&Size::LongestSide(longest), None) => return placed.draw_whole(&style, longest),
-                (&Size::LongestSide(longest), Some(area)) => sides(area, longest),
-                (&Size::Exactly(width, height), _) => (width, height),
+        let service = basemap.map(Service::known).transpose()?;
+        self.open.with(py, |open| {
+            let style = look.style(&open.raster)?;
+            let placed = open.on_map(crs.clone()).map_err(failed)?;
+            let (width, height) = match (size.into(), area) {
+                (PictureSize::Longest(longest), None) => placed.whole_size(longest),
+                (PictureSize::Longest(longest), Some(area)) => sides(area, longest),
+                (PictureSize::Exactly(width, height), _) => (width, height),
             };
-            let drawn = raster_layer(placed, &style);
-            draw_map(
-                &[drawn],
-                area.unwrap_or_else(|| placed.extent()),
-                width,
-                height,
-            )
-        })?)
-        .map_err(failed)
+            let area = area.unwrap_or_else(|| placed.extent());
+            let Some(service) = service else {
+                let drawing = draw_map(&[raster_layer(placed, &style)], area, width, height);
+                return Ok(MapPicture {
+                    drawing: drawing.map_err(failed)?,
+                    credits: Vec::new(),
+                    notes: Vec::new(),
+                });
+            };
+            job::run(None, |on_progress| {
+                let (size, web) = ((width, height), web());
+                placed.draw_over(
+                    &service,
+                    crs.as_ref(),
+                    &style,
+                    area,
+                    size,
+                    &web,
+                    on_progress,
+                )
+            })
+        })?
     }
 }
 

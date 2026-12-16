@@ -9,6 +9,8 @@ __all__ = [
     "NewRaster",
     "Raster",
     "SavedCopy",
+    "basemap",
+    "basemaps",
     "build_overviews",
     "calculate",
     "colours",
@@ -17,11 +19,15 @@ __all__ = [
     "count_values",
     "crs_from_epsg",
     "crs_from_json",
+    "draw_project",
     "engine_version",
     "histogram",
     "join",
+    "load_project",
     "profile",
     "reclassify",
+    "save_project",
+    "save_project_picture",
     "sieve",
     "stats",
     "terrain",
@@ -39,6 +45,12 @@ _Options = dict[str, Any]
 _Place = dict[str, Any]
 # A view of edits as it is, and every other raster by its path.
 _Source: TypeAlias = "str | Raster"
+# The name of a file with a style, or the text of one.
+_Look = tuple[str | None, str | None]
+_Service = dict[str, Any]
+_Project = dict[str, Any]
+# The width, the height, the pixels, whether they are rough, and what is missing.
+_Shown = tuple[int, int, bytes, bool, list[str]]
 _Row = tuple[float | None, float | None, float | None]
 
 class Error(Exception):
@@ -55,18 +67,20 @@ class Raster:
     def at(
         self, place: tuple[float, float], crs: str | None
     ) -> tuple[int, int, list[int | float | complex], list[float | None]] | None: ...
+    def style(self, look: _Look) -> str: ...
     def draw(
-        self, size: _Size, area: _Area | None, crs: str | None, style: str | None
-    ) -> tuple[int, int, bytes, bool]: ...
+        self, size: _Size, area: _Area | None, crs: str | None, look: _Look, basemap: _Service | None
+    ) -> _Shown: ...
     def save_picture(
         self,
         result: str,
         size: _Size,
         area: _Area | None,
         crs: str | None,
-        style: str | None,
+        look: _Look,
+        basemap: _Service | None,
         overwrite: bool,
-    ) -> bool: ...
+    ) -> tuple[bool, list[str]]: ...
 
 @final
 class NewRaster:
@@ -107,6 +121,12 @@ class SavedCopy: ...
 def crs_from_epsg(code: int) -> tuple[str, int | None, str | None]: ...
 def crs_from_json(definition: str) -> tuple[str, int | None, str | None]: ...
 def engine_version() -> str: ...
+def basemap(name: str, url: str, finest_level: int, credit: str) -> _Service: ...
+def basemaps() -> list[_Service]: ...
+def load_project(file: str) -> tuple[_Project, list[str]]: ...
+def save_project(project: _Project, file: str, overwrite: bool) -> None: ...
+def draw_project(project: _Project, size: _Size) -> _Shown: ...
+def save_project_picture(project: _Project, file: str, size: _Size, overwrite: bool) -> tuple[bool, list[str]]: ...
 
 # Those that make a raster return a sentence when places in it can be off.
 def convert(
@@ -150,9 +170,7 @@ def terrain(
     options: _Options,
     progress: _Progress | None,
 ) -> str | None: ...
-def colours(
-    raster: Raster, result: str, style: str | None, options: _Options, progress: _Progress | None
-) -> str | None: ...
+def colours(raster: Raster, result: str, look: _Look, options: _Options, progress: _Progress | None) -> str | None: ...
 def contours(
     raster: Raster,
     result: str,

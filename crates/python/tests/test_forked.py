@@ -134,3 +134,18 @@ def test_edits_are_left_to_the_process_that_made_them(tmp_path, source, monkeypa
     assert raster.stats().lowest == 5
     edit.close()
     assert names(folder) == []
+
+
+def test_a_fork_downloads_tiles_after_its_parent_did(tmp_path, tiles):
+    basemap = geotiffy.Basemap("Mine", tiles.url)
+
+    def draw(west):
+        view = (west, 5000000, west + 100000, 5100000)
+        return geotiffy.Project([geotiffy.Layer(basemap=basemap)], crs=3857, view=view).picture(200)
+
+    def work(number):
+        assert (draw(1000000 * number)[..., 3] == 255).all()
+
+    work(5)
+    assert in_forks(work) == [0, 0, 0, 0]
+    work(6)
