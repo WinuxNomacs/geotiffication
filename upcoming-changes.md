@@ -371,6 +371,35 @@ people, names in folders or metadata. Coordinates are those of cities, and of th
 - [ ] M10. The fourth panel at one side can lie below the window's edge (`app/panels.rs`). To be confirmed.
 - [ ] M11. Drawing an area for "Export" or "Analyse" leaves "Measure" switched on (`app/mod.rs`).
 
+**Files and safety (engine)**
+
+- [x] S1. A prepared raster could name any other file as its overviews: GDAL overwrote that file when the first was edited, and opening the first
+  opened it, also on another computer. Taken out of our build of GDAL (`refuse_named_files` in `gdal-src/build.rs`), with two tests.
+- [x] S2. Files beside a raster (`.ovr`, `.msk`) could be VRT files, which name others. Only GeoTIFF files count now (the same change).
+- [ ] S3. Saving a project connects to computers that the user has just refused (`new_file.rs` resolves the paths of left out layers).
+- [ ] S4. Saving through a link loses what lies beside the real file: mask, position, overviews (`saving.rs`, `new_file.rs`).
+- [ ] S5. A source that belongs to the result by its name (`a.tif.msk` to `a.tif`) is deleted on Linux (`new_file.rs`).
+- [ ] S6. A login in the address of a basemap (`https://user:password@`) gets into the project (`basemap.rs`).
+- [ ] S7. A file whose bands have different values for no data cannot be edited, and the message does not say why.
+- [ ] S8. A read-only `.ovr` gives a message that nobody understands.
+
+**Calculations (engine)**
+
+- [ ] C1. `stats --values` merges whole numbers beyond 2^53 and names numbers that are not in the file (`statistics.rs`, `counting.rs`).
+- [ ] C2. A unit of heights that is not known counts as metres without a word (`relief.rs`, `metres`).
+- [ ] C3. `reclassify` puts a 32 bit value on a limit in the wrong row (`reclassify.rs`).
+- [ ] C4. `reclassify` misses single values in bands with a scale, such as 0.3 stored as 3.
+- [ ] C5. `volume --against` ignores different units when there is no coordinate system (`volumes.rs`).
+- [ ] C6. `profile` leaves out pixels that are not square (`profile.rs`: the step is the mean of both sides).
+- [ ] C7. `area_without_data` is wrong for self-crossing polygons, and for long sides in degrees, that reach beyond the raster (`within.rs`).
+- [ ] C8. A tiny file with one very wide row takes all memory and aborts the program (`compute.rs`, `contours.rs`, `patches.rs`).
+- [ ] C9. Slope is wrong in systems whose axes are not at right angles on the ground, such as sinusoidal far from its middle (`relief.rs`).
+- [ ] C10. `calculate --fit stretch` does not stretch when one result is infinite (`compute.rs`).
+- [ ] C11. `contours` to DXF without any line gives an error of GDAL (`lines.rs`).
+- [ ] C12. `contours` of a raster one pixel wide gives a misleading message (`contours.rs`).
+- [ ] C13. The text about `sieve` promises more than GDAL does (`docs/command-line.md`).
+- [ ] C14. With a negative scale, a value on the limit of a class falls in the next one when classes become a table (`reclassify.rs`, `rows_of`).
+
 **Packaging**
 
 - [ ] P1. `pypi.yml` reads the proof of origin without asking for the permission `attestations: read`.
