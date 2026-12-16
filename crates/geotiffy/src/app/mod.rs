@@ -205,6 +205,8 @@ struct App {
     scale: Option<(View, Option<f64>)>,
     /// The place on the map under the pointer, in the last frame.
     pointer: Option<(f64, f64)>,
+    /// Whether something else than the map got the keys in the last frame.
+    had_keys: bool,
     measuring: Option<Measuring>,
     measured: Option<Measured>,
     identified: Option<Identified>,
@@ -348,6 +350,7 @@ impl App {
             world: None,
             scale: None,
             pointer: None,
+            had_keys: false,
             measuring: None,
             measured: None,
             identified: None,
@@ -424,6 +427,15 @@ impl App {
         if context.input(|input| input.modifiers.command && input.key_pressed(Key::O)) {
             self.ask_for_files(&context, frame);
         }
+        self.had_keys = context
+            .memory(|memory| memory.focused().is_some() || memory.top_modal_layer().is_some())
+            || egui::Popup::is_any_open(&context);
+    }
+
+    /// Whether Escape, Enter and Backspace are for the map. A field that they end, or a list that they close, has let go of them
+    /// by the time the map is drawn, so it counts who had them in the last frame too.
+    fn map_has_keys(&self, context: &egui::Context) -> bool {
+        !self.had_keys && context.memory(|memory| memory.focused().is_none())
     }
 
     fn show_panel(&mut self, index: usize, ui: &mut Ui, actions: &mut Vec<Action>) {
@@ -678,7 +690,10 @@ impl App {
         });
         for (layer, result) in finished {
             match result.unwrap_or_else(|| Err("Opening it stopped unexpectedly".into())) {
-                Ok(opened) => self.refresh(layer, opened, context),
+                Ok(opened) => {
+                    self.analysing.forget(layer);
+                    self.refresh(layer, opened, context);
+                }
                 Err(message) => {
                     if let Some(shown) = self.shown.get_mut(&layer) {
                         shown.problem = Some(message);
@@ -777,6 +792,9 @@ impl App {
                     self.identified = identified.and_then(|it| it.moved(old, &crs));
                 }
                 self.view = self.view.and_then(|view| view.moved(&old?, &crs));
+                if let Some((identified, view)) = self.identified.as_mut().zip(self.view) {
+                    identified.name_place(view.scale);
+                }
                 self.history = History::default();
                 context.request_repaint();
             }
@@ -823,10 +841,6 @@ impl App {
     fn refresh(&mut self, layer: LayerId, opened: Opened, context: &egui::Context) {
         // What was asked for before knows less.
         self.reloading.retain(|(other, _)| *other != layer);
-        if let Some(identified) = &mut self.identified {
-            identified.forget(layer);
-        }
-        self.analysing.forget(layer);
         let is_asked = (self.building.as_ref()).is_some_and(|build| build.layer == layer)
             || self.to_build.iter().any(|(next, _)| *next == layer);
         // A layer that has been removed meanwhile.
@@ -875,6 +889,10 @@ impl App {
             self.reload(layer, context);
         }
         self.read_anew(layer);
+        // What was found out at the clicked place may be different now.
+        if let Some((identified, view)) = self.identified.as_ref().zip(self.view) {
+            self.identify(identified.place(), view, context);
+        }
         context.request_repaint();
     }
 
@@ -967,10 +985,10 @@ impl App {
             }
             Action::ShowChart(is_open) => self.panels[CHART].is_open = is_open,
             Action::Draw => {
-                self.measuring = None;
                 self.stop_drawing_but(Some(ANALYSE));
                 self.analysing.draw();
             }
+            Action::CloseNumbers => self.analysing.summing.close(),
             Action::SaveTable {
                 table,
                 name,

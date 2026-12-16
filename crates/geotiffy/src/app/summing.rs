@@ -156,6 +156,8 @@ struct About {
     /// The layer and the band whose style may name the values.
     names: Option<(LayerId, usize)>,
     unit: Option<String>,
+    /// They are about the outline that the user has drawn.
+    is_drawn: bool,
 }
 
 struct Running {
@@ -202,6 +204,7 @@ impl Subject<'_, '_> {
             sources: vec![self.raster.source.clone()],
             names: None,
             unit: self.unit().map(str::to_owned),
+            is_drawn: false,
         }
     }
 
@@ -252,6 +255,8 @@ impl Summing {
     }
 
     pub fn draw(&mut self) {
+        // The numbers would seem to be about the new outline.
+        self.found.take_if(|(about, _)| about.is_drawn);
         self.drawing = Some(Measuring::new(Drawing::Area));
     }
 
@@ -263,10 +268,21 @@ impl Summing {
     /// The file of a layer has changed, or the layer is gone.
     pub fn forget(&mut self, layer: LayerId) {
         let is_about = |about: &About| about.sources.iter().any(|it| it.layer == layer);
-        self.found.take_if(|(about, _)| is_about(about));
-        if let Some(running) = self.running.as_ref().filter(|it| is_about(&it.about)) {
+        let found = self.found.take_if(|(about, _)| is_about(about));
+        let running = self.running.as_ref().filter(|it| is_about(&it.about));
+        if let Some(running) = running {
             running.progress.stop();
         }
+        let about = (running.map(|it| &it.about)).or(found.as_ref().map(|(about, _)| about));
+        if let Some(about) = about {
+            let problem = format!("{} has changed, or is gone. Start again.", about.name);
+            self.problem = Some((about.kind, problem));
+        }
+    }
+
+    /// The user has seen enough of the numbers.
+    pub fn close(&mut self) {
+        self.found = None;
     }
 
     pub fn stop(&self) {
@@ -502,6 +518,7 @@ impl Summing {
         if self.start_button(ui, Kind::Zones, missing) {
             let band = subject.band;
             let mut about = subject.about(Kind::Zones);
+            about.is_drawn = self.zones == Inside::Outline;
             let open = subject.opener();
             if let Some(other) = other {
                 about.sources.push(other.raster.source.clone());
@@ -584,6 +601,7 @@ impl Summing {
             let shapes = self.shapes(self.volume, map);
             let band = subject.band;
             let mut about = subject.about(Kind::Volume);
+            about.is_drawn = self.volume == Inside::Outline;
             let other_source = other.map(|it| it.raster.source.clone());
             about.sources.extend(other_source);
             let (open, against) = (subject.opener(), self.against);
@@ -633,7 +651,6 @@ impl Summing {
         match found {
             Found::Values(counted) if counted.values.is_empty() => {
                 ui.weak("The band holds no data.");
-                return;
             }
             Found::Values(counted) => {
                 show_counted(ui, counted, &value_names(about.names, rasters));
@@ -641,10 +658,15 @@ impl Summing {
             Found::Zones(zoned) => show_zoned(ui, zoned, &value_names(about.names, rasters)),
             Found::Volumes(volumes) => show_volumes(ui, volumes, about.unit.as_deref()),
         }
-        let text = format!("Save the {} as CSV", about.kind.numbers());
-        if ui.button(text).clicked() {
-            actions.extend(self.table());
-        }
+        ui.horizontal_wrapped(|ui| {
+            let text = format!("Save the {} as CSV", about.kind.numbers());
+            if ui.button(text).clicked() {
+                actions.extend(self.table());
+            }
+            if ui.button("Close the numbers").clicked() {
+                actions.push(Action::CloseNumbers);
+            }
+        });
     }
 
     /// The numbers, to be saved.
@@ -675,7 +697,10 @@ fn value_names<'a>(
     let named = of.and_then(|(layer, band)| {
         let raster = rasters.iter().find(|it| it.layer() == layer)?;
         match &raster.style.colours {
-            Colours::Values(values) => Some((values, conversion(raster.info, band))),
+            // A style may be about another band by now.
+            Colours::Values(values) if values.band == band => {
+                Some((values, conversion(raster.info, band)))
+            }
             _ => None,
         }
     });

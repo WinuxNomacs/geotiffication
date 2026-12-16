@@ -82,6 +82,7 @@ impl App {
     /// Clicks on the map measure when a tool for that is chosen, and ask for the values there when none is.
     fn use_tools(&mut self, ui: &Ui, map: &egui::Response, window: Rect, view: View) {
         let context = ui.ctx();
+        let has_keys = self.map_has_keys(context);
         let painter = ui.painter().with_clip_rect(window);
         self.pointer = map.hover_pos().map(|pointer| view.to_map(window, pointer));
         let drawn = match self.analysing.is_drawing() {
@@ -106,27 +107,27 @@ impl App {
             if map.hovered() {
                 context.set_cursor_icon(egui::CursorIcon::Crosshair);
             }
-            if !drawing.follow_input(ui, map, window, view) {
+            if !drawing.follow_input(ui, map, window, view, has_keys) {
                 *drawn = None;
             }
-            // The panel was drawn before this.
-            context.request_repaint();
+            if context.input(|input| !input.events.is_empty()) {
+                // The panel was drawn before this.
+                context.request_repaint();
+            }
         } else if let Some(brush) = self.brush() {
             self.paint(ui, map, window, view, &brush);
         } else if let Some(measuring) = &mut self.measuring {
             if map.hovered() {
                 context.set_cursor_icon(egui::CursorIcon::Crosshair);
             }
-            if !measuring.follow_input(ui, map, window, view) {
+            if !measuring.follow_input(ui, map, window, view, has_keys) {
                 self.measuring = None;
             }
         } else if map.clicked()
             && let Some(pointer) = map.interact_pointer_pos()
         {
             self.identify(view.to_map(window, pointer), view, context);
-        } else if context.input(|input| input.key_pressed(Key::Escape))
-            && context.memory(|memory| memory.focused().is_none())
-        {
+        } else if has_keys && context.input(|input| input.key_pressed(Key::Escape)) {
             self.identified = None;
         }
         if let Some(identified) = &self.identified {

@@ -359,17 +359,17 @@ people, names in folders or metadata. Coordinates are those of cities, and of th
 
 **Map, styles and analysis (window)**
 
-- [ ] M1. Counts and zones take the names of classes from another band's style (`app/summing.rs`, `value_names`).
-- [ ] M2. When overviews are done or a layer is reloaded, running counts stop and clicked values vanish without a word (`refresh` in `app/mod.rs`).
-- [ ] M3. The legend and "Style" show stored numbers where everything else shows what they stand for (scale and offset; `app/legend.rs`, `styling.rs`).
-- [ ] M4. Escape and Enter in a text field also act on what is drawn on the map (`app/measuring.rs`, `canvas.rs`).
-- [ ] M5. After a change of system, "Results" shows the clicked place in the old coordinates (`app/identify.rs`).
-- [ ] M6. The window repaints without pause while a drawing tool waits (`app/canvas.rs`).
-- [ ] M7. Results of sums cannot be closed, and stay when their outline is replaced (`app/summing.rs`).
-- [ ] M8. Limits of classes are rounded by the whole spread: "0 to 0" in the legend, and typed limits are dropped (`app/legend.rs`, `styling.rs`).
-- [ ] M9. A wrongly typed range stays in its fields after another rule or band is chosen (`app/styling.rs`).
-- [ ] M10. The fourth panel at one side can lie below the window's edge (`app/panels.rs`). To be confirmed.
-- [ ] M11. Drawing an area for "Export" or "Analyse" leaves "Measure" switched on (`app/mod.rs`).
+- [x] M1. Counts and zones take the names of classes from another band's style (`app/summing.rs`, `value_names`).
+- [x] M2. When overviews are done or a layer is reloaded, running counts stop and clicked values vanish without a word (`refresh` in `app/mod.rs`).
+- [x] M3. The legend and "Style" show stored numbers where everything else shows what they stand for (scale and offset; `app/legend.rs`, `styling.rs`).
+- [x] M4. Escape and Enter in a text field also act on what is drawn on the map (`app/measuring.rs`, `canvas.rs`).
+- [x] M5. After a change of system, "Results" shows the clicked place in the old coordinates (`app/identify.rs`).
+- [x] M6. The window repaints without pause while a drawing tool waits (`app/canvas.rs`).
+- [x] M7. Results of sums cannot be closed, and stay when their outline is replaced (`app/summing.rs`).
+- [x] M8. Limits of classes are rounded by the whole spread: "0 to 0" in the legend, and typed limits are dropped (`app/legend.rs`, `styling.rs`).
+- [x] M9. A wrongly typed range stays in its fields after another rule or band is chosen (`app/styling.rs`).
+- [x] M10. The fourth panel at one side can lie below the window's edge (`app/panels.rs`). To be confirmed.
+- [x] M11. Drawing an area for "Export" or "Analyse" leaves "Measure" switched on (`app/mod.rs`).
 
 **Files and safety (engine)**
 

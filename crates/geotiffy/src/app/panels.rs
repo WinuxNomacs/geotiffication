@@ -21,6 +21,9 @@ const WIDTH: f32 = 280.0;
 /// Of those below the map.
 const HEIGHT: f32 = 220.0;
 
+/// A panel at a side is at least this high. When there is no room for all, the side scrolls.
+const LOWEST: f32 = 130.0;
+
 /// The room for the buttons at the end of a title.
 const BUTTONS_WIDTH: f32 = 56.0;
 
@@ -266,17 +269,26 @@ pub fn show_docked(ui: &mut Ui, panels: &mut [Panel], show: &mut dyn FnMut(usize
             .min_size(200.0)
             .show(ui, |ui| {
                 let last = here.len() - 1;
-                for (position, index) in here.into_iter().enumerate() {
-                    let height = match position {
-                        _ if position == last => ui.available_height(),
-                        _ => ui.available_height() * 0.65,
-                    };
-                    let room = (height, position != last);
-                    panels[index].show(ui, window, room, &mut |ui| show(index, ui));
-                    if position != last {
-                        ui.separator();
+                let least = LOWEST * here.len() as f32;
+                let whole = ui.available_height().max(least);
+                let column = egui::ScrollArea::vertical().id_salt("column");
+                column.auto_shrink([false, false]).show(ui, |ui| {
+                    let bottom = ui.cursor().top() + whole;
+                    for (position, index) in here.into_iter().enumerate() {
+                        let left = bottom - ui.cursor().top();
+                        // Those below always have some room.
+                        let others = LOWEST * (last - position) as f32;
+                        let height = match position {
+                            _ if position == last => left,
+                            _ => (left * 0.65).min(left - others),
+                        };
+                        let room = (height.max(LOWEST - 12.0), position != last);
+                        panels[index].show(ui, window, room, &mut |ui| show(index, ui));
+                        if position != last {
+                            ui.separator();
+                        }
                     }
-                }
+                });
             });
     }
 }

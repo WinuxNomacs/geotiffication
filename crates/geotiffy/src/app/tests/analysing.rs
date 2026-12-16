@@ -929,3 +929,83 @@ fn a_volume_says_when_its_outline_crosses_a_gap() {
     window.run_steps(2);
     assert!(window.query_by_label("Volume of map").is_none());
 }
+
+#[test]
+fn counted_values_stay_when_overviews_are_built_and_can_be_closed() {
+    let (_folder, path) = file(|path| test_files::write_codes(path, 300, 200));
+    let mut window = open(&[&path]);
+    click_map(&mut window, -50.0, 0.0);
+    wait(&mut window, "the values", is_quiet);
+    analyse(&mut window, "map");
+    choose(&mut window, "Tool:", "Count values");
+    click(&mut window, "Count");
+    wait(&mut window, "the numbers", is_quiet);
+    let layer = app(&mut window).map.layers()[0].id();
+    app(&mut window).to_build.push_back((layer, false));
+    wait(&mut window, "the overviews", is_quiet);
+    window.get_by_label("30199");
+    window.get_by_label_contains("Column ");
+    // A file that may hold something else by now says why its numbers are gone, and is asked again at the clicked place.
+    click(&mut window, "More for map");
+    click(&mut window, "Reload");
+    wait(&mut window, "the file", is_quiet);
+    window.get_by_label("It cannot be counted: map has changed, or is gone. Start again.");
+    window.get_by_label_contains("Column ");
+
+    click(&mut window, "Count");
+    wait(&mut window, "the numbers", is_quiet);
+    click(&mut window, "Close the numbers");
+    assert!(window.query_by_label("30199").is_none());
+}
+
+#[test]
+fn counted_values_have_names_only_from_a_style_of_their_band() {
+    let (_folder, path) = file(|path| {
+        let place = (500_000.0, 4_983_000.0);
+        test_files::write_bytes(path, (40, 30, 2), place, 10.0, |x, _, band| match band {
+            0 => 1 + (x % 2) as u8,
+            _ => 1 + (x % 3) as u8,
+        });
+    });
+    let mut window = open(&[&path]);
+    let state = app(&mut window);
+    let layer = state.map.layers()[0].id();
+    let mut values = geotiffy_core::UniqueValues::new(1);
+    values.add(1.0, None);
+    values.values_mut()[0].name = "Forest".into();
+    let mut style = state.style(layer).unwrap().clone();
+    style.colours = Colours::Values(values);
+    state.change_style(layer, style);
+    wait(&mut window, "the style", is_quiet);
+    analyse(&mut window, "map");
+    choose(&mut window, "Tool:", "Count values");
+    // Besides the legend, which names them always.
+    let named = |window: &Window| window.query_all_by_label_contains("Forest").count() > 1;
+    for (band, is_named) in [("1", true), ("2", false)] {
+        choose(&mut window, "Band:", band);
+        click(&mut window, "Count");
+        wait(&mut window, "the numbers", is_quiet);
+        assert_eq!(named(&window), is_named, "{band}");
+    }
+}
+
+#[test]
+fn a_new_outline_takes_the_numbers_of_the_old_one_away() {
+    let (_folder, path) = file(|path| test_files::write(path, "ZSTD"));
+    let mut window = open(&[&path]);
+    use_tool(&mut window, "map", "Volume");
+    let draw = |window: &mut Window| {
+        for (x, y) in [(-50.0, -50.0), (50.0, -50.0), (0.0, 50.0)] {
+            click_map(window, x, y);
+        }
+        window.key_press(Key::Enter);
+        window.run_steps(3);
+    };
+    draw(&mut window);
+    click(&mut window, "Measure");
+    wait(&mut window, "the volume", is_quiet);
+    window.get_by_label("Volume of map");
+    click(&mut window, "Draw again");
+    window.run_steps(2);
+    assert!(window.query_by_label("Volume of map").is_none());
+}

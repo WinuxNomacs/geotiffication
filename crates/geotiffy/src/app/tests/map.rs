@@ -564,3 +564,90 @@ fn many_messages_leave_the_map_in_sight_and_close_together() {
     click(&mut window, "Close all messages");
     assert!(app(&mut window).messages.is_empty());
 }
+
+#[test]
+fn keys_that_end_typing_do_not_end_what_is_drawn_on_the_map() {
+    let (_folder, path) = file(|path| test_files::write(path, "ZSTD"));
+    let mut window = open(&[&path]);
+    click(&mut window, "More for map");
+    click(&mut window, "Style");
+    click(&mut window, "Measure length");
+    click_map(&mut window, 0.0, 0.0);
+    click_map(&mut window, 60.0, 0.0);
+    let places = |window: &mut Window| {
+        let measuring = app(window).measuring.as_ref();
+        measuring.map(|it| (it.line().map(<[_]>::len), it.is_finished()))
+    };
+    for key in [Key::Escape, Key::Enter] {
+        let field = window.get_all_by_role(egui::Role::TextInput).next();
+        field.unwrap().focus();
+        window.run_steps(2);
+        window.key_press(key);
+        window.run_steps(2);
+        assert_eq!(places(&mut window), Some((Some(2), false)), "{key:?}");
+    }
+    // A menu that the key closes is no reason either.
+    click(&mut window, "File");
+    window.key_press(Key::Escape);
+    window.run_steps(2);
+    assert_eq!(places(&mut window), Some((Some(2), false)));
+    window.key_press(Key::Escape);
+    window.run_steps(2);
+    assert_eq!(places(&mut window), Some((None, false)));
+}
+
+#[test]
+fn a_clicked_place_is_named_in_the_new_coordinate_system() {
+    let (_folder, path) = file(|path| test_files::write(path, "ZSTD"));
+    let mut window = open(&[&path]);
+    click_map(&mut window, 0.0, 0.0);
+    wait(&mut window, "the values", is_quiet);
+    let context = window.ctx.clone();
+    app(&mut window).change_crs(Crs::from_epsg(4326).unwrap(), &context);
+    wait(&mut window, "the new system", is_quiet);
+    let state = app(&mut window);
+    let place = state.identified.as_ref().unwrap().place();
+    assert!(place.0.abs() <= 180.0);
+    let text = status::place_text(place, state.view.unwrap().scale);
+    window.get_by_label(&text);
+}
+
+#[test]
+fn the_window_rests_while_a_tool_waits_for_a_click() {
+    let (_folder, path) = file(|path| test_files::write(path, "ZSTD"));
+    let mut window = open(&[&path]);
+    click(&mut window, "More for map");
+    click(&mut window, "Export");
+    click(&mut window, "Measure length");
+    choose(&mut window, "Keep:", "A drawn rectangle");
+    // Only one tool takes the clicks.
+    assert!(app(&mut window).measuring.is_none());
+    assert!(app(&mut window).exporting.making.is_drawing());
+    click_map(&mut window, 0.0, 0.0);
+    window.run_steps(60);
+    let output = window.output().viewport_output.get(&egui::ViewportId::ROOT);
+    let delay = output.unwrap().repaint_delay;
+    assert!(delay > Duration::from_millis(50), "{delay:?}");
+}
+
+#[test]
+fn every_panel_at_a_side_can_be_seen() {
+    let (_folder, path) = file(|path| test_files::write(path, "ZSTD"));
+    let mut window = open(&[&path]);
+    for panel in ["Style", "Export", "Analyse", "Edit"] {
+        click(&mut window, "More for map");
+        let entry = window.get_by_role_and_label(egui::Role::Button, panel);
+        entry.click();
+        window.run_steps(4);
+    }
+    wait(&mut window, "the panels", is_quiet);
+    for panel in ["Style", "Export", "Analyse", "Edit"] {
+        let title = window
+            .get_by_label(&format!("Close the panel {panel}"))
+            .rect();
+        assert!(title.bottom() + 60.0 < 700.0, "{panel}: {title}");
+    }
+    // They take the room that there is.
+    let last = window.get_by_label("Close the panel Edit").rect();
+    assert!(last.top() > 350.0, "{last}");
+}

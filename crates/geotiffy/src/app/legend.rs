@@ -1,5 +1,7 @@
 //! What the colours of a layer stand for.
 
+use super::sources::conversion;
+use super::status::number_text;
 use eframe::egui::{self, Color32, Mesh, Rect, RichText, Sense, Shape, Ui, Vec2, vec2};
 use geotiffy_core::{Channel, Classes, Colours, Finish, Ramp, Range, RasterInfo, RasterLayer};
 
@@ -10,6 +12,7 @@ const MOST_UNASKED: usize = 12;
 const MOST_LISTED: usize = 1000;
 
 pub fn show(ui: &mut Ui, raster: &RasterLayer) {
+    let conversion = |band| conversion(&raster.info, band);
     let finish = &raster.style.finish;
     match &raster.style.colours {
         Colours::Bands(channels) => {
@@ -25,10 +28,10 @@ pub fn show(ui: &mut Ui, raster: &RasterLayer) {
         } => {
             let size = vec2(ui.available_width(), 10.0);
             show_ramp(ui, *ramp, *is_reversed, finish, size);
-            show_ends(ui, channel);
+            show_ends(ui, channel, conversion(channel.band));
         }
         Colours::Classes(classes) => {
-            let names = class_names(classes);
+            let names = class_names(classes, conversion(classes.channel.band));
             let entries = classes.classes().iter().zip(names);
             let entries = entries.map(|(class, range)| match class.name.trim() {
                 "" => (class.colour, range),
@@ -39,7 +42,10 @@ pub fn show(ui: &mut Ui, raster: &RasterLayer) {
         Colours::Values(values) => {
             let entries = values.values().iter().map(|value| {
                 let text = match value.name.trim() {
-                    "" => value_name(&raster.info, values.band, value.value()),
+                    "" => match conversion(values.band) {
+                        (1.0, 0.0) => value_name(&raster.info, values.band, value.value()),
+                        (scale, offset) => number_text(value.value() * scale + offset),
+                    },
                     name => name.to_owned(),
                 };
                 (value.colour, text)
@@ -123,30 +129,42 @@ fn show_colour(ui: &mut Ui, [red, green, blue, opacity]: [u8; 4]) {
     (ui.painter()).rect(place, 2.0, colour, edge, egui::StrokeKind::Inside);
 }
 
-/// What the values of each class lie between.
-pub fn class_names(classes: &Classes) -> Vec<String> {
+/// What the values of each class lie between, with the scale and the offset that turn a stored number into what it stands for.
+pub fn class_names(classes: &Classes, (scale, offset): (f64, f64)) -> Vec<String> {
     let limits = classes.limits();
-    let spread = class_spread(classes);
-    let texts: Vec<String> = limits.iter().map(|&it| number(it, spread)).collect();
+    let spread = class_spread(classes) * scale.abs();
+    let text = |limit: &f64| number(limit * scale + offset, spread);
+    let texts: Vec<String> = limits.iter().map(text).collect();
     let (Some(first), Some(last)) = (texts.first(), texts.last()) else {
         return vec!["Every value".into()];
     };
-    let between = texts
-        .windows(2)
-        .map(|ends| format!("{} to {}", ends[0], ends[1]));
-    std::iter::once(format!("below {first}"))
+    // A negative scale turns them around.
+    let is_turned = scale < 0.0;
+    let between = texts.windows(2).map(|ends| match is_turned {
+        true => format!("{} to {}", ends[1], ends[0]),
+        false => format!("{} to {}", ends[0], ends[1]),
+    });
+    let (lowest, highest) = match is_turned {
+        true => (format!("above {first}"), format!("{last} and less")),
+        false => (format!("below {first}"), format!("{last} and more")),
+    };
+    std::iter::once(lowest)
         .chain(between)
-        .chain([format!("{last} and more")])
+        .chain([highest])
         .collect()
 }
 
-/// How far apart the limits lie, which says how many digits tell them apart.
+/// How far apart numbers lie that have to be told from the limits, which says how many digits they need. Where two limits lie
+/// close to each other, the gap between them counts: two digits of it are shown.
 pub fn class_spread(classes: &Classes) -> f64 {
     let limits = classes.limits();
     let spread = match (limits.first(), limits.last()) {
         (Some(first), Some(last)) if last > first => last - first,
         _ => (classes.channel.range).map_or(1.0, |range| range.high() - range.low()),
     };
+    let gaps = limits.windows(2).map(|ends| ends[1] - ends[0]);
+    let smallest = gaps.filter(|gap| *gap > 0.0).fold(f64::INFINITY, f64::min);
+    let spread = spread.min(smallest * 100.0);
     if spread > 0.0 { spread } else { 1.0 }
 }
 
@@ -159,11 +177,13 @@ pub fn value_name(info: &RasterInfo, band: usize, value: f64) -> String {
     }
 }
 
-fn show_ends(ui: &mut Ui, channel: &Channel) {
+fn show_ends(ui: &mut Ui, channel: &Channel, (scale, offset): (f64, f64)) {
     let Some(range) = &channel.range else {
         return;
     };
-    let [low, high] = texts(range);
+    let spread = (range.high() - range.low()) * scale.abs();
+    let [low, high] =
+        [range.low(), range.high()].map(|value| number(value * scale + offset, spread));
     if low == high {
         ui.small(low);
         return;
@@ -212,7 +232,7 @@ pub fn texts(range: &Range) -> [String; 2] {
 /// A value among others that lie `spread` apart.
 pub fn number(value: f64, spread: f64) -> String {
     if spread == 0.0 {
-        return value.to_string();
+        return number_text(value);
     }
     if value.abs() >= 1e15 || spread < 1e-9 {
         return format!("{value:e}");

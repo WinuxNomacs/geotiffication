@@ -33,7 +33,6 @@ impl App {
             actions,
         );
         if !was_drawing && self.editing.is_drawing() {
-            self.measuring = None;
             self.stop_drawing_but(Some(EDIT));
         }
     }
@@ -137,8 +136,11 @@ impl App {
         ))
     }
 
-    /// Only one tool at a time takes the clicks on the map. `panel` is the one that goes on.
+    /// Only one tool at a time takes the clicks on the map. `panel` is the one that goes on, or else it is measuring.
     pub(in crate::app) fn stop_drawing_but(&mut self, panel: Option<usize>) {
+        if panel.is_some() {
+            self.measuring = None;
+        }
         if panel != Some(EXPORT) {
             self.exporting.making.stop_drawing();
         }
@@ -216,11 +218,8 @@ impl App {
             let same = self.with_same_file(step.layer);
             let is_shown = step.opened.is_some();
             if let Some(opened) = step.opened {
+                self.analysing.forget(step.layer);
                 self.refresh(step.layer, opened, context);
-                // The pixel that was clicked may have another value now.
-                if let Some((identified, view)) = self.identified.as_ref().zip(self.view) {
-                    self.identify(identified.place(), view, context);
-                }
             }
             for layer in same {
                 if layer == step.layer && is_shown {
