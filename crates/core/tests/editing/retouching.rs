@@ -1,5 +1,7 @@
 //! Filling from around, raising, multiplying, smoothing, and the strokes of a brush.
 
+use std::collections::HashSet;
+
 use super::*;
 
 const SIDE: (usize, usize) = (1100, 700);
@@ -69,9 +71,10 @@ fn filled_pixels_get_what_gdal_fills_them_with_also_across_pieces() {
     fs::copy(&path, &holed).unwrap();
     test_files::make_holes(&holed, &pixels);
     let expected = test_files::gdal_fill(&holed, 70.0);
+    let filled: HashSet<_> = pixels.into_iter().collect();
     for (index, (&now, &before)) in now.iter().zip(&before).enumerate() {
         let (x, y) = (index % SIDE.0, index / SIDE.0);
-        match pixels.contains(&(x, y)) {
+        match filled.contains(&(x, y)) {
             // Float32 holds about 7 digits.
             true => assert!(
                 (now - expected[index]).abs() < 1e-3,
