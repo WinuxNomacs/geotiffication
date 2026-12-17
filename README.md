@@ -237,7 +237,7 @@ the folders of whoever built it.
 
 - **One file to run.** No GDAL, Python or runtime to install first.
 - **Three ways in, one engine.** Anything the app can do to a raster is also available to scripts.
-- **Platforms, in order of priority:** Windows and Linux. macOS follows after the first release.
+- **Platforms, in order of priority:** Windows and Linux. macOS comes next.
 
 ## Licence
 

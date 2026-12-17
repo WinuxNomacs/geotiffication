@@ -3,6 +3,10 @@
 What changed in each version of Geotiffy. The numbers follow [Semantic Versioning](https://semver.org): before 1.0, a new minor version
 (0.2.0) can change commands, their JSON, the Python interface and files that Geotiffy writes. This list then says so.
 
+## Unreleased
+
+- Removing small patches from a raster with rows that are too long for it is refused at once, and no longer after the work has begun.
+
 ## 0.1.0 - 2026-12-16
 
 The first release: one program to view, edit and analyse GeoTIFF files, for Windows and Linux, and a package for Python.

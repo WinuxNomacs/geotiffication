@@ -6,13 +6,13 @@
 release, then vector layers: viewing first, editing and analysis later. The agreed raster features, and which of them
 are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster-features.md).
 
-**Up next, up to the first release**
+**Up next**
 
-1. Packaging and first release (Windows and Linux): in progress, [plan and state below](#in-progress-packaging-and-first-release)
+1. macOS: full support, built, tested and searched for faults with the user on their Mac, in a session there ([what is known](#macos-for-the-session-on-the-users-mac))
+2. Signed programs for Windows: the user applies to the SignPath Foundation, which takes only projects that have been released. Starts once they accept.
 
 **Later**
 
-2. macOS: full support, built, tested and searched for faults with the user on their Mac, after the first release ([what is known](#macos-for-the-session-on-the-users-mac))
 3. Vector layers: viewing
 4. Vector layers: editing and analysis
 5. Remote files (cloud-optimized GeoTIFF over HTTP)
@@ -21,6 +21,9 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Done**
 
+- Packaging and first release (2026-12-16): version 0.1.0 for Windows and Linux is on
+  [GitHub](https://github.com/WinuxNomacs/geotiffy/releases/tag/v0.1.0) and [PyPI](https://pypi.org/project/geotiffy/). Packages are made by
+  `crates/xtask/src/package.rs`, `installer` and `.github/workflows`. Design and results [below](#done-packaging-and-first-release).
 - Python SDK (2026-12-15): the package `geotiffy` reads, writes, edits, analyses and draws files from Python 3.11 on, and opens and makes projects. Code in
   `crates/python`, tests in `crates/python/tests`, the guide in [docs/python.md](docs/python.md), design and results [below](#done-python-sdk). It goes to PyPI with the
   first release.
@@ -204,7 +207,7 @@ UI.
 - Upstream's CI config does not cover 64-bit ARM Linux, so treat it as untested.
 - GEOS is LGPL, and linking it statically affects the program's licence. Leave it out unless a feature needs it.
 
-## In progress: packaging and first release
+## Done: packaging and first release
 
 Planned with the user on 2026-12-16.
 
@@ -259,13 +262,18 @@ PyPI gets one wheel each for Windows and Linux.
 
 ### Parts
 
-**Where the work stands (2026-12-16):** parts 1 to 3 are done and merged (results of [part 1](#results-of-packaging-part-1),
+**How it went (2026-12-16):** parts 1 to 3 are done and merged (results of [part 1](#results-of-packaging-part-1),
 [part 2](#results-of-packaging-part-2) and [part 3](#results-of-packaging-part-3)). Of part 4, the [review](#results-of-the-release-part-41-the-review) is done and
 merged. The documents and a trial run are done on the branch `release/0.1.0`
 ([results](#results-of-the-release-part-42-and-43)). The user tried the
 installer, the zip and a file of 40,000 x 40,000 pixels, and all worked. With an image from NASA squares stayed on the map: corrected
 ([what it was](#squares-that-stayed-on-the-map)), and a new trial run is green. On the user's yes `release/0.1.0` was merged and the tag `v0.1.0` pushed. Its build
-(run 49938219783) is green, and the draft release is complete: checksums and proofs of origin were checked. Waiting for the user: publishing the draft.
+(run 49938219783) is green, and the draft release is complete: checksums and proofs of origin were checked. The user published it.
+
+Checked after that, from the public pages: checksums and proofs of origin of all five files, and that PyPI has the same two packages. The
+programs of the zip (Windows) and the tarball (clean Ubuntu 24.04) start, and `pip install geotiffy` reads a file on both. The installer was not installed
+again: its file is the one that the build tested on a throwaway machine. `main` has had changes since the tag: they are under "Unreleased" in
+[CHANGELOG.md](CHANGELOG.md) where users notice them.
 
 Each part is a branch, merged when tested, with `README.md` and `upcoming-changes.md` kept current.
 
@@ -2069,7 +2077,7 @@ Each is planned in detail with the user before it is built.
 
 1. **Python SDK.** The core library is the Rust SDK already, with an API kept easy to wrap. This phase adds the
    Python package. Planned: see [above](#done-python-sdk).
-2. **Packaging and first release.** Planned: see [above](#in-progress-packaging-and-first-release).
+2. **Packaging and first release.** Done: see [above](#done-packaging-and-first-release).
 3. **macOS.** See [below](#macos-for-the-session-on-the-users-mac).
 4. **Vector layers: viewing.**
 5. **Vector layers: editing and analysis.** Needs GEOS, which is LGPL and left out today, or a replacement. Decide
@@ -2129,4 +2137,4 @@ QGIS is GPL-2.0 and this program is MIT or Apache-2.0: follow its behaviour, but
 - 2026-12-15: the Python SDK: a script opens a file and uses its tools, reads and writes numpy arrays, and the package holds only the library
   ([details](#done-python-sdk)).
 - 2026-12-16: the first release: zip and MSI for Windows, a tarball for Linux, the package on PyPI; unsigned, then signed by the
-  SignPath Foundation; the MSI made with WiX Toolset 7 ([details](#in-progress-packaging-and-first-release)).
+  SignPath Foundation; the MSI made with WiX Toolset 7 ([details](#done-packaging-and-first-release)).
