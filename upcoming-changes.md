@@ -11,11 +11,10 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 The user's priorities of 2026-12-17: comparing surveys, seeing while changing, water and sight, and vector viewing, in the order that the design asks for
 ([why this order](#why-this-order)).
 
-1. Compare two layers: swipe, flicker, and the command `compare` ([plan](#next-compare-two-layers))
-2. Vector layers: viewing, with points from CSV files
-3. See it while you change it: histogram to drag, light from several sides, values between two limits, indices, live layers
-4. What changed between two surveys: change map, numbered areas of cut and fill, lining up
-5. Water and sight: fill with water, viewshed, watershed
+1. Vector layers: viewing, with points from CSV files
+2. See it while you change it: histogram to drag, light from several sides, values between two limits, indices, live layers
+3. What changed between two surveys: change map, numbered areas of cut and fill, lining up
+4. Water and sight: fill with water, viewshed, watershed
 
 **Before the next release** (the user, 2026-12-17)
 
@@ -24,17 +23,22 @@ The user's priorities of 2026-12-17: comparing surveys, seeing while changing, w
 
 **Later**
 
-6. Can I trust this surface, and hand it over: surveyed points, reports, cross-sections, how a file was made
-7. From raw surface to clean ground: repairs, smoothing, slope over a distance
-8. Vector layers: editing and analysis
-9. Remote files (cloud-optimized GeoTIFF over HTTP), and a folder of tiles as one layer
-10. The raster features marked "Later"
-11. Background themes
+5. Can I trust this surface, and hand it over: surveyed points, reports, cross-sections, how a file was made
+6. From raw surface to clean ground: repairs, smoothing, slope over a distance
+7. Vector layers: editing and analysis
+8. Remote files (cloud-optimized GeoTIFF over HTTP), and a folder of tiles as one layer
+9. The raster features marked "Later"
+10. Background themes
 
-1 and 3 to 7 come from research into ArcGIS: [docs/arcgis-features.md](docs/arcgis-features.md).
+2 to 6 come from research into ArcGIS: [docs/arcgis-features.md](docs/arcgis-features.md).
+
+**Where to go on** (2026-12-17): nothing is half done. Next is to plan vector viewing with the user, before any of it is built.
 
 **Done**
 
+- Compare two layers (2026-12-17): a line between two layers on the map, the space bar, "Same colours", the command `compare`, "Compare" in the panel
+  "Analyse" and `compare` in Python. Not released yet. Code in `comparing.rs` of `crates/core/src` and of `crates/geotiffy/src/app`, and
+  `crates/geotiffy/src/compare.rs`, tests in the files named `comparing.rs`, plan and results [below](#done-compare-two-layers).
 - Packaging and first release (2026-12-16): version 0.1.0 for Windows and Linux is on
   [GitHub](https://github.com/WinuxNomacs/geotiffy/releases/tag/v0.1.0) and [PyPI](https://pypi.org/project/geotiffy/). Packages are made by
   `crates/xtask/src/package.rs`, `installer` and `.github/workflows`. Design and results [below](#done-packaging-and-first-release).
@@ -163,10 +167,9 @@ Read in the code on 2026-12-17. Two pieces carry the rest, and the order builds 
 
 So comparing surveys is in two phases. Swipe and `compare` need neither piece, and come first. The change map comes after both.
 
-## Next: compare two layers
+## Done: compare two layers
 
-Planned 2026-12-17, and begun the same day with the user's go-ahead. Both parts are built, on the branch `compare-layers`. A review found 17 faults, whose repairs are in the code. Still to do: all tests on Windows
-and Linux, a look at the real window, the merge into `main`.
+Planned 2026-12-17, and begun the same day with the user's go-ahead. Both parts are built.
 
 ### Part 1: swipe and flicker in the window
 
@@ -214,6 +217,8 @@ Three reviewers, and three more that checked their findings. All repaired, each 
 - **The line swallowed** clicks, the wheel and the coordinates beneath it. Now only its grip does, and while something is drawn on the map, only the grip moves the line.
 - **Smaller ones in the window:** "New" left an empty bar, Escape did nothing while the brush was chosen, a level line could hide beneath the tools, the
   legends did not follow "Same colours", the line in a picture was thin on screens with a high resolution, and the panel did not say which file was subtracted.
+- **A second review, of these repairs,** found three more: bands with an offset differed when their values lay exactly the tolerance apart, the map moved when the
+  space bar took the line away in mid-drag, and a level line could still lie beneath the tools on a small map.
 - **Only written down:** whole numbers of 2^53 or more cannot be told apart, so those right beside such a value for no data can count as no data. An infinity
   counts as no data.
 
@@ -223,7 +228,7 @@ Three reviewers, and three more that checked their findings. All repaired, each 
 |---|---|
 | One of the two layers is closed, hidden or replaced while comparing | Comparing ends, and the map is whole again |
 | The line is dragged to the edge, or the window gets smaller | The line stays where it can be reached |
-| Dragging the line near a tool that draws, or the brush | The line wins only on its handle |
+| Dragging the line near a tool that draws, or the brush | The line wins only on its grip |
 | Layers in other coordinate systems, or half see-through | Both sides are clipped at the same place on the screen, and no tile is drawn twice |
 | Space is pressed in a text field | It types a space |
 | Files that do not overlap | `compare` says so, and gives no numbers |
