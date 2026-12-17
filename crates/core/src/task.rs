@@ -261,6 +261,19 @@ pub(crate) fn values_together<'a>(
     bands: &[(&'a Raster, usize)],
     has_zones: bool,
 ) -> Result<Plan<'a>> {
+    side_by_side(bands, has_zones, true)
+}
+
+/// How to read what the values of bands of several files stand for, on the finest pixels that one of the files has.
+pub(crate) fn values_on_finest<'a>(bands: &[(&'a Raster, usize)]) -> Result<Plan<'a>> {
+    side_by_side(bands, false, false)
+}
+
+fn side_by_side<'a>(
+    bands: &[(&'a Raster, usize)],
+    has_zones: bool,
+    keeps_first: bool,
+) -> Result<Plan<'a>> {
     let inputs: Vec<Input> = (bands.iter())
         .map(|&(source, band)| Input { source, band })
         .collect();
@@ -275,7 +288,7 @@ pub(crate) fn values_together<'a>(
         unit: String::new(),
         rule: WorkRule::Same,
     };
-    working.plan(&inputs, sheets, &ConvertOptions::default())
+    working.plan_on(&inputs, sheets, &ConvertOptions::default(), keeps_first)
 }
 
 /// Whether 32 bits are too few for the fractions that come of its values.
@@ -321,6 +334,17 @@ impl Working {
         sheets: Vec<Sheet<'a>>,
         options: &ConvertOptions,
     ) -> Result<Plan<'a>> {
+        self.plan_on(inputs, sheets, options, false)
+    }
+
+    /// With `keeps_first` on the pixels of the first file, and otherwise on the finest ones.
+    fn plan_on<'a>(
+        self,
+        inputs: &[Input<'a>],
+        sheets: Vec<Sheet<'a>>,
+        options: &ConvertOptions,
+        keeps_first: bool,
+    ) -> Result<Plan<'a>> {
         let mut sources: Vec<&Raster> = Vec::new();
         for sheet in &sheets {
             if !sources
@@ -351,12 +375,7 @@ impl Working {
             sheets,
             grid,
             resampling,
-        } = common_grid(
-            sheets,
-            &sources,
-            options,
-            matches!(self.rule, WorkRule::Same),
-        )?;
+        } = common_grid(sheets, &sources, options, keeps_first)?;
         let mut places = vec![grid.whole(); inputs.len()];
         for sheet in &sheets {
             for &slot in &sheet.slots {

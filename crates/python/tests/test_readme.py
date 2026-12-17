@@ -27,6 +27,7 @@ def surface():
 def folder(tmp_path, monkeypatch, surface):
     """What the examples need."""
     geotiffy.write(tmp_path / "surface.tif", surface, units="m", **PLACE)
+    geotiffy.write(tmp_path / "surface-2025.tif", surface - 1, **PLACE)
     geotiffy.write(tmp_path / "ground.tif", np.full_like(surface, 60), **PLACE)
     for name, value in [("nir.tif", 3), ("red.tif", 1)]:
         geotiffy.write(tmp_path / name, np.full((50, 60), value, "uint8"), **PLACE)
@@ -62,7 +63,7 @@ def test_the_examples_in_the_readme_do_what_they_say(folder, capsys, surface):
         "ETRS89 / UTM zone 33N (EPSG:25833) Bounds(west=391000.0, south=5817000.0, east=394000.0, north=5819000.0) m"
     )
     assert float(printed[2]) == pytest.approx(np.nanmean(surface.astype("f8")))
-    assert printed[4].startswith("south 100.0 ")
+    assert printed[4].startswith("south 100.0 ") and printed[5] == "False"
     results = ["both.tif", "difference.tif", "height.tif", "lines.geojson", "site.geotiffy", "site.png", "slope.tif"]
     results += ["small.tif", "surface.old.tif", "surface.png"]
     assert names(folder) == sorted([*before, *results])

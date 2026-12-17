@@ -135,7 +135,9 @@ mod _engine {
         build_overviews, calculate, colours, contours, convert, join, reclassify, sieve, terrain,
     };
     #[pymodule_export]
-    use super::measuring::{count_values, histogram, profile, stats, validate, volumes, zones};
+    use super::measuring::{
+        compare, count_values, histogram, profile, stats, validate, volumes, zones,
+    };
     #[pymodule_export]
     use super::projects::{
         basemap, basemaps, draw_project, load_project, save_project, save_project_picture,

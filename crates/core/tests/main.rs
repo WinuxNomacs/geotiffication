@@ -4,6 +4,7 @@
 mod basemaps;
 mod charts;
 mod classes;
+mod comparing;
 mod computing;
 mod contours;
 mod converting;

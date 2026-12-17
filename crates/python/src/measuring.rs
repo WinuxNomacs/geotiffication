@@ -355,6 +355,83 @@ fn rim(name: &str) -> PyResult<Rim> {
 }
 
 #[derive(IntoPyObject)]
+pub struct Difference {
+    difference: f64,
+    column: usize,
+    row: usize,
+    x: Option<f64>,
+    y: Option<f64>,
+}
+
+#[derive(IntoPyObject)]
+pub struct ComparedBand {
+    same: bool,
+    pixels: u64,
+    different: u64,
+    only_first: u64,
+    only_second: u64,
+    mean: Option<f64>,
+    root_mean_square: Option<f64>,
+    largest: Option<Difference>,
+}
+
+#[derive(IntoPyObject)]
+pub struct Comparison {
+    same: bool,
+    same_size: bool,
+    same_place: bool,
+    same_crs: bool,
+    same_number_of_bands: bool,
+    obstacle: Option<String>,
+    resampled: bool,
+    bands: Vec<ComparedBand>,
+}
+
+#[pyfunction]
+pub fn compare(
+    py: Python,
+    raster: &Raster,
+    other: Named,
+    tolerance: f64,
+    progress: Progress,
+) -> PyResult<Comparison> {
+    let other = other.source(py)?;
+    raster.open.with(py, |open| {
+        let other = other.open().map_err(failed)?;
+        let found = job::run(progress, |on_progress| {
+            open.raster.compare(&other, tolerance, on_progress)
+        })?;
+        let same = found.is_same();
+        let bands = found.bands.into_iter().map(|band| ComparedBand {
+            same: band.is_same(),
+            pixels: band.pixels,
+            different: band.different,
+            only_first: band.only_first,
+            only_second: band.only_second,
+            mean: band.differences.as_ref().map(|it| it.mean),
+            root_mean_square: band.differences.as_ref().map(|it| it.root_mean_square),
+            largest: (band.differences.and_then(|it| it.largest)).map(|it| Difference {
+                difference: it.difference,
+                column: it.column,
+                row: it.row,
+                x: it.place.map(|place| place.0),
+                y: it.place.map(|place| place.1),
+            }),
+        });
+        Ok(Comparison {
+            same,
+            same_size: found.same_size,
+            same_place: found.same_place,
+            same_crs: found.same_crs,
+            same_number_of_bands: found.same_number_of_bands,
+            obstacle: found.obstacle,
+            resampled: found.is_resampled,
+            bands: bands.collect(),
+        })
+    })?
+}
+
+#[derive(IntoPyObject)]
 pub struct Damage {
     band: Option<usize>,
     overview: usize,

@@ -275,3 +275,44 @@ fn layers_in_several_colours_keep_them() {
     wait(&mut window, "the values", is_quiet);
     assert!(window.query_by_label_contains(" minus ").is_none());
 }
+
+#[test]
+fn the_panel_says_whether_two_layers_hold_the_same() {
+    let folder = tempfile::tempdir().unwrap();
+    let files = [("old.tif", 0), ("new.tif", 3)].map(|(name, change)| {
+        let path = folder.path().join(name);
+        let size = (40, 30, 1);
+        test_files::write_bytes(&path, size, (500_000.0, 4_983_000.0), 10.0, |x, y, _| {
+            100 + if (x, y) == (7, 4) { change } else { 0 }
+        });
+        path
+    });
+    let mut window = open(&[&files[0], &files[1]]);
+    click(&mut window, "More for old");
+    click(&mut window, "Analyse");
+    choose(&mut window, "Tool:", "Compare");
+    click(&mut window, "Compare them");
+    wait(&mut window, "the comparison", is_quiet);
+    window.get_by_label("Comparison of old and new");
+    for text in ["They differ.", "1 (0.08 %)", "3", "500075, 4982955"] {
+        window.get_by_label(text);
+    }
+    let table = match app(&mut window).analysing.summing.table() {
+        Some(Action::SaveTable { table, .. }) => table.csv(),
+        _ => panic!("there is nothing to save"),
+    };
+    assert!(table.contains("\n1,1200,1,0,0,0.0025,"), "{table}");
+
+    write_in(&mut window, "Tolerance:", "much");
+    window.get_by_label("The tolerance is a number, 0 or more");
+    write_in(&mut window, "Tolerance:", "3");
+    click(&mut window, "Compare them");
+    wait(&mut window, "the comparison", is_quiet);
+    window.get_by_label("They are the same.");
+    // The numbers are about a layer that is gone.
+    click(&mut window, "More for new");
+    click(&mut window, "Remove from the map");
+    window.run_steps(2);
+    assert!(window.query_by_label("They are the same.").is_none());
+    window.get_by_label("There is no other layer");
+}

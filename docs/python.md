@@ -135,6 +135,10 @@ print(surface.volume(against="ground.tif").net)
 for field in surface.zones("fields.geojson", name="field"):
     print(field.name, field.mean, field.area)
 
+found = surface.compare("surface-2025.tif", 0.02)                   # heights within 2 cm are the same
+if not found.same and found.bands:
+    print(found.bands[0].different, found.bands[0].largest)
+
 along = surface.profile([(391000, 5818000), (394000, 5818500)])     # along.distances and along.values
 ```
 
@@ -146,6 +150,7 @@ along = surface.profile([(391000, 5818000), (394000, 5818500)])     # along.dist
 | `raster.profile` | The values along a line |
 | `raster.zones` | The same as `stats`, and more, for each polygon or each class of another raster |
 | `raster.volume`, `raster.volumes` | What lies above and below a base, for one outline or for each polygon of a file |
+| `raster.compare` | Whether another file holds the same, and by how much the values differ. Ask for its `same` |
 | `raster.validate` | The damaged blocks of a file |
 
 Areas and volumes are in square and cubic metres on the ground, also when the file is in degrees. `in_metres` is `False` in a

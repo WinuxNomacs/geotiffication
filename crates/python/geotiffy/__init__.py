@@ -25,16 +25,31 @@ from ._looks import Basemap, IncompletePicture, RoughPicture, basemaps
 from ._options import Changes, Place
 from ._projects import Layer, Project, open_project
 from ._raster import Band, Pixel, Raster, open
-from ._results import Check, Contours, Damage, Histogram, Profile, Stats, ValueCounts, Volume, Zone
+from ._results import (
+    BandComparison,
+    Check,
+    Comparison,
+    Contours,
+    Damage,
+    Histogram,
+    LargestDifference,
+    Profile,
+    Stats,
+    ValueCounts,
+    Volume,
+    Zone,
+)
 from ._tools import calculate, merge, stack
 from ._writing import NewRaster, create, write
 
 __all__ = [
     "Band",
+    "BandComparison",
     "Basemap",
     "Bounds",
     "Changes",
     "Check",
+    "Comparison",
     "Contours",
     "Crs",
     "Damage",
@@ -44,6 +59,7 @@ __all__ = [
     "Histogram",
     "IncompletePicture",
     "InexactConversion",
+    "LargestDifference",
     "Layer",
     "LossySave",
     "NewRaster",

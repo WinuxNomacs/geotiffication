@@ -2033,3 +2033,78 @@ fn every_rust_library_in_the_program_has_a_notice_for_its_version() {
         "run `cargo xtask notices`: {missing:?} are missing"
     );
 }
+
+#[test]
+fn compared_files_that_differ_have_an_exit_code_of_their_own() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = |name: &str| folder.path().join(name).to_str().unwrap().to_owned();
+    let run = |arguments: &[&str]| {
+        let output = geotiffy().arg("compare").args(arguments).output().unwrap();
+        let errors = String::from_utf8_lossy(&output.stderr).into_owned();
+        (output.status.code(), stdout(&output), errors)
+    };
+    let transform = [500_000.0, 10.0, 0.0, 4_983_000.0, 0.0, -10.0];
+    let write = |name: &str, values: &[f32]| {
+        let path = at(name);
+        test_files::write_numbers(Path::new(&path), (2, 2), values);
+        test_files::lie_at(Path::new(&path), 32631, &transform);
+        path
+    };
+    let old = write("old.tif", &[1.0, 2.0, 3.0, f32::NAN]);
+    let new = write("new.tif", &[1.0, 2.0, 2.5, f32::NAN]);
+
+    let (code, text, errors) = run(&[&old, &old]);
+    assert_eq!((code, errors.as_str()), (Some(0), ""));
+    assert!(text.starts_with("The files are the same\n"), "{text}");
+    let (code, text, errors) = run(&[&old, &new]);
+    assert_eq!((code, errors.as_str()), (Some(3), ""));
+    for expected in [
+        "The files differ\n",
+        "Size                  2 x 2 pixels\n",
+        "Place                 from 500000, 4983000 in pixels of 10 x 10\n",
+        "Coordinate system     WGS 84 / UTM zone 31N (EPSG:32631)\n",
+        "  Pixels in both      3\n",
+        "  Different           1 (33.33%)\n",
+        "  Largest difference  -0.5 at 500005, 4982985 (column 0, row 1)\n",
+    ] {
+        assert!(text.contains(expected), "no {expected:?} in\n{text}");
+    }
+    let (code, text, _) = run(&[&old, &new, "--tolerance", "0.5"]);
+    assert_eq!(code, Some(0));
+    assert!(
+        text.starts_with("The files are the same within 0.5\n"),
+        "{text}"
+    );
+
+    let (code, text, _) = run(&[&old, &new, "--json"]);
+    assert_eq!(code, Some(3));
+    let found: Value = serde_json::from_str(&text).unwrap();
+    let largest =
+        json!({ "difference": -0.5, "column": 0, "row": 1, "x": 500_005.0, "y": 4_982_985.0 });
+    assert_eq!(found["bands"][0]["largest"], largest);
+    let band = &found["bands"][0];
+    let counts = ["pixels", "different", "only_first", "only_second"].map(|name| &band[name]);
+    assert_eq!(counts, [&json!(3), &json!(1), &json!(0), &json!(0)]);
+    for (name, expected) in [
+        ("same", false),
+        ("same_size", true),
+        ("same_place", true),
+        ("same_crs", true),
+        ("same_number_of_bands", true),
+        ("resampled", false),
+    ] {
+        assert_eq!(found[name], expected, "{name}");
+    }
+    assert_eq!(
+        (&found["obstacle"], &found["tolerance"]),
+        (&Value::Null, &json!(0.0))
+    );
+
+    // A failure is not a difference.
+    let (code, _, errors) = run(&[&old, &at("missing.tif")]);
+    assert_eq!(code, Some(1));
+    assert!(errors.contains("missing.tif"), "{errors}");
+    for wrong in ["-1", "much", "NaN"] {
+        assert_eq!(run(&[&old, &new, "--tolerance", wrong]).0, Some(2));
+    }
+}
