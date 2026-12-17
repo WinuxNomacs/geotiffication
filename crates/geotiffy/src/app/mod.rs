@@ -1705,6 +1705,7 @@ impl eframe::App for App {
 impl Drop for App {
     fn drop(&mut self) {
         self.close();
+        jobs::Running::wait_for_all(Duration::from_secs(2));
     }
 }
 
