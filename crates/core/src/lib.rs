@@ -24,6 +24,7 @@ mod finish;
 mod formula;
 mod gaps;
 mod identify;
+mod ink;
 mod job;
 mod licences;
 mod lines;
