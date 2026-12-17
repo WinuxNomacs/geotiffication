@@ -2257,6 +2257,19 @@ release. Geotiffy has never been built or run on macOS. As in every phase: plan 
 Nothing else has to come along: the tests make their own data. Not in the repository are the large samples of the user's Windows computer (`ignored/`, `data/`), requests in
 `new.md`, and Claude's memory, whose rules for this repository are now in `CLAUDE.md`.
 
+**First results on the Mac** (2026-12-17, Apple silicon, macOS 26.7.3, Rust 1.100.1, CMake 4.5.1, cargo-nextest 0.9.152)
+
+- The tools are in. GDAL and PROJ build with CMake 4. `cargo fmt --check` and `cargo deny check` pass.
+- **`geotiffy-python` does not link** in `cargo build --workspace`: Python's symbols are left unresolved, which macOS refuses unless an extension
+  module is linked with `-undefined dynamic_lookup`. All the other crates build.
+- **Tests, without `geotiffy-python`: 734 of 746 pass.** Nine crash with SIGSEGV, and two tests of the command line fail because the program dies
+  without an exit code, probably of the same crash. All of them convert to another coordinate system or other pixels (warping):
+  `comparing`, `computing` (2), `contours`, `exporting::new_grids_are_those_of_gdal`, `joining` (2), `terrain`, `volumes`, and in
+  `command_line.rs` `compared_files_that_differ_have_an_exit_code_of_their_own` and `terrain_colours_and_contours_make_what_they_say`.
+- `exporting::jpeg_changes_colours_a_little_and_rounding_no_more_than_allowed` fails with 2.4 where 258.4 was expected: 256 apart, as if a value
+  out of the range of a byte were clamped on ARM and wrapped on Intel.
+- Not run yet: the Python tests, clippy, the window.
+
 **Written for macOS, and never tried**
 
 - GDAL's C++ runtime is linked in `crates/gdal-src/build.rs`. `.cargo/config.toml` builds for macOS 11 and later, which GDAL may not allow.
