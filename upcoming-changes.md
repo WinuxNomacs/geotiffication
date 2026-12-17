@@ -2285,6 +2285,7 @@ Nothing else has to come along: the tests make their own data. Not in the reposi
    before the check (`Plan::copy` in `convert.rs`), so either a later step rewrites the block, or the check misses it. To find out: build the commit
    before the repair (`457145e`) in a worktree and convert `crates/core/tests/data/aukerman/dsm.tif` with `--compression lerc --tolerance 0.01`;
    rows 0 to 7, columns 120 to 127 come back 256 too low. It matters on every system: the check is what makes a bad result an error.
+   **Confirmed 2026-12-17:** built so, `convert` ends with exit 0 and the file has the wrong block. Why the check misses it is still to find.
 6. Next: the Python tests (they crashed before 2 and 3), then the window, with a macOS part for the skill `check-window`, then the likely faults below.
 
 **Written for macOS, and never tried**
