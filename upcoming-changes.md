@@ -2286,7 +2286,10 @@ Nothing else has to come along: the tests make their own data. Not in the reposi
    before the repair (`457145e`) in a worktree and convert `crates/core/tests/data/aukerman/dsm.tif` with `--compression lerc --tolerance 0.01`;
    rows 0 to 7, columns 120 to 127 come back 256 too low. It matters on every system: the check is what makes a bad result an error.
    **Confirmed 2026-12-17:** built so, `convert` ends with exit 0 and the file has the wrong block. Why the check misses it is still to find.
-6. Next: the Python tests (they crashed before 2 and 3), then the window, with a macOS part for the skill `check-window`, then the likely faults below.
+6. Python tests (2026-12-17): 155 pass, 1 skipped, 1 fails: `test_forked.py::test_a_fork_downloads_tiles_after_its_parent_did`, whose forked
+   children end with signal 5 (SIGTRAP). Probably macOS refusing system frameworks (likely its TLS) in a child forked from a process with threads;
+   Python uses "spawn" on macOS for that reason. Not checked yet: what the child calls when it dies, and whether to fix it or leave the test to Linux.
+7. Next: the window, with a macOS part for the skill `check-window`, then the likely faults below.
 
 **Written for macOS, and never tried**
 
