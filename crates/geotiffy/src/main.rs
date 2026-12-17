@@ -1,4 +1,5 @@
 mod app;
+mod compare;
 mod compute;
 mod console;
 mod convert;
@@ -52,6 +53,8 @@ enum Command {
     Zones(zones::Zoning),
     /// Measure how much lies above and below a base, as for stockpiles and pits
     Volume(zones::Measuring),
+    /// Say whether two files hold the same, and by how much their values differ
+    Compare(compare::Arguments),
     /// Read a whole file and say which parts are damaged
     Validate {
         file: PathBuf,
@@ -96,8 +99,8 @@ enum Command {
     Licences,
 }
 
-/// Exit codes: 0 for success, 1 when the work failed, 2 (from clap) when the command line is wrong, 130 when
-/// Ctrl+C stopped it.
+/// Exit codes: 0 for success, 1 when the work failed, 2 (from clap) when the command line is wrong, 3 when compared files
+/// differ, 130 when Ctrl+C stopped it.
 fn main() -> ExitCode {
     let arguments = Arguments::parse();
     open_files::allow_many();
@@ -107,6 +110,7 @@ fn main() -> ExitCode {
         Some(Command::Profile(arguments)) => profile::run(&arguments),
         Some(Command::Zones(arguments)) => zones::zones(&arguments),
         Some(Command::Volume(arguments)) => zones::volume(&arguments),
+        Some(Command::Compare(arguments)) => compare::run(&arguments),
         Some(Command::Validate { file, json }) => validate::run(&file, json),
         Some(Command::Convert(arguments)) => convert::run(&arguments),
         Some(Command::Edit(arguments)) => edit::run(&arguments),
@@ -132,6 +136,10 @@ fn main() -> ExitCode {
     };
     match outcome {
         Ok(()) => ExitCode::SUCCESS,
+        // What was printed says it already.
+        Err(error) if error.is::<compare::FilesDiffer>() => {
+            ExitCode::from(compare::FilesDiffer::EXIT_CODE)
+        }
         Err(error)
             if error
                 .downcast_ref::<geotiffy_core::Error>()

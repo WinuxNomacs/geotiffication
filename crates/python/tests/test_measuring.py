@@ -260,3 +260,39 @@ def test_numbers_come_while_threads_share_the_raster(hills, heights):
         pairs = [(one, other), (other, one)] * 10
         work = [threads.submit(lambda a, b: a.volume(against=b).net, *pair) for pair in pairs]
         assert [it.result(timeout=60) for it in work] == [0] * 20
+
+
+def test_files_are_compared_by_their_values(tmp_path):
+    old = np.full((4, 5), 10, "float32")
+    old[0, 0] = np.nan
+    new = old.copy()
+    new[2, 3], new[1, 1], new[0, 1] = 12, 10.01, np.nan
+    place = {"crs": 32631, "bounds": (WEST, NORTH - 4, WEST + 5, NORTH), "nodata": np.nan}
+    geotiffy.write(tmp_path / "old.tif", old, **place)
+    geotiffy.write(tmp_path / "new.tif", new, **place)
+    raster = geotiffy.open(tmp_path / "old.tif")
+
+    found = raster.compare(tmp_path / "new.tif", 0.02)
+    assert (found.same, found.same_size, found.same_place, found.same_crs, found.same_number_of_bands) == (
+        (False,) + (True,) * 4
+    )
+    assert found.obstacle is None and not found.resampled
+    [band] = found.bands
+    assert (band.pixels, band.different, band.only_first, band.only_second, band.same) == (18, 1, 1, 0, False)
+    less = (new.astype("float64") - old)[~np.isnan(new)]
+    assert band.mean == pytest.approx(less.mean()) and band.root_mean_square == pytest.approx(np.sqrt((less**2).mean()))
+    assert band.largest == geotiffy.LargestDifference(2, 3, 2, WEST + 3.5, NORTH - 2.5)
+    with pytest.raises(TypeError, match="same"):
+        bool(found)
+
+    itself = raster.compare(raster)
+    assert itself.same and itself.bands[0].largest is None
+    with raster.edit() as edit:
+        edit.set(11, pixel=(0, 0))
+        assert raster.compare(edit.view()).bands[0].only_second == 1
+        edit.undo()
+    geotiffy.write(tmp_path / "far.tif", old, **{**place, "bounds": (WEST + 100, NORTH, WEST + 105, NORTH + 4)})
+    apart = raster.compare(tmp_path / "far.tif")
+    assert not apart.same and apart.bands == [] and "overlap" in apart.obstacle
+    with pytest.raises(geotiffy.Error, match="tolerance"):
+        raster.compare(raster, -1)

@@ -7,6 +7,7 @@ geotiffy map.geotiffy                    opens a project in the window
 geotiffy info map.tif [--json]
 geotiffy stats map.tif [--histogram STEPS] [--values] [--json]
 geotiffy profile map.tif --line X,Y,X,Y... [--line-crs EPSG] [--band N] [--json | --csv]
+geotiffy compare old.tif new.tif [--tolerance DIFFERENCE] [--json]
 geotiffy validate map.tif [--json]
 geotiffy convert map.tif new.tif [--area ...] [--crs ...] [--numbers ...] [--compression ...] [--overwrite]
 geotiffy edit map.tif new.tif | --in-place [--keep-old] [--value ... | --no-data | --fill | --add ... | --multiply ... | --smooth ...] [--polygons ...] [--nodata ...] ...
@@ -33,6 +34,7 @@ Results go to stdout. Errors and progress go to stderr, and progress only appear
 | 0 | Done |
 | 1 | It failed, or `validate` found damage. One line on stderr says why |
 | 2 | The command line is wrong |
+| 3 | `compare` found that the files differ |
 | 130 | Stopped with Ctrl+C |
 
 In JSON, the values `NaN`, `Infinity` and `-Infinity` are written as text, since JSON has no such numbers. What is not
@@ -145,6 +147,42 @@ is, and areas are in square units of the file.
 centimetres, millimetres and kilometres, and inches, feet, yards, fathoms and miles, also those of the US survey, in short or in
 full. Any other unit is an error, here and in `terrain`, since a guess could be wrong without anyone noticing: `edit --unit`
 changes what the file names.
+
+## compare
+
+Whether two files hold the same, and by how much their values differ. The exit code is 0 when they are the same, 3 when they differ, and
+1 when they could not be compared, as for a damaged file.
+
+```
+geotiffy compare old.tif new.tif --tolerance 0.02
+```
+
+**The same** are files with the same size, place, coordinate system and number of bands, when every pixel has data in both or in neither, and
+no two values lie further apart than `--tolerance`, which is 0 unless given. Compression, metadata, names, units, the kind of number and the
+value for no data do not count. The last three are printed where they differ.
+
+- Values are those that the bands stand for, with their scale and offset. Differences are the second file less the first.
+- The same place means that no corner lies more than a hundredth of a pixel away.
+- An infinity counts as no data, as in `stats`.
+- With a tolerance, the rounding of the files is forgiven too, by at most a tenth of the tolerance: 100.02 less 100 is a little more than 0.02
+  in a file with 32 bits.
+- Whole numbers of 2^53 or more cannot be told apart, and are an error. Where such a number stands for no data, those right beside it can
+  count as no data too.
+- Files on other grids always differ. Their values are still compared where both lie, on the finer pixels of the two, as `calculate`
+  does it. `resampled` is then `true`, unless the pixels lie on each other.
+- Files that do not overlap, or of which only one says where it lies, give no values. `obstacle` says why.
+
+In JSON, `same` is the answer, and `same_size`, `same_place`, `same_crs` and `same_number_of_bands` are parts of it. `bands` holds for each band that
+both files have:
+
+| Field | Meaning |
+|---|---|
+| `same` | Whether this band is the same |
+| `pixels` | Those with data in both files |
+| `different` | Those of them whose values lie further apart than the tolerance |
+| `only_first`, `only_second` | Those with data in one of the files alone |
+| `mean`, `root_mean_square` | Of all differences, also of those within the tolerance. `null` when no pixel has data in both |
+| `largest` | The difference furthest from zero: `difference`, the `column` and `row` in the first file, counted from 0, and `x` and `y`, the middle of the pixel that was compared, in the coordinates of the first file. It is a smaller pixel when the second file is finer. `null` when there is no difference at all |
 
 ## validate
 

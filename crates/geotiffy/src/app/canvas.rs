@@ -43,8 +43,11 @@ impl App {
                 unit: position.pixel_size,
             });
         }
+        // Also when the last layer has gone, and the view with it.
+        self.check_comparing();
         if let Some(mut view) = self.view {
-            self.follow_input(ui, &map, window, &mut view);
+            let is_held = self.hold_line(ui, &map, window);
+            self.follow_input(ui, &map, window, &mut view, is_held);
             self.view = Some(view);
             let now = context.input(|input| input.time);
             if let Some(left) = self.history.follow(view, now) {
@@ -53,6 +56,7 @@ impl App {
             let painter = ui.painter().with_clip_rect(window);
             self.draw_layers(&painter, window, view);
             self.use_tools(ui, &map, window, view);
+            self.use_comparing(ui, window);
         } else {
             self.reader.want(Vec::new());
             self.basemaps.want(&[], &context);
@@ -116,6 +120,9 @@ impl App {
             }
         } else if let Some(brush) = self.brush() {
             self.paint(ui, map, window, view, &brush);
+            if !map.dragged() {
+                self.use_escape(context, has_keys);
+            }
         } else if let Some(measuring) = &mut self.measuring {
             if map.hovered() {
                 context.set_cursor_icon(egui::CursorIcon::Crosshair);
@@ -127,8 +134,8 @@ impl App {
             && let Some(pointer) = map.interact_pointer_pos()
         {
             self.identify(view.to_map(window, pointer), view, context);
-        } else if has_keys && context.input(|input| input.key_pressed(Key::Escape)) {
-            self.identified = None;
+        } else {
+            self.use_escape(context, has_keys);
         }
         if let Some(identified) = &self.identified {
             identified.draw(&painter, window, view);
@@ -172,6 +179,16 @@ impl App {
         }
     }
 
+    /// Takes away the clicked values first, and then the line between two layers.
+    fn use_escape(&mut self, context: &egui::Context, has_keys: bool) {
+        if has_keys
+            && context.input(|input| input.key_pressed(Key::Escape))
+            && self.identified.take().is_none()
+        {
+            self.end_comparing();
+        }
+    }
+
     /// Draws the layers from the bottom up, and asks for what is missing of them.
     fn draw_layers(&mut self, painter: &egui::Painter, window: Rect, view: View) {
         let crs = self.shown_crs().cloned();
@@ -195,6 +212,7 @@ impl App {
                     opacity,
                     version: shown.version,
                     under: std::mem::take(&mut under),
+                    part: (self.comparing.as_ref()).and_then(|it| it.part(id, window)),
                 });
             }
         }
@@ -208,7 +226,31 @@ impl App {
         self.basemaps.want(&basemaps, painter.ctx());
     }
 
-    fn follow_input(&self, ui: &Ui, map: &egui::Response, window: Rect, view: &mut View) {
+    /// Whether clicks or drags on the map draw on it now.
+    pub(super) fn is_drawing_on_map(&self) -> bool {
+        let drawings = [
+            (EXPORT, &self.exporting.making.drawing),
+            (ANALYSE, &self.analysing.computing.making.drawing),
+            (EDIT, &self.editing.drawing),
+        ];
+        self.measuring.is_some()
+            || self.brush().is_some()
+            || self.analysing.is_drawing()
+            || drawings.iter().any(|(panel, drawing)| {
+                let is_going_on = drawing.as_ref().is_some_and(|it| !it.is_finished());
+                self.panels_open[*panel] && is_going_on
+            })
+    }
+
+    /// With `is_held`, dragging moves something on the map, and not the map.
+    fn follow_input(
+        &self,
+        ui: &Ui,
+        map: &egui::Response,
+        window: Rect,
+        view: &mut View,
+        is_held: bool,
+    ) {
         let Some(all) = self.everything() else {
             return;
         };
@@ -229,7 +271,7 @@ impl App {
         let scales = (smallest, largest.max(smallest));
         // The left button paints while the brush is chosen.
         let is_painting = map.dragged_by(egui::PointerButton::Primary) && self.brush().is_some();
-        if map.dragged() && !is_painting {
+        if map.dragged() && !is_painting && !is_held {
             view.drag(map.drag_delta());
         }
         if let Some(pointer) = map.hover_pos() {
@@ -282,7 +324,7 @@ impl App {
     }
 
     fn show_tools(&mut self, context: &egui::Context, window: Rect, frame: Option<&eframe::Frame>) {
-        egui::Area::new(Id::unique("tools"))
+        let tools = egui::Area::new(Id::unique("tools"))
             .fixed_pos(window.min + vec2(8.0, 8.0))
             .constrain(false)
             .show(context, |ui| {
@@ -291,7 +333,13 @@ impl App {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| self.show_buttons(ui, frame))
                 });
+                if self.comparing.is_some() {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| self.show_comparing(ui));
+                }
             });
+        if let Some(comparing) = &mut self.comparing {
+            comparing.covered = tools.response.rect.bottom() - window.top();
+        }
     }
 
     fn show_file_menu(&mut self, ui: &mut Ui, frame: Option<&eframe::Frame>) {

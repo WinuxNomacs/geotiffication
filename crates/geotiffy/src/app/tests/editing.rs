@@ -7,7 +7,7 @@ use crate::app::editing::Step;
 use crate::app::styling::band_name;
 
 /// Opens the panel to change a layer.
-fn edit(window: &mut Window, layer: &str) {
+pub(super) fn edit(window: &mut Window, layer: &str) {
     click(window, &format!("More for {layer}"));
     // The title of the panel says the same.
     window

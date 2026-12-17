@@ -36,7 +36,21 @@ from ._crs import AnyCrs, Crs, definition
 from ._editing import Editing
 from ._looks import Basemap, Style, to_look, to_service, warn_of
 from ._options import Changes, Place, wanted
-from ._results import Check, Contours, Damage, Histogram, Profile, Stats, ValueCounts, Volume, Zone, arrays
+from ._results import (
+    BandComparison,
+    Check,
+    Comparison,
+    Contours,
+    Damage,
+    Histogram,
+    LargestDifference,
+    Profile,
+    Stats,
+    ValueCounts,
+    Volume,
+    Zone,
+    arrays,
+)
 
 Terrain: TypeAlias = Literal["slope", "aspect", "hillshade", "ruggedness", "roughness", "position"]
 Base: TypeAlias = Literal["plane", "lowest", "mean"]
@@ -598,6 +612,24 @@ class Raster:
         place = (to_path(polygons), name)
         found = _engine.volumes(self._engine, self._one(band), compared, place, None, progress)
         return [Volume(**volume) for volume in found]
+
+    def compare(self, other: Raster | Path, tolerance: float = 0.0, *, progress: Progress | None = None) -> Comparison:
+        """Whether another file holds the same, and by how much its values differ from those of this one.
+
+            found = geotiffy.open("old.tif").compare("new.tif", 0.02)
+            if not found.same:
+                print(found.bands[0].largest)
+
+        Files on other grids are compared where they overlap. How the files store their values does not count.
+
+        tolerance: how far values may lie apart and still be the same.
+        """
+        found = _engine.compare(self._engine, to_source(other), float(tolerance), progress)
+        bands = [
+            BandComparison(**{**band, "largest": band["largest"] and LargestDifference(**band["largest"])})
+            for band in found["bands"]
+        ]
+        return Comparison(**{**found, "bands": bands})
 
     def validate(self, *, progress: Progress | None = None) -> Check:
         """Reads every block of the file, its overviews and its mask, and lists the damaged ones.

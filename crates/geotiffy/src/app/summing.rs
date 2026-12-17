@@ -1,4 +1,4 @@
-//! The tools that sum up the values of a layer: counted values, zones and volumes. They read every pixel, so they work on
+//! The tools that sum up the values of a layer: counted values, zones, volumes and comparisons. They read every pixel, so they work on
 //! their own until they are done or stopped. Their numbers are in the panel with the results.
 
 use std::collections::HashMap;
@@ -6,8 +6,8 @@ use std::path::PathBuf;
 
 use eframe::egui::{self, Ui};
 use geotiffy_core::{
-    Base, Colours, Counted, Crs, LayerId, Measure, Outlines, Raster, Rim, Shape, Values, Volume,
-    Volumes, ZoneName, Zoned, Zones,
+    Base, Colours, Comparison, Counted, Crs, LayerId, Measure, Outlines, Raster, Rim, Shape,
+    Values, Volume, Volumes, ZoneName, Zoned, Zones,
 };
 
 use super::files::InUse;
@@ -24,6 +24,7 @@ pub enum Kind {
     Values,
     Zones,
     Volume,
+    Comparison,
 }
 
 impl Kind {
@@ -32,6 +33,7 @@ impl Kind {
             Kind::Values => "Count",
             Kind::Zones => "Sum up",
             Kind::Volume => "Measure",
+            Kind::Comparison => "Compare them",
         }
     }
 
@@ -40,6 +42,7 @@ impl Kind {
             Kind::Values => "Counting the values of",
             Kind::Zones => "Summing up the zones of",
             Kind::Volume => "Measuring the volume of",
+            Kind::Comparison => "Comparing",
         }
     }
 
@@ -49,6 +52,7 @@ impl Kind {
             Kind::Values => "values",
             Kind::Zones => "zones",
             Kind::Volume => "volume",
+            Kind::Comparison => "comparison",
         }
     }
 
@@ -57,6 +61,7 @@ impl Kind {
             Kind::Values => "It cannot be counted",
             Kind::Zones => "The zones cannot be summed up",
             Kind::Volume => "The volume cannot be measured",
+            Kind::Comparison => "They cannot be compared",
         }
     }
 }
@@ -145,6 +150,8 @@ enum Found {
     Values(Counted),
     Zones(Zoned),
     Volumes(Volumes),
+    /// With what its differences are.
+    Comparison(Comparison, String),
 }
 
 /// What the numbers are about.
@@ -172,6 +179,8 @@ pub struct Summing {
     volume: Inside,
     against: Against,
     level: String,
+    /// How far values may lie apart and still be the same.
+    tolerance: String,
     /// The layer with the zones, or the one to compare with.
     other: Pick,
     polygons: Option<Polygons>,
@@ -235,6 +244,7 @@ impl Summing {
             volume: Inside::Outline,
             against: Against::Rim(Rim::Plane),
             level: String::new(),
+            tolerance: String::new(),
             other: Pick::default(),
             polygons: None,
             names: None,
@@ -248,7 +258,7 @@ impl Summing {
     /// Whether what is summed up lies inside a drawn outline.
     pub fn takes_outline(&self, kind: Kind) -> bool {
         match kind {
-            Kind::Values => false,
+            Kind::Values | Kind::Comparison => false,
             Kind::Zones => self.zones == Inside::Outline,
             Kind::Volume => self.volume == Inside::Outline,
         }
@@ -633,6 +643,50 @@ impl Summing {
         self.show_progress(ui, Kind::Volume);
     }
 
+    /// With all bands, so there is none to choose.
+    pub fn show_comparison(&mut self, ui: &mut Ui, first: &Candidate, rasters: &[Candidate]) {
+        note(
+            ui,
+            "Whether two files hold the same, and by how much their values differ.",
+        );
+        let own = Some(first.layer());
+        self.other.choose_layer(ui, "With:", rasters, own);
+        let second = self.other.chosen(rasters, own);
+        let hint = "How far values may lie apart and still be the same, in their unit";
+        field(ui, "Tolerance:", &mut self.tolerance, "0", hint);
+        let tolerance = match self.tolerance.trim() {
+            "" => Some(0.0),
+            text => (text.parse().ok()).filter(|it: &f64| it.is_finite() && *it >= 0.0),
+        };
+        let missing = match (second, tolerance) {
+            (None, _) => Some("There is no other layer"),
+            (_, None) => Some("The tolerance is a number, 0 or more"),
+            _ => None,
+        };
+        if self.start_button(ui, Kind::Comparison, missing)
+            && let (Some(second), Some(tolerance)) = (second, tolerance)
+        {
+            let files = [first, second].map(|it| it.source.clone());
+            let unit = |raster: &Candidate| raster.info.bands.first()?.unit.clone();
+            let about = About {
+                kind: Kind::Comparison,
+                name: format!("{} and {}", first.name, second.name),
+                sources: files.to_vec(),
+                names: None,
+                unit: unit(first).filter(|_| unit(first) == unit(second)),
+                is_drawn: false,
+            };
+            let direction = format!("Differences are {} minus {}.", second.name, first.name);
+            self.start(ui.ctx(), about, move |progress| {
+                let (_in_use, first) = files[0].file.open()?;
+                let (_also_in_use, second) = files[1].file.open()?;
+                let found = first.compare(&second, tolerance, &mut |done| progress.report(done));
+                Ok(unless_stopped(found)?.map(|it| Found::Comparison(it, direction)))
+            });
+        }
+        self.show_progress(ui, Kind::Comparison);
+    }
+
     pub fn has_results(&self) -> bool {
         self.found.is_some()
     }
@@ -646,6 +700,7 @@ impl Summing {
             Kind::Values => about.name.clone(),
             Kind::Zones => format!("Zones of {}", about.name),
             Kind::Volume => format!("Volume of {}", about.name),
+            Kind::Comparison => format!("Comparison of {}", about.name),
         };
         ui.add(egui::Label::new(egui::RichText::new(title).strong()).truncate());
         match found {
@@ -657,6 +712,12 @@ impl Summing {
             }
             Found::Zones(zoned) => show_zoned(ui, zoned, &value_names(about.names, rasters)),
             Found::Volumes(volumes) => show_volumes(ui, volumes, about.unit.as_deref()),
+            Found::Comparison(found, direction) => {
+                show_comparison(ui, found, about.unit.as_deref());
+                if !found.is_same() && !found.bands.is_empty() {
+                    note(ui, direction);
+                }
+            }
         }
         ui.horizontal_wrapped(|ui| {
             let text = format!("Save the {} as CSV", about.kind.numbers());
@@ -676,6 +737,7 @@ impl Summing {
             Found::Values(counted) => counted.table(),
             Found::Zones(zoned) => zoned.table(),
             Found::Volumes(volumes) => volumes.table(),
+            Found::Comparison(found, _) => found.table(),
         };
         Some(Action::SaveTable {
             table: Box::new(table),
@@ -834,6 +896,86 @@ fn show_zoned(ui: &mut Ui, zoned: &Zoned, names: &HashMap<u64, &str>) {
             value(|values| values.highest, number_text),
         ]
     });
+}
+
+fn show_comparison(ui: &mut Ui, found: &Comparison, unit: Option<&str>) {
+    match found.is_same() {
+        true => ui.label("They are the same."),
+        false => ui.label("They differ."),
+    };
+    let unlike = [
+        (found.same_size, "Their sizes differ."),
+        (found.same_place, "They lie in other places."),
+        (found.same_crs, "Their coordinate systems differ."),
+        (found.same_number_of_bands, "Their numbers of bands differ."),
+    ];
+    for (_, text) in unlike.iter().filter(|(is_same, _)| !is_same) {
+        note(ui, text);
+    }
+    if let Some(obstacle) = &found.obstacle {
+        warning(ui, &format!("Their values cannot be compared: {obstacle}"));
+    }
+    if found.is_resampled {
+        note(
+            ui,
+            "Compared where both lie, on the finer pixels of the two.",
+        );
+    }
+    let mean = |value: Option<f64>| value.map_or_else(|| "no data".into(), mean_text);
+    match &found.bands[..] {
+        [] => {}
+        [band] => {
+            let share = band.different as f64 / band.pixels.max(1) as f64 * 100.0;
+            let mut rows = vec![
+                ("Pixels in both", band.pixels.to_string()),
+                ("Different", format!("{} ({share:.2} %)", band.different)),
+                ("Only in the first", band.only_first.to_string()),
+                ("Only in the second", band.only_second.to_string()),
+            ];
+            let differences = band.differences.as_ref();
+            if let Some((differences, largest)) = differences.and_then(|it| Some((it, it.largest?)))
+            {
+                let unit = unit.map(|unit| format!(" {unit}")).unwrap_or_default();
+                let with_unit = |value: f64| format!("{}{unit}", mean_text(value));
+                rows.extend([
+                    ("Mean difference", with_unit(differences.mean)),
+                    ("Root mean square", with_unit(differences.root_mean_square)),
+                    ("Largest difference", with_unit(largest.difference)),
+                    (
+                        "It is at",
+                        match largest.place {
+                            Some((x, y)) => format!("{}, {}", number_text(x), number_text(y)),
+                            None => format!("column {}, row {}", largest.column, largest.row),
+                        },
+                    ),
+                ]);
+            }
+            show_list(ui, &rows);
+        }
+        bands => {
+            let titles = [
+                "Band",
+                "Different",
+                "Only first",
+                "Only second",
+                "Mean",
+                "Largest",
+            ];
+            show_table(ui, &titles, bands.len(), |row| {
+                let band = &bands[row];
+                let differences = band.differences.as_ref();
+                let largest = differences.map(|it| it.largest.map_or(0.0, |it| it.difference));
+                vec![
+                    (row + 1).to_string(),
+                    band.different.to_string(),
+                    band.only_first.to_string(),
+                    band.only_second.to_string(),
+                    mean(differences.map(|it| it.mean)),
+                    mean(largest),
+                ]
+            });
+        }
+    }
 }
 
 fn show_volumes(ui: &mut Ui, found: &Volumes, unit: Option<&str>) {

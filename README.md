@@ -54,6 +54,7 @@ geotiffy elevation.tif                 # shows it in a window
 geotiffy info elevation.tif            # size, bands, coordinate system and position
 geotiffy stats elevation.tif           # lowest, highest and mean value of each band
 geotiffy profile elevation.tif --line 500000,4980000,501000,4981000   # heights along a line
+geotiffy compare old.tif new.tif --tolerance 0.02     # whether two files hold the same, and how far they lie apart
 geotiffy validate elevation.tif        # finds damaged parts
 geotiffy convert elevation.tif cloud.tif --layout cog
 geotiffy convert elevation.tif part.tif --polygons area.geojson --crs 3857
@@ -96,6 +97,8 @@ then goes there. The variable `GEOTIFFY_SETTINGS` can name any other file for th
 - Drag to move, turn the wheel to zoom. The arrow keys, `+`, `-` and Home (show everything) work too.
 - Click to see the values of every layer at that place. "Measure length" and "Measure area" measure on the curved earth, not on
   the flat map. "Save picture" in the menu "File" writes what the map shows to a PNG file.
+- "Compare with" in the "..." menu of a layer puts it beside another one, with a line between them that is dragged across the map. The space bar
+  shows one after the other, "Same colours" gives both one range of values, and a click tells their difference. "Save picture" keeps the line.
 - "Style" in the "..." menu of a layer opens a panel to choose how it looks: three bands in colour, one band in grey or in
   one of 15 colour ramps, or the palette of the file. The values at which the first and the last colour begin come from the
   whole file or from what the map shows, with or without outliers, or are typed in. Below each layer a legend shows what
@@ -116,6 +119,7 @@ then goes there. The variable `GEOTIFFY_SETTINGS` can name any other file for th
   the map. The numbers can be saved as CSV, for spreadsheets.
 - "Zones" sums up the values inside each polygon of a file, or for each class of another layer. "Volume" measures how much lies above
   and below a base, as for stockpiles and pits: a typed height, the ground as it is along a drawn outline, or another layer.
+  "Compare" says whether two layers hold the same, and by how much their values differ.
 - The same panel makes new files: "Calculate" works out a formula over any bands of any layers, such as `"surface@1" - "ground@1"`,
   "Reclassify" gives ranges of values new ones by a table, and "Remove small patches" cleans specks out of classes. Layers do not have
   to match: they are brought onto the same pixels first.
@@ -196,6 +200,7 @@ with geotiffy.open("surface.tif") as surface:
     print(surface.volume(base="plane", outline=heap).above)                # cubic metres
     for field in surface.zones("fields.geojson", name="field"):
         print(field.name, field.mean, field.area)
+    print(surface.compare("surface-2025.tif", 0.02).same)                  # whether all heights lie within 2 cm
 
 geotiffy.calculate("A - B", ["surface.tif", "ground.tif"], "difference.tif")
 geotiffy.merge(["west.tif", "east.tif"], "both.tif")

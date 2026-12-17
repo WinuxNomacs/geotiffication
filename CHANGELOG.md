@@ -5,6 +5,10 @@ What changed in each version of Geotiffy. The numbers follow [Semantic Versionin
 
 ## Unreleased
 
+- Two layers can be compared on the map: "Compare with" in the "..." menu of a layer puts a line between them that can be dragged. The space bar
+  shows one after the other, both can be given the same colours, and a click tells how much their values differ.
+- `geotiffy compare old.tif new.tif` says whether two files hold the same within a tolerance, and by how much their values differ. Its exit code
+  is 3 when they differ. The same is "Compare" in the panel "Analyse", and `raster.compare` in Python.
 - Removing small patches from a raster with rows that are too long for it is refused at once, and no longer after the work has begun.
 
 ## 0.1.0 - 2026-12-16

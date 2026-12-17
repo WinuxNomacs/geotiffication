@@ -25,6 +25,7 @@ enum Tool {
     Count,
     Zones,
     Volume,
+    Compare,
     Calculate,
     Reclassify,
     RemovePatches,
@@ -34,12 +35,13 @@ enum Tool {
 }
 
 impl Tool {
-    const ALL: [Tool; 11] = [
+    const ALL: [Tool; 12] = [
         Tool::Histogram,
         Tool::Profile,
         Tool::Count,
         Tool::Zones,
         Tool::Volume,
+        Tool::Compare,
         Tool::Calculate,
         Tool::Reclassify,
         Tool::RemovePatches,
@@ -50,7 +52,12 @@ impl Tool {
 
     fn makes_file(self) -> bool {
         match self {
-            Tool::Histogram | Tool::Profile | Tool::Count | Tool::Zones | Tool::Volume => false,
+            Tool::Histogram
+            | Tool::Profile
+            | Tool::Count
+            | Tool::Zones
+            | Tool::Volume
+            | Tool::Compare => false,
             Tool::Calculate
             | Tool::Reclassify
             | Tool::RemovePatches
@@ -66,6 +73,7 @@ impl Tool {
             Tool::Count => Some(summing::Kind::Values),
             Tool::Zones => Some(summing::Kind::Zones),
             Tool::Volume => Some(summing::Kind::Volume),
+            Tool::Compare => Some(summing::Kind::Comparison),
             _ => None,
         }
     }
@@ -77,6 +85,7 @@ impl Tool {
             Tool::Count => "Count values",
             Tool::Zones => "Zones",
             Tool::Volume => "Volume",
+            Tool::Compare => "Compare",
             Tool::Calculate => "Calculate",
             Tool::Reclassify => "Reclassify",
             Tool::RemovePatches => "Remove small patches",
@@ -398,6 +407,12 @@ impl Analysing {
                     _ => (self.summing).show_volume(ui, subject, rasters, around.map, actions),
                 }
             }
+            Tool::Compare => {
+                self.pick.choose_layer(ui, "Layer:", rasters, None);
+                if let Some(raster) = self.chosen(rasters) {
+                    self.summing.show_comparison(ui, raster, rasters);
+                }
+            }
             Tool::Calculate => (self.computing).show_formula(ui, rasters, around, actions),
             Tool::Colours => {
                 self.pick.choose_layer(ui, "Layer:", rasters, None);
@@ -536,7 +551,7 @@ impl Analysing {
         self.marked = None;
         if !self.has_chart() {
             ui.weak(match self.tool {
-                Tool::Count | Tool::Zones | Tool::Volume => {
+                Tool::Count | Tool::Zones | Tool::Volume | Tool::Compare => {
                     "The numbers of this tool are in the panel Results."
                 }
                 _ => "The tool in use makes a new file, which becomes a layer.",

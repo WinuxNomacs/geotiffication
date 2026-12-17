@@ -14,6 +14,7 @@ __all__ = [
     "build_overviews",
     "calculate",
     "colours",
+    "compare",
     "contours",
     "convert",
     "count_values",
@@ -212,4 +213,5 @@ def volumes(
     outline: tuple[list[tuple[float, float]], str | None] | None,
     progress: _Progress | None,
 ) -> list[dict[str, Any]]: ...
+def compare(raster: Raster, other: _Source, tolerance: float, progress: _Progress | None) -> dict[str, Any]: ...
 def validate(raster: Raster, progress: _Progress | None) -> tuple[int, int, list[dict[str, Any]]]: ...

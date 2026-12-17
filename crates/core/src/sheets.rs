@@ -454,6 +454,29 @@ impl Grid {
     }
 }
 
+/// Whether the pixels of two rasters of this size lie on each other, all the way to the corners. Two without a position do.
+pub(crate) fn same_pixels(
+    one: Option<[f64; 6]>,
+    other: Option<[f64; 6]>,
+    (width, height): (usize, usize),
+) -> bool {
+    let (Some(one), Some(other)) = (one, other) else {
+        return one.is_none() && other.is_none();
+    };
+    if one == other {
+        return true;
+    }
+    let Some(to_pixels) = Affine(other).inverse() else {
+        return false;
+    };
+    let (right, bottom) = (width as f64, height as f64);
+    let corners = [(0.0, 0.0), (right, 0.0), (0.0, bottom), (right, bottom)];
+    corners.into_iter().all(|corner| {
+        let (column, row) = to_pixels.apply(Affine(one).apply(corner));
+        (column - corner.0).abs() <= ALIGNED && (row - corner.1).abs() <= ALIGNED
+    })
+}
+
 /// The edges of the pixels that hold this stretch.
 fn whole_pixels(from: f64, to: f64) -> (f64, f64) {
     let start = (from + ALIGNED).floor();

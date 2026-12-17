@@ -15,6 +15,7 @@ use super::*;
 
 mod analysing;
 mod basemaps;
+mod comparing;
 mod editing;
 mod exporting;
 mod map;

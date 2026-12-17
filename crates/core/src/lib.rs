@@ -7,6 +7,7 @@ mod areas;
 mod basemap;
 mod classes;
 mod colouring;
+mod comparing;
 mod compute;
 mod contours;
 mod convert;
@@ -68,6 +69,7 @@ mod zones;
 pub use accuracy::{Accuracy, MissingGrid, accuracy};
 pub use basemap::{Basemap, Corner, FINEST_LEVEL, MOST_TILES, Piece, Service, TileNumber, Tiles};
 pub use classes::{Class, Classes, MOST_CLASSES, MOST_VALUES, Split, UniqueValue, UniqueValues};
+pub use comparing::{BandComparison, Comparison, Differences, LargestDifference};
 pub use contours::{Contours, Levels, MOST_LEVELS, preview_contours, write_contours};
 pub use convert::{
     Compression, ConvertOptions, Fit, Layout, Outlook, Resampling, convert, join, preview,

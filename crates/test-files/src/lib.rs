@@ -767,6 +767,19 @@ pub fn hide_left_half(path: &Path, beside: bool) {
     dataset.close().unwrap();
 }
 
+/// Gives the first band a scale and an offset, which turn its values into what they mean.
+pub fn give_meaning(path: &Path, scale: f64, offset: f64) {
+    let options = DatasetOptions {
+        open_flags: GdalOpenFlags::GDAL_OF_UPDATE,
+        ..Default::default()
+    };
+    let dataset = Dataset::open_ex(path, options).unwrap();
+    let mut band = dataset.rasterband(1).unwrap();
+    band.set_scale(scale).unwrap();
+    band.set_offset(offset).unwrap();
+    dataset.close().unwrap();
+}
+
 /// The scale and the offset that a band names, which turn its values into what they mean.
 pub fn meaning(path: &Path, band: usize) -> (f64, f64) {
     let dataset = Dataset::open(path).unwrap();

@@ -3,7 +3,7 @@
 use super::sources::conversion;
 use super::status::number_text;
 use eframe::egui::{self, Color32, Mesh, Rect, RichText, Sense, Shape, Ui, Vec2, vec2};
-use geotiffy_core::{Channel, Classes, Colours, Finish, Ramp, Range, RasterInfo, RasterLayer};
+use geotiffy_core::{Channel, Classes, Colours, Finish, Ramp, Range, RasterInfo, Style};
 
 /// More colours than this are shown only when the user asks for them.
 const MOST_UNASKED: usize = 12;
@@ -11,10 +11,10 @@ const MOST_UNASKED: usize = 12;
 /// More are not listed at all: a palette can have 65,536.
 const MOST_LISTED: usize = 1000;
 
-pub fn show(ui: &mut Ui, raster: &RasterLayer) {
-    let conversion = |band| conversion(&raster.info, band);
-    let finish = &raster.style.finish;
-    match &raster.style.colours {
+pub fn show(ui: &mut Ui, info: &RasterInfo, style: &Style) {
+    let conversion = |band| conversion(info, band);
+    let finish = &style.finish;
+    match &style.colours {
         Colours::Bands(channels) => {
             let [red, green, blue] = channels.each_ref().map(|channel| channel.band);
             let text = format!("Bands {red}, {green} and {blue} as red, green and blue");
@@ -43,7 +43,7 @@ pub fn show(ui: &mut Ui, raster: &RasterLayer) {
             let entries = values.values().iter().map(|value| {
                 let text = match value.name.trim() {
                     "" => match conversion(values.band) {
-                        (1.0, 0.0) => value_name(&raster.info, values.band, value.value()),
+                        (1.0, 0.0) => value_name(info, values.band, value.value()),
                         (scale, offset) => number_text(value.value() * scale + offset),
                     },
                     name => name.to_owned(),
@@ -57,8 +57,7 @@ pub fn show(ui: &mut Ui, raster: &RasterLayer) {
             ui.add(egui::Label::new(RichText::new(text).weak().small()).wrap());
         }
         Colours::Palette { band, found } => {
-            let Some(palette) =
-                (raster.info.bands.get(band - 1)).and_then(|it| it.palette.as_ref())
+            let Some(palette) = (info.bands.get(band - 1)).and_then(|it| it.palette.as_ref())
             else {
                 return;
             };

@@ -70,6 +70,17 @@ After a change to how the window closes, or to the version of eframe or winit, a
 powershell -NoProfile -ExecutionPolicy Bypass -File .claude/skills/check-window/asked-by-installer.ps1 -Out $out -File "$out\hills.tif"
 ```
 
+After a change to comparing two layers:
+
+```powershell
+crates\python\.venv\Scripts\python -I .claude/skills/check-window/make_two.py $out
+powershell -NoProfile -ExecutionPolicy Bypass -File .claude/skills/check-window/compare.ps1 -Out $out -File "$out\two.geotiffy"
+```
+
+Expect the line right of the middle in `compare-dragged.png`, one range for both layers in `compare-same.png`, "new minus old" under "Results" in
+`compare-values.png`, "compare-saved.png exists: True", "They differ." with numbers in `compare-panel.png`, and a whole layer in each of `compare-space-1.png` (old) and `-2.png` (new). When the line has
+not moved, run it again with the real mouse outside the window: Windows then sometimes says that the mouse has left.
+
 ## Linux
 
 Build in the container, copying the program out of the cache volume to `$out`:

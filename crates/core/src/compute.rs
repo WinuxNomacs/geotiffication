@@ -32,7 +32,7 @@ use crate::terrain::Survey;
 use crate::translate::name_of;
 
 /// The most values held in memory at once, for all bands together, unless one block of each band holds more.
-const VALUES_AT_ONCE: usize = 16 * 1024 * 1024;
+pub(crate) const VALUES_AT_ONCE: usize = 16 * 1024 * 1024;
 
 /// The most pixels in a row, where whole rows are held in memory. A small file can say that it has a hundred times as many.
 const WIDEST: usize = 16 * 1024 * 1024;
@@ -768,14 +768,16 @@ impl Computed<'_> {
         }
         if let Some(work) = &self.work {
             let count = around.width * around.height;
-            let bands = self
-                .sheets
-                .iter()
-                .flat_map(|sheet| iter::zip(sheet.bands(), &sheet.slots));
-            for (band, slot) in bands {
-                if ["Int64", "UInt64"].contains(&band.data_type.as_str()) {
-                    let mut values = values[slot * count..][..count].iter();
-                    values.try_for_each(|&value| check_is_exact(value))?;
+            for sheet in &self.sheets {
+                for (band, slot) in iter::zip(sheet.bands(), &sheet.slots) {
+                    if ["Int64", "UInt64"].contains(&band.data_type.as_str()) {
+                        let mut values = values[slot * count..][..count].iter();
+                        let outcome = values.try_for_each(|&value| check_is_exact(value));
+                        outcome.map_err(|error| match self.sheets.len() {
+                            1 => error,
+                            _ => error.context(sheet.source.info().path.display()),
+                        })?;
+                    }
                 }
             }
             work.run(values, worked, around, inner);

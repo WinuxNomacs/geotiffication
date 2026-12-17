@@ -11,11 +11,10 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 The user's priorities of 2026-12-17: comparing surveys, seeing while changing, water and sight, and vector viewing, in the order that the design asks for
 ([why this order](#why-this-order)).
 
-1. Compare two layers: swipe, flicker, and the command `compare` ([plan](#next-compare-two-layers))
-2. Vector layers: viewing, with points from CSV files
-3. See it while you change it: histogram to drag, light from several sides, values between two limits, indices, live layers
-4. What changed between two surveys: change map, numbered areas of cut and fill, lining up
-5. Water and sight: fill with water, viewshed, watershed
+1. Vector layers: viewing, with points from CSV files
+2. See it while you change it: histogram to drag, light from several sides, values between two limits, indices, live layers
+3. What changed between two surveys: change map, numbered areas of cut and fill, lining up
+4. Water and sight: fill with water, viewshed, watershed
 
 **Before the next release** (the user, 2026-12-17)
 
@@ -24,17 +23,22 @@ The user's priorities of 2026-12-17: comparing surveys, seeing while changing, w
 
 **Later**
 
-6. Can I trust this surface, and hand it over: surveyed points, reports, cross-sections, how a file was made
-7. From raw surface to clean ground: repairs, smoothing, slope over a distance
-8. Vector layers: editing and analysis
-9. Remote files (cloud-optimized GeoTIFF over HTTP), and a folder of tiles as one layer
-10. The raster features marked "Later"
-11. Background themes
+5. Can I trust this surface, and hand it over: surveyed points, reports, cross-sections, how a file was made
+6. From raw surface to clean ground: repairs, smoothing, slope over a distance
+7. Vector layers: editing and analysis
+8. Remote files (cloud-optimized GeoTIFF over HTTP), and a folder of tiles as one layer
+9. The raster features marked "Later"
+10. Background themes
 
-1 and 3 to 7 come from research into ArcGIS: [docs/arcgis-features.md](docs/arcgis-features.md).
+2 to 6 come from research into ArcGIS: [docs/arcgis-features.md](docs/arcgis-features.md).
+
+**Where to go on** (2026-12-17): nothing is half done. Next is to plan vector viewing with the user, before any of it is built.
 
 **Done**
 
+- Compare two layers (2026-12-17): a line between two layers on the map, the space bar, "Same colours", the command `compare`, "Compare" in the panel
+  "Analyse" and `compare` in Python. Not released yet. Code in `comparing.rs` of `crates/core/src` and of `crates/geotiffy/src/app`, and
+  `crates/geotiffy/src/compare.rs`, tests in the files named `comparing.rs`, plan and results [below](#done-compare-two-layers).
 - Packaging and first release (2026-12-16): version 0.1.0 for Windows and Linux is on
   [GitHub](https://github.com/WinuxNomacs/geotiffy/releases/tag/v0.1.0) and [PyPI](https://pypi.org/project/geotiffy/). Packages are made by
   `crates/xtask/src/package.rs`, `installer` and `.github/workflows`. Design and results [below](#done-packaging-and-first-release).
@@ -163,9 +167,9 @@ Read in the code on 2026-12-17. Two pieces carry the rest, and the order builds 
 
 So comparing surveys is in two phases. Swipe and `compare` need neither piece, and come first. The change map comes after both.
 
-## Next: compare two layers
+## Done: compare two layers
 
-Planned 2026-12-17, not built. Waits for the user's go-ahead.
+Planned 2026-12-17, and begun the same day with the user's go-ahead. Both parts are built.
 
 ### Part 1: swipe and flicker in the window
 
@@ -173,14 +177,18 @@ Planned 2026-12-17, not built. Waits for the user's go-ahead.
 - **The map:** a line to drag, with the name of each layer on its side. The left side shows the map without the right layer, and the right side without the
   left one. All other layers and basemaps stay as they are.
 - **A small bar above the map:** upright or level line, swap sides, "Same colours", close. Escape closes it too.
-- **Flicker:** while the space bar is held, the whole map shows the one layer, and then the other again. Nothing flashes by itself, since fast flashing
-  can harm people.
+- **Flicker:** each press of the space bar shows one layer whole, and then the other. Nothing flashes by itself or while the key is held down, since fast
+  flashing can harm people.
 - **"Same colours":** both sides in the style of the left layer, with one range that covers both, so that a difference in colour is one in value. Only for
   layers that show one band, and only while comparing: the layers keep their styles.
 - **A click** shows the values of both layers, as now, and their difference when both show one band.
 - **"Save picture"** writes the map with its line, since it writes what the map shows.
 - **Not kept in projects:** it would need a new version of the format, which 0.1.0 could not open.
-- **Code:** a clip for each layer in `Tiles::draw` (`tiles.rs`) and for basemaps (`canvas.rs`), and the same in `draw_map` (`map_picture.rs`).
+- **Code:** `comparing.rs` in the app, a part of the window for each layer in `Tiles::draw` (`tiles.rs`), and `Drawn::Part` in `map_picture.rs` of the core.
+  Tests in `crates/geotiffy/src/app/tests/comparing.rs`, beside the code and in `crates/core/tests/map_tools.rs`.
+
+Results: every test was seen failing once. Seen in the real window on Windows with `compare.ps1` of the `check-window` skill, which found two flaws since mended: the
+range had 12 digits, and a difference of 120 between heights stored in 32 bits read 119.999998.
 
 ### Part 2: `compare`
 
@@ -193,13 +201,34 @@ Planned 2026-12-17, not built. Waits for the user's go-ahead.
 - **Also** with `--json`, in Python (`old.compare(new)`), and in the window as "Compare" in the panel "Analyse".
 - **Code:** one pass in blocks over `sheets.rs`, which already brings files onto one grid.
 
+Code as built: `crates/core/src/comparing.rs`, `crates/geotiffy/src/compare.rs`, "Compare" in `analysing.rs` and `summing.rs` of the app, and `compare` in
+`crates/python`. Tests in `crates/core/tests/comparing.rs`, `crates/geotiffy/tests/command_line.rs`, `crates/geotiffy/src/app/tests/comparing.rs` and
+`crates/python/tests/test_measuring.py`.
+
+### What the review of both parts found
+
+Three reviewers, and three more that checked their findings. All repaired, each with a test unless it says otherwise:
+
+- **Turned files** whose positions differed only by rounding were resampled, and files that differ were called the same. Now the same place means that no
+  corner lies more than a hundredth of a pixel away.
+- **Rounding** was forgiven far beyond the tolerance for large numbers. Now by at most a tenth of the tolerance.
+- **Many bands with long rows** took any amount of memory. Now a few bands are compared at a time.
+- **Text that read the same** for both files did not say what differs ("turned or mirrored", "with other parameters").
+- **The line swallowed** clicks, the wheel and the coordinates beneath it. Now only its grip does, and while something is drawn on the map, only the grip moves the line.
+- **Smaller ones in the window:** "New" left an empty bar, Escape did nothing while the brush was chosen, a level line could hide beneath the tools, the
+  legends did not follow "Same colours", the line in a picture was thin on screens with a high resolution, and the panel did not say which file was subtracted.
+- **A second review, of these repairs,** found three more: bands with an offset differed when their values lay exactly the tolerance apart, the map moved when the
+  space bar took the line away in mid-drag, and a level line could still lie beneath the tools on a small map.
+- **Only written down:** whole numbers of 2^53 or more cannot be told apart, so those right beside such a value for no data can count as no data. An infinity
+  counts as no data.
+
 ### What can go wrong (each gets a test)
 
 | What | What happens |
 |---|---|
 | One of the two layers is closed, hidden or replaced while comparing | Comparing ends, and the map is whole again |
 | The line is dragged to the edge, or the window gets smaller | The line stays where it can be reached |
-| Dragging the line near a tool that draws, or the brush | The line wins only on its handle |
+| Dragging the line near a tool that draws, or the brush | The line wins only on its grip |
 | Layers in other coordinate systems, or half see-through | Both sides are clipped at the same place on the screen, and no tile is drawn twice |
 | Space is pressed in a text field | It types a space |
 | Files that do not overlap | `compare` says so, and gives no numbers |
