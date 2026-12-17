@@ -49,6 +49,7 @@ After a change to the app, use the `check-window` skill: the tests draw without 
 - `crates/core`: the engine. No GDAL types in its public API. Long work reports through `job.rs`, every file is
   written through `new_file.rs`, and `web.rs` is the only place that uses the network.
 - `crates/geotiffy`: the program: command line (`main.rs` and a file for each command) and window (`app/`).
+- `crates/core/tests`: one program for all files (`main.rs` names them), since each program has GDAL in it and takes seconds to link and start.
 - `docs/command-line.md`: the commands. Scripts depend on its JSON names and exit codes, so change them with care.
 - `docs/python.md`: the guide to the Python package. A test runs its examples, and those of the README and of `crates/python/README.md`,
   which is the page of the package on PyPI.

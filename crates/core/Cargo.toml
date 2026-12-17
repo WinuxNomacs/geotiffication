@@ -7,6 +7,12 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
+# One program for all tests in `tests`, see `tests/main.rs`.
+autotests = false
+
+[[test]]
+name = "engine"
+path = "tests/main.rs"
 
 [dependencies]
 flate2.workspace = true
