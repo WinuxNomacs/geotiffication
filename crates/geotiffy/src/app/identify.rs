@@ -1,7 +1,9 @@
 //! The values of the layers at a place on the map.
 
 use eframe::egui::{self, Color32, Painter, Rect, Stroke, Ui};
-use geotiffy_core::{BandValue, Crs, LayerData, LayerId, Map, Pixel, PlacedRaster, convert_points};
+use geotiffy_core::{
+    BandValue, Crs, LayerData, LayerId, Map, Number, Pixel, PlacedRaster, convert_points,
+};
 
 use super::files::LayerFile;
 use super::jobs::Job;
@@ -100,7 +102,35 @@ impl Identified {
         Some(self)
     }
 
-    pub fn show(&self, ui: &mut Ui, map: &Map) {
+    /// How much more the second layer has than the first one, when both show one band.
+    fn difference(&self, map: &Map, layers: [LayerId; 2]) -> Option<String> {
+        let found = layers.map(|id| {
+            let (_, answer) = self.answers.iter().find(|(layer, _)| *layer == id)?;
+            let pixel = answer.as_ref().ok()?.as_ref()?;
+            let layer = map.layer(id)?;
+            let LayerData::Raster(raster) = &layer.data else {
+                return None;
+            };
+            let [band] = raster.style.bands()[..] else {
+                return None;
+            };
+            let value = pixel.bands.get(band - 1)?;
+            let is_short = raster.info.bands.get(band - 1)?.data_type == "Float32";
+            (!pixel.is_hidden).then_some((&layer.name, value, is_short))
+        });
+        let [
+            Some((one, less, is_short)),
+            Some((other, more, is_also_short)),
+        ] = found
+        else {
+            return None;
+        };
+        let difference = difference(less, more, is_short || is_also_short)?;
+        Some(format!("{other} minus {one}: {difference}"))
+    }
+
+    /// `compared` are two layers whose difference is told too.
+    pub fn show(&self, ui: &mut Ui, map: &Map, compared: Option<[LayerId; 2]>) {
         ui.strong(&self.place_text);
         if let Some(place) = self.longitude_latitude {
             ui.label(degrees_text(place));
@@ -129,10 +159,44 @@ impl Identified {
                 Err(problem) => warning(ui, problem),
             }
         }
+        if let Some(difference) = compared.and_then(|layers| self.difference(map, layers)) {
+            ui.separator();
+            ui.add(egui::Label::new(difference).wrap());
+        }
         if !is_any && !self.has_failed {
             ui.weak("No layer here.");
         }
     }
+}
+
+/// The second value less the first one. `None` where that has no meaning. With `is_short`, one of them is stored in 32 bits, which
+/// hold about 8 digits.
+fn difference(one: &BandValue, other: &BandValue, is_short: bool) -> Option<String> {
+    let number = |band: &BandValue| match band.value {
+        _ if band.is_missing => None,
+        Number::Complex(..) => None,
+        Number::Integer(value) => Some(band.converted.unwrap_or(value as f64)),
+        Number::Real(value) => Some(band.converted.unwrap_or(value)),
+    };
+    let (less, more) = (number(one)?, number(other)?);
+    let mut difference = more - less;
+    if !difference.is_finite() {
+        return None;
+    }
+    let largest = less.abs().max(more.abs());
+    if is_short && largest > 0.0 {
+        let decimals = (7.0 - largest.log10().floor()).clamp(0.0, 60.0) as usize;
+        difference = format!("{difference:.decimals$}").parse().ok()?;
+    }
+    if let (Some(one), Some(other)) = (&one.unit, &other.unit)
+        && one != other
+    {
+        return None;
+    }
+    let sign = if difference > 0.0 { "+" } else { "" };
+    let unit = one.unit.as_ref().or(other.unit.as_ref());
+    let unit = unit.map(|unit| format!(" {unit}")).unwrap_or_default();
+    Some(format!("{sign}{}{unit}", number_text(difference)))
 }
 
 fn ask(asked: &Asked, place: (f64, f64), map: Option<&Crs>) -> Result<Option<Pixel>, String> {
@@ -191,9 +255,33 @@ fn value_text(band: &BandValue) -> String {
 
 #[cfg(test)]
 mod tests {
-    use geotiffy_core::Number;
-
     use super::*;
+
+    #[test]
+    fn a_difference_has_the_digits_that_the_files_hold() {
+        let band = |value: f64, unit: Option<&str>| BandValue {
+            name: None,
+            value: Number::Real(value),
+            is_missing: false,
+            converted: None,
+            unit: unit.map(str::to_owned),
+        };
+        let (low, high) = (band(-19.604818, None), band(100.39518, Some("m")));
+        assert_eq!(difference(&low, &high, true).unwrap(), "+120 m");
+        assert_eq!(difference(&low, &high, false).unwrap(), "+119.999998 m");
+        assert_eq!(difference(&high, &low, true).unwrap(), "-120 m");
+        assert_eq!(difference(&low, &low, true).unwrap(), "0");
+        assert_eq!(
+            difference(&band(1e-9, None), &band(3e-9, None), true).unwrap(),
+            "+0.000000002"
+        );
+        assert!(difference(&high, &band(1.0, Some("ft")), false).is_none());
+        let missing = BandValue {
+            is_missing: true,
+            ..band(0.0, None)
+        };
+        assert!(difference(&low, &missing, false).is_none());
+    }
 
     #[test]
     fn a_value_is_shown_with_what_the_file_says_about_it() {

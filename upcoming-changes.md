@@ -165,7 +165,7 @@ So comparing surveys is in two phases. Swipe and `compare` need neither piece, a
 
 ## Next: compare two layers
 
-Planned 2026-12-17, not built. Waits for the user's go-ahead.
+Planned 2026-12-17, and begun the same day with the user's go-ahead. Part 1 is built, on the branch `compare-layers`. Part 2 is next.
 
 ### Part 1: swipe and flicker in the window
 
@@ -173,14 +173,18 @@ Planned 2026-12-17, not built. Waits for the user's go-ahead.
 - **The map:** a line to drag, with the name of each layer on its side. The left side shows the map without the right layer, and the right side without the
   left one. All other layers and basemaps stay as they are.
 - **A small bar above the map:** upright or level line, swap sides, "Same colours", close. Escape closes it too.
-- **Flicker:** while the space bar is held, the whole map shows the one layer, and then the other again. Nothing flashes by itself, since fast flashing
-  can harm people.
+- **Flicker:** each press of the space bar shows one layer whole, and then the other. Nothing flashes by itself or while the key is held down, since fast
+  flashing can harm people.
 - **"Same colours":** both sides in the style of the left layer, with one range that covers both, so that a difference in colour is one in value. Only for
   layers that show one band, and only while comparing: the layers keep their styles.
 - **A click** shows the values of both layers, as now, and their difference when both show one band.
 - **"Save picture"** writes the map with its line, since it writes what the map shows.
 - **Not kept in projects:** it would need a new version of the format, which 0.1.0 could not open.
-- **Code:** a clip for each layer in `Tiles::draw` (`tiles.rs`) and for basemaps (`canvas.rs`), and the same in `draw_map` (`map_picture.rs`).
+- **Code:** `comparing.rs` in the app, a part of the window for each layer in `Tiles::draw` (`tiles.rs`), and `Drawn::Part` in `map_picture.rs` of the core.
+  Tests in `crates/geotiffy/src/app/tests/comparing.rs`, beside the code and in `crates/core/tests/map_tools.rs`.
+
+Results: every test was seen failing once. Seen in the real window on Windows with `compare.ps1` of the `check-window` skill, which found two flaws since mended: the
+range had 12 digits, and a difference of 120 between heights stored in 32 bits read 119.999998.
 
 ### Part 2: `compare`
 

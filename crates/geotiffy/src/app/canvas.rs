@@ -51,8 +51,10 @@ impl App {
                 context.request_repaint_after(Duration::from_secs_f64(left));
             }
             let painter = ui.painter().with_clip_rect(window);
+            self.check_comparing();
             self.draw_layers(&painter, window, view);
             self.use_tools(ui, &map, window, view);
+            self.use_comparing(ui, window);
         } else {
             self.reader.want(Vec::new());
             self.basemaps.want(&[], &context);
@@ -127,8 +129,11 @@ impl App {
             && let Some(pointer) = map.interact_pointer_pos()
         {
             self.identify(view.to_map(window, pointer), view, context);
-        } else if has_keys && context.input(|input| input.key_pressed(Key::Escape)) {
-            self.identified = None;
+        } else if has_keys
+            && context.input(|input| input.key_pressed(Key::Escape))
+            && self.identified.take().is_none()
+        {
+            self.end_comparing();
         }
         if let Some(identified) = &self.identified {
             identified.draw(&painter, window, view);
@@ -195,6 +200,7 @@ impl App {
                     opacity,
                     version: shown.version,
                     under: std::mem::take(&mut under),
+                    part: (self.comparing.as_ref()).and_then(|it| it.part(id, window)),
                 });
             }
         }
@@ -291,6 +297,9 @@ impl App {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| self.show_buttons(ui, frame))
                 });
+                if self.comparing.is_some() {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| self.show_comparing(ui));
+                }
             });
     }
 

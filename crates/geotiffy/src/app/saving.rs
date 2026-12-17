@@ -4,8 +4,8 @@ use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use geotiffy_core::{
-    Area, Basemap, Crs, Drawn, LineFile, PROJECT_ENDING, PlacedRaster, STYLE_SUFFIX, Service,
-    Style, Tiles, draw_map,
+    Area, Basemap, Crs, Drawn, LineFile, PROJECT_ENDING, Picture, PlacedRaster, STYLE_SUFFIX,
+    Service, Style, Tiles, draw_map,
 };
 
 use super::downloads::SharedWeb;
@@ -21,11 +21,15 @@ pub struct Order {
     pub area: Area,
     pub width: usize,
     pub height: usize,
+    /// An upright or level line between two layers that are compared, as its ends on the map.
+    pub line: Option<[(f64, f64); 2]>,
 }
 
 pub struct Part {
     pub content: Content,
     pub opacity: f32,
+    /// What is seen of it, when that is not all.
+    pub within: Option<Area>,
 }
 
 pub enum Content {
@@ -116,11 +120,38 @@ fn with_ending(chosen: PathBuf, extensions: &[&str], ending: &str) -> (PathBuf, 
     (name.into(), false)
 }
 
+/// Draws an upright or level line as the window does: white, with a dark rim.
+fn draw_line(picture: &mut Picture, area: &Area, line: [(f64, f64); 2]) {
+    let (width, height) = (picture.width, picture.height);
+    let [(column, row), (_, last_row)] = line.map(|(x, y)| {
+        let column = (x - area.west) / area.width() * width as f64;
+        let row = (area.north - y) / area.height() * height as f64;
+        (column.round() as i64, row.round() as i64)
+    });
+    let is_level = row == last_row;
+    let (place, across, along) = match is_level {
+        true => (row, height, width),
+        false => (column, width, height),
+    };
+    for (beside, grey) in [(-2, 0), (-1, 255), (0, 255), (1, 0)] {
+        let at = usize::try_from(place + beside).ok();
+        let Some(at) = at.filter(|at| *at < across) else {
+            continue;
+        };
+        for step in 0..along {
+            let (column, row) = if is_level { (step, at) } else { (at, step) };
+            let start = (row * width + column) * 4;
+            picture.rgba[start..start + 4].copy_from_slice(&[grey, grey, grey, 255]);
+        }
+    }
+}
+
 /// Draws the map again from the files and saves it. Returns what to tell the user.
 pub fn save(order: &Order, file: &Path, overwrite: bool) -> Result<String, String> {
     let mut credits: Vec<String> = Vec::new();
     let mut missing = String::new();
     let mut ready = Vec::new();
+    let mut withins = Vec::new();
     for part in &order.layers {
         let placed = match &part.content {
             Content::Raster(file, style) => {
@@ -156,8 +187,9 @@ pub fn save(order: &Order, file: &Path, overwrite: bool) -> Result<String, Strin
             }
         };
         ready.push((placed, part.opacity));
+        withins.push(part.within);
     }
-    let layers: Vec<Drawn> = (ready.iter())
+    let whole: Vec<Drawn> = (ready.iter())
         .map(|(placed, opacity)| match placed {
             Ready::Raster { raster, style, .. } => Drawn::Raster {
                 raster,
@@ -172,8 +204,14 @@ pub fn save(order: &Order, file: &Path, overwrite: bool) -> Result<String, Strin
             },
         })
         .collect();
-    let drawing = draw_map(&layers, order.area, order.width, order.height)
+    let layers: Vec<Drawn> = (whole.iter().zip(withins))
+        .map(|(of, within)| within.map_or(*of, |within| Drawn::Part { of, within }))
+        .collect();
+    let mut drawing = draw_map(&layers, order.area, order.width, order.height)
         .map_err(|error| error.to_string())?;
+    if let Some(line) = order.line {
+        draw_line(&mut drawing.picture, &order.area, line);
+    }
     let files = order.layers.iter().filter_map(|part| match &part.content {
         Content::Raster(file, _) => Some(file.path()),
         Content::Basemap(..) => None,

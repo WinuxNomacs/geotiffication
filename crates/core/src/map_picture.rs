@@ -12,6 +12,7 @@ use crate::placed::{Area, Drawing, PlacedRaster};
 use crate::style::Style;
 
 /// A layer that is part of the picture. Opacity goes from 0, which is see-through, to 1.
+#[derive(Clone, Copy)]
 pub enum Drawn<'a> {
     Raster {
         raster: &'a PlacedRaster,
@@ -25,6 +26,8 @@ pub enum Drawn<'a> {
         tiles: &'a Tiles,
         opacity: f32,
     },
+    /// Another layer, of which only what lies in `within` is shown.
+    Part { of: &'a Drawn<'a>, within: Area },
 }
 
 /// The most pixels drawn at once.
@@ -56,35 +59,7 @@ pub fn draw_map(layers: &[Drawn], area: Area, width: usize, height: usize) -> Re
             ..area
         };
         for layer in layers {
-            match *layer {
-                Drawn::Raster {
-                    raster,
-                    style,
-                    opacity,
-                } => {
-                    let drawing =
-                        (raster.draw(style, part, width, bottom - top)).map_err(|error| {
-                            let file = &raster.raster().info().path;
-                            error.context(format_args!("cannot draw {}", file.display()))
-                        })?;
-                    is_rough |= drawing.is_rough;
-                    lay_over(strip, &drawing.picture.rgba, opacity);
-                }
-                Drawn::Basemap {
-                    basemap,
-                    level,
-                    tiles,
-                    opacity,
-                } => {
-                    let picture = (basemap.draw(part, width, bottom - top, level, tiles)).map_err(
-                        |error| {
-                            let name = &basemap.service().name;
-                            error.context(format_args!("cannot draw the basemap {name}"))
-                        },
-                    )?;
-                    lay_over(strip, &picture.rgba, opacity);
-                }
-            }
+            is_rough |= layer.draw(strip, part, width, bottom - top)?;
         }
     }
     Ok(Drawing {
@@ -95,6 +70,62 @@ pub fn draw_map(layers: &[Drawn], area: Area, width: usize, height: usize) -> Re
         },
         is_rough,
     })
+}
+
+impl Drawn<'_> {
+    /// Draws the layer over a picture of `area`, and says whether it is rough.
+    fn draw(&self, below: &mut [u8], area: Area, width: usize, height: usize) -> Result<bool> {
+        match *self {
+            Drawn::Raster {
+                raster,
+                style,
+                opacity,
+            } => {
+                let drawing = (raster.draw(style, area, width, height)).map_err(|error| {
+                    let file = &raster.raster().info().path;
+                    error.context(format_args!("cannot draw {}", file.display()))
+                })?;
+                lay_over(below, &drawing.picture.rgba, opacity);
+                Ok(drawing.is_rough)
+            }
+            Drawn::Basemap {
+                basemap,
+                level,
+                tiles,
+                opacity,
+            } => {
+                let picture = basemap.draw(area, width, height, level, tiles);
+                let picture = picture.map_err(|error| {
+                    let name = &basemap.service().name;
+                    error.context(format_args!("cannot draw the basemap {name}"))
+                })?;
+                lay_over(below, &picture.rgba, opacity);
+                Ok(false)
+            }
+            Drawn::Part { of, within } => {
+                let before = below.to_vec();
+                let is_rough = of.draw(below, area, width, height)?;
+                // The first pixel whose middle lies beyond an edge, so that two parts side by side share none.
+                let beyond = |distance: f64, whole: f64, count: usize| {
+                    let first = (distance / whole * count as f64 - 0.5).ceil();
+                    first.clamp(0.0, count as f64) as usize
+                };
+                let column = |x: f64| beyond(x - area.west, area.width(), width);
+                let row = |y: f64| beyond(area.north - y, area.height(), height);
+                let columns = column(within.west)..column(within.east);
+                let rows = row(within.north)..row(within.south);
+                let pixels = below.as_chunks_mut::<4>().0.iter_mut();
+                for (index, (pixel, before)) in pixels.zip(before.as_chunks::<4>().0).enumerate() {
+                    let is_inside =
+                        columns.contains(&(index % width)) && rows.contains(&(index / width));
+                    if !is_inside {
+                        *pixel = *before;
+                    }
+                }
+                Ok(is_rough)
+            }
+        }
+    }
 }
 
 fn lay_over(below: &mut [u8], above: &[u8], opacity: f32) {

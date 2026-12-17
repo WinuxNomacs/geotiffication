@@ -4,6 +4,7 @@ mod background;
 mod basemaps;
 mod canvas;
 mod chart;
+mod comparing;
 mod computing;
 mod downloads;
 mod editing;
@@ -50,6 +51,7 @@ use geotiffy_core::{
 use about::About;
 use analysing::Analysing;
 use basemaps::Basemaps;
+use comparing::Comparing;
 use editing::Editor;
 use exporting::Exporting;
 use files::LayerFile;
@@ -210,6 +212,8 @@ struct App {
     measuring: Option<Measuring>,
     measured: Option<Measured>,
     identified: Option<Identified>,
+    /// Two layers that are beside each other on the map.
+    comparing: Option<Comparing>,
     saving: Option<Saving>,
     /// Styles and tables.
     saving_files: Vec<Saving>,
@@ -354,6 +358,7 @@ impl App {
             measuring: None,
             measured: None,
             identified: None,
+            comparing: None,
             saving: None,
             saving_files: Vec::new(),
             fetching_styles: Vec::new(),
@@ -523,7 +528,8 @@ impl App {
             if measured.is_some() {
                 ui.separator();
             }
-            identified.show(ui, &self.map);
+            let compared = (self.comparing.as_ref()).map(|it| [it.left, it.right]);
+            identified.show(ui, &self.map, compared);
         } else if measured.is_none() {
             let hint = match self.map.layers().is_empty() {
                 true => "Nothing to show yet.",
@@ -907,7 +913,14 @@ impl App {
 
     /// Has the reader draw a layer again in the style it has now.
     fn draw_anew(&mut self, layer: LayerId) {
-        let Some(style) = self.style(layer).cloned() else {
+        self.draw_alone_anew(layer);
+        if let Some(other) = self.coloured_with(layer) {
+            self.draw_alone_anew(other);
+        }
+    }
+
+    fn draw_alone_anew(&mut self, layer: LayerId) {
+        let Some(style) = self.drawn_style(layer) else {
             return;
         };
         let Some(shown) = self.shown.get_mut(&layer) else {
@@ -983,6 +996,7 @@ impl App {
                 self.panels[ANALYSE].is_open = true;
                 self.panels[CHART].is_open |= self.analysing.has_chart();
             }
+            Action::Compare(left, right) => self.compare(left, right),
             Action::ShowChart(is_open) => self.panels[CHART].is_open = is_open,
             Action::Draw => {
                 self.stop_drawing_but(Some(ANALYSE));
@@ -1386,13 +1400,21 @@ impl App {
 
     /// What the map shows now, to be drawn again for a picture.
     fn order(&self, pixels_per_point: f32) -> Option<saving::Order> {
-        let (area, width, height) = saving::frame(self.view?, self.canvas.size(), pixels_per_point);
+        let view = self.view?;
+        let (area, width, height) = saving::frame(view, self.canvas.size(), pixels_per_point);
+        let line = (self.comparing.as_ref()).and_then(|it| it.line(self.canvas));
+        let line = line.map(|ends| ends.map(|end| view.to_map(self.canvas, end)));
         let part = |layer: &geotiffy_core::Layer| {
+            let within = match &self.comparing {
+                Some(comparing) => Some(comparing.part_of(layer.id(), self.canvas, &area)?),
+                None => None,
+            };
             let content = match &layer.data {
-                LayerData::Raster(raster) => {
+                LayerData::Raster(_) => {
                     let shown = self.shown.get(&layer.id())?;
                     shown.position.as_ref().ok()?;
-                    saving::Content::Raster(shown.file.clone(), Box::new(raster.style.clone()))
+                    let style = self.drawn_style(layer.id())?;
+                    saving::Content::Raster(shown.file.clone(), Box::new(style))
                 }
                 LayerData::Basemap(basemap) => {
                     let hidden =
@@ -1408,6 +1430,7 @@ impl App {
             Some(saving::Part {
                 content,
                 opacity: layer.opacity,
+                within,
             })
         };
         let layers = self.map.layers().iter().rev();
@@ -1419,6 +1442,7 @@ impl App {
             area,
             width,
             height,
+            line,
         })
     }
 

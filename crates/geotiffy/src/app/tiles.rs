@@ -88,6 +88,8 @@ pub struct Seen {
     pub version: Version,
     /// Basemaps between this layer and the one below it, as they are drawn.
     pub under: Vec<egui::Shape>,
+    /// The part of the window in which it is seen, when that is not all.
+    pub part: Option<Rect>,
 }
 
 #[derive(Default)]
@@ -213,6 +215,11 @@ impl Tiles {
                 continue;
             };
             let tint = Color32::from_white_alpha((seen.opacity * 255.0).round() as u8);
+            // The tiles outside are asked for all the same, so that they are there when the part changes.
+            let painter = match seen.part {
+                Some(part) => &painter.with_clip_rect(part.intersect(painter.clip_rect())),
+                None => painter,
+            };
             for y in span.y.0..=span.y.1 {
                 for x in span.x.0..=span.x.1 {
                     let key = TileKey {

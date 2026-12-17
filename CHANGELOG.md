@@ -5,6 +5,8 @@ What changed in each version of Geotiffy. The numbers follow [Semantic Versionin
 
 ## Unreleased
 
+- Two layers can be compared on the map: "Compare with" in the "..." menu of a layer puts a line between them that can be dragged. The space bar
+  shows one after the other, both can be given the same colours, and a click tells how much their values differ.
 - Removing small patches from a raster with rows that are too long for it is refused at once, and no longer after the work has begun.
 
 ## 0.1.0 - 2026-12-16

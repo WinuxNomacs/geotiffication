@@ -273,6 +273,47 @@ fn a_picture_of_the_map_holds_its_layers_and_is_see_through_elsewhere() {
     assert!(draw_map(&[], area, 1_000_000, 1_000_000).is_err());
 }
 
+/// The parts meet in the middle of a pixel and between two, and the picture is drawn in strips.
+#[test]
+fn parts_side_by_side_make_up_the_whole_layer() {
+    let (_folder, path) = file(|path| test_files::write(path, "ZSTD"));
+    let raster = placed(&path, None);
+    let style = raster.raster().first_style().unwrap();
+    let area = raster.extent();
+    let layer = Drawn::Raster {
+        raster: &raster,
+        style: &style,
+        opacity: 0.5,
+    };
+    let (width, height) = (WIDTH * 10, HEIGHT * 10);
+    let draw = |layers: &[Drawn]| draw_map(layers, area, width, height).unwrap().picture;
+    let whole = draw(&[layer]);
+    for (column, row) in [(700.0, 1300.0), (700.5, 1300.5)] {
+        let x = area.west + area.width() * column / width as f64;
+        let y = area.north - area.height() * row / height as f64;
+        let part = |within| Drawn::Part { of: &layer, within };
+        let parts = [
+            part(Area { east: x, ..area }),
+            part(Area {
+                west: x,
+                south: y,
+                ..area
+            }),
+            part(Area {
+                west: x,
+                north: y,
+                ..area
+            }),
+        ];
+        assert!(draw(&parts) == whole, "{column}");
+        let left = draw(&parts[..1]);
+        for (index, pixel) in left.rgba.as_chunks::<4>().0.iter().enumerate() {
+            let is_left = index % width < 700;
+            assert_eq!(pixel[3] > 0, is_left, "{index}");
+        }
+    }
+}
+
 #[test]
 fn a_saved_picture_reads_back_and_replaces_nothing_unasked() {
     let (folder, path) = file(|path| test_files::write_half_hidden(path, Hiding::Opacity));

@@ -96,6 +96,8 @@ then goes there. The variable `GEOTIFFY_SETTINGS` can name any other file for th
 - Drag to move, turn the wheel to zoom. The arrow keys, `+`, `-` and Home (show everything) work too.
 - Click to see the values of every layer at that place. "Measure length" and "Measure area" measure on the curved earth, not on
   the flat map. "Save picture" in the menu "File" writes what the map shows to a PNG file.
+- "Compare with" in the "..." menu of a layer puts it beside another one, with a line between them that is dragged across the map. The space bar
+  shows one after the other, "Same colours" gives both one range of values, and a click tells their difference. "Save picture" keeps the line.
 - "Style" in the "..." menu of a layer opens a panel to choose how it looks: three bands in colour, one band in grey or in
   one of 15 colour ramps, or the palette of the file. The values at which the first and the last colour begin come from the
   whole file or from what the map shows, with or without outliers, or are typed in. Below each layer a legend shows what

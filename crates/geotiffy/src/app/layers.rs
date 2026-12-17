@@ -57,6 +57,8 @@ pub enum Action {
     Write(Maker),
     /// Opens the panel to look into the values of a layer.
     ShowAnalysis(LayerId),
+    /// Puts two layers beside each other, the first one on the left.
+    Compare(LayerId, LayerId),
     /// Opens the panel for charts, or closes it where a tool has none.
     ShowChart(bool),
     /// Has the next clicks on the map draw the line of a profile, or the outline of what is summed up.
@@ -137,6 +139,9 @@ impl Panel<'_> {
             true => self.map.crs.as_ref().or(basemaps::mercator()).cloned(),
             false => self.map.crs.clone(),
         };
+        let others = self.map.layers().iter().filter(|layer| layer.id() != id);
+        let others = others.filter(|layer| matches!(layer.data, LayerData::Raster(_)));
+        let others: Vec<_> = others.map(|it| (it.id(), it.name.clone())).collect();
         let Some(layer) = self.map.layer_mut(id) else {
             return;
         };
@@ -175,6 +180,18 @@ impl Panel<'_> {
                             !["Move up", "Move down", "Remove from the map"].contains(&text);
                         if (text == "Find the file" && !is_missing) || (is_for_files && !has_file) {
                             continue;
+                        }
+                        if text == "Edit" {
+                            ui.add_enabled_ui(!others.is_empty(), |ui| {
+                                ui.menu_button("Compare with", |ui| {
+                                    for (other, name) in &others {
+                                        if ui.button(name).clicked() {
+                                            self.actions.push(Action::Compare(id, *other));
+                                            ui.close();
+                                        }
+                                    }
+                                });
+                            });
                         }
                         let button = egui::Button::new(text);
                         if ui.add_enabled(action.is_some(), button).clicked() {
