@@ -26,7 +26,11 @@ impl<T: Send + 'static> Job<T> {
     pub fn start(context: &egui::Context, work: impl FnOnce() -> T + Send + 'static) -> Self {
         let (sender, result) = channel();
         let context = context.clone();
+        #[cfg(test)]
+        let running = Running::new();
         let thread = thread::spawn(move || {
+            #[cfg(test)]
+            let _running = running;
             // Also when the work panics, so that the window notices.
             let _repaint = Repaint(context);
             // Fails only when nobody waits for it any more.
@@ -50,6 +54,36 @@ impl<T: Send + 'static> Job<T> {
         while !self.thread.is_finished() && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(5));
         }
+    }
+}
+
+/// Counts the jobs, with those whose result nobody wants any more.
+#[cfg(test)]
+pub struct Running;
+
+#[cfg(test)]
+static RUNNING: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(test)]
+impl Running {
+    fn new() -> Self {
+        RUNNING.fetch_add(1, Ordering::SeqCst);
+        Running
+    }
+
+    /// Waits until none is left, but not forever: a dialog that nobody answers stays.
+    pub fn wait_for_all(within: Duration) {
+        let deadline = Instant::now() + within;
+        while RUNNING.load(Ordering::SeqCst) > 0 && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+}
+
+#[cfg(test)]
+impl Drop for Running {
+    fn drop(&mut self) {
+        RUNNING.fetch_sub(1, Ordering::SeqCst);
     }
 }
 

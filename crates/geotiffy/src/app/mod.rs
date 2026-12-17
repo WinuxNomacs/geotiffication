@@ -1699,6 +1699,16 @@ impl eframe::App for App {
     }
 }
 
+/// The program ends in `run`, with threads that may still read. A test ends in the ordinary way, which crashes now and then while a
+/// thread uses GDAL, and leaves the temporary files of edits behind.
+#[cfg(test)]
+impl Drop for App {
+    fn drop(&mut self) {
+        self.close();
+        jobs::Running::wait_for_all(Duration::from_secs(2));
+    }
+}
+
 fn style_dialog(frame: Option<&eframe::Frame>) -> rfd::FileDialog {
     let dialog = rfd::FileDialog::new().add_filter("Styles", &["json"]);
     match frame {

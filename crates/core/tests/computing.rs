@@ -455,6 +455,14 @@ fn rows_that_are_too_long_to_hold_are_refused() {
     test_files::write_empty(&file, (17_000_000, 2));
     let error = refusal(&patches(5, false), &[&file], &Default::default());
     assert!(error.contains("its rows have 17000000 pixels"), "{error}");
+    // Already before anything is made, which takes long.
+    let raster = Raster::open(&file).unwrap();
+    let files = [Named {
+        name: "wide",
+        raster: &raster,
+    }];
+    let outlook = preview_computed(&patches(5, false), &files, &Default::default());
+    assert!(outlook.is_err());
 }
 
 #[test]

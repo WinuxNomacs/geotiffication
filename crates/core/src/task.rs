@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::colouring::Colouring;
-use crate::compute::{Computed, Marking, Work, WorkRule};
+use crate::compute::{Computed, Marking, Work, WorkRule, check_rows};
 use crate::convert::{
     Compression, ConvertOptions, Fit, Outlook, Plan, Resampling, about_making,
     check_can_be_computed, check_is_one_image, check_pixel_size, check_storing, kept, moved,
@@ -158,6 +158,8 @@ fn planned<'a>(task: &Task, files: &[Named<'a>], options: &ConvertOptions) -> Re
                 ..options.clone()
             };
             let plan = Plan::of(&[source], None, &options, false)?;
+            // Before the first step, which takes long for a small file that says it is large.
+            check_rows(plan.window.width)?;
             let numbers = plan.computed.as_ref().map(|computed| computed.numbers);
             if !numbers.is_some_and(Numbers::is_whole) {
                 return Err(Error::new(

@@ -446,19 +446,26 @@ people, names in folders or metadata. Coordinates are those of cities, and of th
 
 ### Shorter test runs
 
-2026-12-16, on the branch `faster-tests`, asked for by the user before the next changes. Measured on the development computer after a change to the engine:
+2026-12-16, on the branches `faster-tests` and `steadier-tests`, asked for by the user before the next changes. Measured on the development computer after a
+change to the engine, with 706 tests:
 
 | Step | Before | After |
 |---|---|---|
-| Build all tests, up to their start | 68 s | 40 s |
-| Run them (706) | 32 s | 32 s |
+| Build all tests, up to their start | 68 s | about 35 s |
+| Run them | 31 s | 25 s |
 
-- **Cause:** the engine's tests were 24 programs of 52 MB, each with all of GDAL in it. Each was linked again, and its first start took about 6 s
-  (0.1 s the second time), most likely because Windows' virus scanner reads every new program: 38 s in all, now 5 s.
-- **Now** they are one program, `engine`: `crates/core/tests/main.rs` names the files, and a test fails when one is left out.
-- **What is left:** building is 34 s, mostly the program itself, optimised. The tests' own time (573 s spread over 20 threads) is mostly in
-  `editing` and in the window's tests. The slowest is `filled_pixels_get_what_gdal_fills_them_with_also_across_pieces` with 14 s, which also runs into the limit of 60 s in
-  a build that is not optimised.
+- **One program for the engine's tests:** they were 24 programs of 52 MB, each with all of GDAL in it. Each was linked again, and Windows' virus scanner
+  read each before its first start (6 s each, 38 s in all). Now it is `engine`: `crates/core/tests/main.rs` names the files, and a test fails
+  when one is left out.
+- **The virus scanner** leaves out the folder `target` of the development computer, set by the user: the first start takes 1 s instead of 5 s. The
+  tests' files in the usual temporary folder are still scanned. Moving them would save 1.6 s, not worth a setting.
+- **Few tests took most of the processor time:** small patches in rows that are too long were refused only after the whole file had been written (42 s of
+  processor time, and a fault in the program too: corrected in `task.rs`), tests of damaged files ran in 20 threads that waited for each other (now 6), and one
+  looked up each pixel in a list (14 s, now under 1 s). None checks less than before.
+- **A test that crashed now and then** (`removing_or_reloading_a_layer_asks_before_edits_are_lost`, in 6% of its runs): it ended while a job that
+  the window had given up still used GDAL. It could have stopped a release build. Tests now close the window and wait for such jobs: 1,500 runs without a
+  crash. The program itself ends in another way (`_exit` in `app::run`): 40 times closed at different moments, always cleanly.
+- **What is left** is spread over many tests. Starting 706 processes takes about 3 s of the 25.
 
 ### Squares that stayed on the map
 
