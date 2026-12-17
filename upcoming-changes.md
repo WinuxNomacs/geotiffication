@@ -32,7 +32,9 @@ The user's priorities of 2026-12-17: comparing surveys, seeing while changing, w
 
 2 to 6 come from research into ArcGIS: [docs/arcgis-features.md](docs/arcgis-features.md).
 
-**Where to go on** (2026-12-17, from a Windows computer to the user's Mac): **macOS is next**, [with all that is known](#macos-for-the-session-on-the-users-mac).
+**Where to go on** (2026-12-17, 14:00, the Mac powered down to travel): **macOS is in progress on the branch `macos`** (pushed). Done there:
+the Python package links, the crash on closing a warped file is fixed, and LERC's rounding is repaired: all 746 Rust tests pass on the Mac, and clippy is
+clean. Next: the result of the Python tests, why the read-back check let a wrong LERC block through, then the window. [Details](#macos-for-the-session-on-the-users-mac).
 Vector viewing waits meanwhile. Its part 1 is in `main`. Its part 2 has only begun, on the branch `vector-map`: `crates/core/src/ink.rs` draws lines and fills with smooth
 edges, its tests pass, and nothing uses it yet. [How it goes on](#next-vector-layers-viewing).
 
@@ -2269,6 +2271,21 @@ Nothing else has to come along: the tests make their own data. Not in the reposi
 - `exporting::jpeg_changes_colours_a_little_and_rounding_no_more_than_allowed` fails with 2.4 where 258.4 was expected: 256 apart, as if a value
   out of the range of a byte were clamped on ARM and wrapped on Intel.
 - Not run yet: the Python tests, clippy, the window.
+
+**Progress on the branch `macos`** (2026-12-17)
+
+1. Done: `crates/python/build.rs` links the Python package with `-undefined dynamic_lookup`, through PyO3's own helper.
+2. Done: the crash. `Warping::natural` in `crates/core/src/sheets.rs` bound the warped VRT and its source as `let (natural, _chosen)`, which Rust drops in
+   reverse: the source was closed first, and closing the VRT released it again (`VRTWarpedDataset::CloseDependentDatasets`, seen in a crash report).
+   `run` now returns `Warped`, whose fields drop in a fixed order. Windows and Linux had the same fault, without a crash.
+3. Done: LERC. Its `TypeCode` cast a block's lowest value to smaller types and back to see whether it fits, undefined in C++ when it does not; Apple's clang
+   took 258 for a byte. `repair_lerc` in `crates/gdal-src/build.rs`. rasterio's GDAL, with LERC of its own, wrote the same data right.
+4. Done: all 746 Rust tests pass, `cargo clippy --all-targets -D warnings`, `fmt` and `deny` pass.
+5. **Open: the read-back check passed** a file whose block was wrong (the test failed only when it read the file again). The copy is reopened from disk
+   before the check (`Plan::copy` in `convert.rs`), so either a later step rewrites the block, or the check misses it. To find out: build the commit
+   before the repair (`457145e`) in a worktree and convert `crates/core/tests/data/aukerman/dsm.tif` with `--compression lerc --tolerance 0.01`;
+   rows 0 to 7, columns 120 to 127 come back 256 too low. It matters on every system: the check is what makes a bad result an error.
+6. Next: the Python tests (they crashed before 2 and 3), then the window, with a macOS part for the skill `check-window`, then the likely faults below.
 
 **Written for macOS, and never tried**
 
