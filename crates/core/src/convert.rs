@@ -612,13 +612,10 @@ impl<'a> Plan<'a> {
                 warping.growth(new_size)
             })?;
             let target = new_size.map_or(Target::Natural, Target::Sized);
-            let (new, chosen) = warping.run(method, target)?;
-            grid = Grid {
-                transform: new.geo_transform()?,
-                size: new.raster_size(),
-            };
+            let warped = warping.run(method, target)?;
+            grid = warped.new_grid()?;
             sheet.place = grid.whole();
-            sheet.warped = Some((new, chosen));
+            sheet.warped = Some(warped);
             resampling = Some(method);
         }
 
