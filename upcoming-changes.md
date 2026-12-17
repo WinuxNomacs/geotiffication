@@ -32,7 +32,7 @@ The user's priorities of 2026-12-17: comparing surveys, seeing while changing, w
 
 2 to 6 come from research into ArcGIS: [docs/arcgis-features.md](docs/arcgis-features.md).
 
-**Where to go on** (2026-12-17): vector viewing is planned [below](#next-vector-layers-viewing), and waits for the user's answers. Nothing of it is built.
+**Where to go on** (2026-12-17): vector viewing is planned [below](#next-vector-layers-viewing), and decided. Part 1 is being built on the branch `vector-viewing`.
 
 **Done**
 
@@ -169,7 +169,7 @@ So comparing surveys is in two phases. Swipe and `compare` need neither piece, a
 
 ## Next: vector layers, viewing
 
-Drafted 2026-12-17 from reading the code and GDAL's source. Nothing has been built or timed yet.
+Planned 2026-12-17 with the user, from reading the code and GDAL's source.
 
 **What it is:** points, lines and polygons as layers of the map: styled, labelled, clicked for what they hold, kept in projects, drawn in pictures. Files are only read.
 
@@ -199,12 +199,15 @@ Drafted 2026-12-17 from reading the code and GDAL's source. Nothing has been bui
 4. Points from CSV
 5. Labels, the same in window, pictures and Python
 6. GeoPackage
+7. KML, KMZ and GPX. To be chosen then, after a look at their state: Expat for GDAL's readers, with KMZ unpacked by us, or a small reader of our own in Rust
+8. Polygon layers of the map in the tools
 
-### Open decisions
+### Decided by the user, 2026-12-17
 
-- KML, KMZ and GPX: in this phase or not
-- A table of all features: in this phase or with editing
-- Whether the tools take polygons from a layer of the map, beside those of a file
+- **KML, KMZ and GPX** come in this phase.
+- **A table of all features** comes with editing. Until then clicks and labels show what a feature holds.
+- **The tools take polygon layers of the map** too, beside the polygons of a file: "Export", "Edit", and "Zones" and "Volume" in the panel "Analyse". The whole layer
+  is used, since features can be selected only with editing.
 
 ### What can go wrong (each gets a test)
 
