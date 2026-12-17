@@ -119,6 +119,22 @@ fn points_lines_and_polygons_come_with_their_columns() {
 }
 
 #[test]
+fn heights_belong_to_their_corners_also_when_the_first_feature_has_none() {
+    let flat = feature(
+        r#"{"type": "LineString", "coordinates": [[0, 1], [2, 3]]}"#,
+        "{}",
+    );
+    let high = feature(r#"{"type": "Point", "coordinates": [3, 45, 12.5]}"#, "{}");
+    let features = read_text("late.geojson", &collection(&[&flat, &high])).unwrap();
+    let heights = |index| {
+        let shape = features.shapes(index).next().unwrap();
+        shape.rings().next().unwrap().1
+    };
+    assert!(heights(0).len() == 2 && heights(0).iter().all(|it| it.is_nan()));
+    assert_eq!(heights(1), [12.5]);
+}
+
+#[test]
 fn a_shapefile_need_not_say_its_coordinate_system() {
     let folder = tempfile::tempdir().unwrap();
     let outline = [(10.0, 10.0), (20.0, 10.0), (20.0, 30.0), (10.0, 10.0)];

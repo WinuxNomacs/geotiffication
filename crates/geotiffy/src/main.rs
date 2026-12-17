@@ -38,7 +38,7 @@ struct Arguments {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Show what a file contains and where it lies
+    /// Show what a raster, or a file with points, lines and polygons, contains and where it lies
     Info {
         file: PathBuf,
         /// Print JSON, for scripts

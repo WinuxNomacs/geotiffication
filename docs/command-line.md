@@ -40,8 +40,8 @@ Results go to stdout. Errors and progress go to stderr, and progress only appear
 In JSON, the values `NaN`, `Infinity` and `-Infinity` are written as text, since JSON has no such numbers. What is not
 known is `null`.
 
-Every command reads GeoTIFF, PNG, JPEG, ERDAS Imagine (`.img`) and ASCII grid (`.asc`) files, whatever their names are. New
-files are GeoTIFF files, but for the lines of `contours` and the picture of `picture`.
+Every command reads GeoTIFF, PNG, JPEG, ERDAS Imagine (`.img`) and ASCII grid (`.asc`) files, whatever their names are. `info`
+also reads GeoJSON, Shapefile and DXF files, which it knows by their names. New files are GeoTIFF files, but for the lines of `contours` and the picture of `picture`.
 
 ## info
 
@@ -63,6 +63,24 @@ What the file says about itself. Its pixels are not read.
 be off, 0 when it is exact and `null` when it is not known. `missing_grid` is a correction grid that is not part of the
 program and would make it more than twice as accurate: its `name` (the first one, if it takes several), and the `accuracy`
 with it. It is `null` when there is none.
+
+A GeoJSON file, a Shapefile or a DXF drawing (`.geojson`, `.json`, `.geojsonl`, `.geojsons`, `.ndjson`, `.shp`, `.dxf`) holds points, lines and polygons
+instead of pixels, and has other fields. It is read whole:
+
+| Field | Meaning |
+|---|---|
+| `file`, `file_size` | Full path, and size in bytes, with the files that belong to a Shapefile |
+| `format` | `GeoJSON`, `GeoJSON lines`, `Shapefile` or `DXF` |
+| `crs` | As above. DXF never names one |
+| `extent` | `west`, `south`, `east` and `north` of all that it holds, or `null` |
+| `features` | How many there are |
+| `points`, `lines`, `polygons` | How many of them have points, how many lines, and how many polygons. One can have several of these |
+| `without_place` | How many have no shape, or corners that are not numbers |
+| `corners` | Points, and corners of lines and polygons, all together |
+| `heights` | The `lowest` and the `highest`, or `null` without heights |
+| `columns` | What the file knows about each: `name`, and `type`, which is `text`, `whole number` or `number` |
+
+More than 1 GB, as a file or in memory, is an error, as is a drawing that asks for more than a million copies of its blocks.
 
 ## stats
 

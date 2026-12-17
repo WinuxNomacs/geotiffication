@@ -32,7 +32,7 @@ The user's priorities of 2026-12-17: comparing surveys, seeing while changing, w
 
 2 to 6 come from research into ArcGIS: [docs/arcgis-features.md](docs/arcgis-features.md).
 
-**Where to go on** (2026-12-17): vector viewing is planned [below](#next-vector-layers-viewing), and decided. Part 1 is being built on the branch `vector-viewing`.
+**Where to go on** (2026-12-17): vector viewing is planned [below](#next-vector-layers-viewing), and decided. Part 1 is built. Part 2 is next: first the choice of what draws, by timing.
 
 **Done**
 
@@ -201,6 +201,38 @@ Planned 2026-12-17 with the user, from reading the code and GDAL's source.
 6. GeoPackage
 7. KML, KMZ and GPX. To be chosen then, after a look at their state: Expat for GDAL's readers, with KMZ unpacked by us, or a small reader of our own in Rust
 8. Polygon layers of the map in the tools
+
+### Results of part 1
+
+2026-12-17. Code in `crates/core/src/features.rs` and `crates/geotiffy/src/info.rs`, tests in `crates/core/tests/features.rs` and
+`crates/geotiffy/tests/command_line.rs`.
+
+- **Limits:** 1 GB for a file with those that belong to it, and 1 GB of memory for its features. Measured on Windows with contours of a noisy surface:
+
+  | File | Corners | Time | Most memory |
+  |---|---|---|---|
+  | Shapefile, 1.0 GB | 38.5 million | 5.8 s | 1.3 GB |
+  | DXF, 535 MB | 14.0 million | 11.1 s | 389 MB |
+  | GeoJSON, 480 MB | 14.0 million | 33.0 s | 454 MB |
+
+- So the contours of 20,000 x 20,000 pixels of smooth ground (242 to 372 MB) can be opened. GeoJSON is slow because GDAL reads it twice, the first time before it
+  gives any sign of progress: until then it cannot be stopped.
+- **A fault in GDAL, repaired in our build** (`repair_readers` in `crates/gdal-src/build.rs`): the blocks of a drawing can hold each other many times over, so a DXF of a few
+  kilobytes kept it busy without end, with more and more memory. Now more than a million copies are an error.
+- **A trap in the `gdal` crate:** a number that a feature does not have is read as 0. Our reader asks first whether it is there.
+- GeoJSON can name an address on the web as its coordinate system. GDAL is built without a way to ask there, and a test makes sure of it.
+
+### What can draw them, checked 2026-12-17 from crates.io and GitHub
+
+To be chosen in part 2, after timing a tile with a million corners:
+
+| | Upkeep | Comes with |
+|---|---|---|
+| Our own: fills, wide lines and dots with smooth edges | Ours, small | Nothing |
+| `tiny-skia` 0.12.0 (2026-02-02), BSD-3-Clause | Linebender, last change 2026-12-13, about a release a year | Few libraries. Not in the window on Windows today |
+| `vello_cpu` 0.5.0 (2026-12-07), Apache-2.0 or MIT | Linebender, changes daily, a release that breaks things about every month | Version 0.4.0 is in the window already, through egui, so two versions could end up in the program |
+
+None has an advisory on GitHub.
 
 ### Decided by the user, 2026-12-17
 
