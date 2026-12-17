@@ -264,7 +264,8 @@ PyPI gets one wheel each for Windows and Linux.
 merged. The documents and a trial run are done on the branch `release/0.1.0`
 ([results](#results-of-the-release-part-42-and-43)). The user tried the
 installer, the zip and a file of 40,000 x 40,000 pixels, and all worked. With an image from NASA squares stayed on the map: corrected
-([what it was](#squares-that-stayed-on-the-map)), and a new trial run is green. Waiting for the user: a yes to the tag.
+([what it was](#squares-that-stayed-on-the-map)), and a new trial run is green. On the user's yes `release/0.1.0` was merged and the tag `v0.1.0` pushed. Its build
+(run 49938219783) is green, and the draft release is complete: checksums and proofs of origin were checked. Waiting for the user: publishing the draft.
 
 Each part is a branch, merged when tested, with `README.md` and `upcoming-changes.md` kept current.
 
@@ -442,6 +443,22 @@ people, names in folders or metadata. Coordinates are those of cities, and of th
   files are in `ignored/trial` on the development computer.
 - **The installer, tried by the user** on Windows, 2026-12-16: installed only for them without an administrator, "Open with" and a double-click on
   a `.tif`, the question about unsaved edits, uninstalled, and installed again. All of it worked.
+
+### Shorter test runs
+
+2026-12-16, on the branch `faster-tests`, asked for by the user before the next changes. Measured on the development computer after a change to the engine:
+
+| Step | Before | After |
+|---|---|---|
+| Build all tests, up to their start | 68 s | 40 s |
+| Run them (706) | 32 s | 32 s |
+
+- **Cause:** the engine's tests were 24 programs of 52 MB, each with all of GDAL in it. Each was linked again, and its first start took about 6 s
+  (0.1 s the second time), most likely because Windows' virus scanner reads every new program: 38 s in all, now 5 s.
+- **Now** they are one program, `engine`: `crates/core/tests/main.rs` names the files, and a test fails when one is left out.
+- **What is left:** building is 34 s, mostly the program itself, optimised. The tests' own time (573 s spread over 20 threads) is mostly in
+  `editing` and in the window's tests. The slowest is `filled_pixels_get_what_gdal_fills_them_with_also_across_pieces` with 14 s, which also runs into the limit of 60 s in
+  a build that is not optimised.
 
 ### Squares that stayed on the map
 
