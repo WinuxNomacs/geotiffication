@@ -23,6 +23,8 @@ pub struct Order {
     pub height: usize,
     /// An upright or level line between two layers that are compared, as its ends on the map.
     pub line: Option<[(f64, f64); 2]>,
+    /// Pixels per point, for the width of the line.
+    pub scale: f32,
 }
 
 pub struct Part {
@@ -120,8 +122,8 @@ fn with_ending(chosen: PathBuf, extensions: &[&str], ending: &str) -> (PathBuf, 
     (name.into(), false)
 }
 
-/// Draws an upright or level line as the window does: white, with a dark rim.
-fn draw_line(picture: &mut Picture, area: &Area, line: [(f64, f64); 2]) {
+/// Draws an upright or level line as the window does: white, with a dark rim. `scale` is how many pixels a point has.
+fn draw_line(picture: &mut Picture, area: &Area, line: [(f64, f64); 2], scale: f32) {
     let (width, height) = (picture.width, picture.height);
     let [(column, row), (_, last_row)] = line.map(|(x, y)| {
         let column = (x - area.west) / area.width() * width as f64;
@@ -133,7 +135,11 @@ fn draw_line(picture: &mut Picture, area: &Area, line: [(f64, f64); 2]) {
         true => (row, height, width),
         false => (column, width, height),
     };
-    for (beside, grey) in [(-2, 0), (-1, 255), (0, 255), (1, 0)] {
+    let white = (scale.round() as i64).max(1);
+    let rim = ((2.0 * scale).round() as i64).max(white + 1);
+    for beside in -rim..rim {
+        let is_white = (-white..white).contains(&beside);
+        let grey = if is_white { 255 } else { 0 };
         let at = usize::try_from(place + beside).ok();
         let Some(at) = at.filter(|at| *at < across) else {
             continue;
@@ -210,7 +216,7 @@ pub fn save(order: &Order, file: &Path, overwrite: bool) -> Result<String, Strin
     let mut drawing = draw_map(&layers, order.area, order.width, order.height)
         .map_err(|error| error.to_string())?;
     if let Some(line) = order.line {
-        draw_line(&mut drawing.picture, &order.area, line);
+        draw_line(&mut drawing.picture, &order.area, line, order.scale);
     }
     let files = order.layers.iter().filter_map(|part| match &part.content {
         Content::Raster(file, _) => Some(file.path()),

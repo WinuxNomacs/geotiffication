@@ -15,6 +15,9 @@ use super::sources::conversion;
 /// How close to the side of the map the line can get, in points. It can always be reached there.
 const MARGIN: f32 = 16.0;
 
+/// The room that the grip and a name take on one side of a level line, in points.
+const BESIDE: f32 = 44.0;
+
 /// How far from the line the pointer still takes hold of it, in points.
 const REACH: f32 = 6.0;
 
@@ -43,6 +46,10 @@ pub struct Comparing {
     place: f32,
     /// Draws both in the colours of the left one, if that is possible.
     has_same_colours: bool,
+    /// The line follows the pointer, which took hold of it beside the grip.
+    is_held: bool,
+    /// How much of the upper side of the map the tools cover, in points.
+    pub covered: f32,
 }
 
 /// What the user chose in the bar.
@@ -67,6 +74,8 @@ impl Comparing {
             is_level: false,
             place: 0.5,
             has_same_colours: false,
+            is_held: false,
+            covered: 0.0,
         }
     }
 
@@ -80,12 +89,12 @@ impl Comparing {
 
     /// The place of the line, in points from the left or upper side of the window.
     fn offset(&self, window: Rect) -> f32 {
-        let length = match self.is_level {
-            true => window.height(),
-            false => window.width(),
+        let (length, first, last) = match self.is_level {
+            true => (window.height(), self.covered + BESIDE, BESIDE),
+            false => (window.width(), MARGIN, MARGIN),
         };
-        let margin = MARGIN.min(length / 2.0);
-        (self.place * length).clamp(margin, length - margin)
+        let first = first.min(length / 2.0);
+        (self.place * length).clamp(first, (length - last).max(first))
     }
 
     /// The part of the window in which a layer is drawn. `None` for a layer that is not compared.
@@ -146,34 +155,65 @@ impl Comparing {
         })
     }
 
-    /// Lets the line be dragged, and draws it with the names of the layers beside it. With `only_grip` the rest of the
-    /// line is left to what else is done by dragging on the map.
-    fn show_line(&mut self, ui: &Ui, window: Rect, names: [&str; 2], only_grip: bool) {
+    fn move_to(&mut self, pointer: Pos2, window: Rect) {
+        let place = match self.is_level {
+            true => (pointer.y - window.top()) / window.height(),
+            false => (pointer.x - window.left()) / window.width(),
+        };
+        self.place = place.clamp(0.0, 1.0);
+    }
+
+    fn show_cursor(&self, ui: &Ui) {
+        ui.ctx().set_cursor_icon(match self.is_level {
+            true => egui::CursorIcon::ResizeVertical,
+            false => egui::CursorIcon::ResizeHorizontal,
+        });
+    }
+
+    /// Lets the line be dragged beside its grip. Returns whether the pointer has it, so that the map stays where it is.
+    /// Clicks and the wheel go to the map there, as everywhere.
+    fn hold(&mut self, ui: &Ui, map: &egui::Response, window: Rect) -> bool {
+        let Some(line) = self.line(window) else {
+            self.is_held = false;
+            return false;
+        };
+        let near = Rect::from_points(&line).expand(REACH);
+        if map.drag_started_by(egui::PointerButton::Primary) {
+            let began = ui.input(|input| input.pointer.press_origin());
+            self.is_held = began.is_some_and(|began| near.contains(began));
+        }
+        self.is_held &= map.dragged_by(egui::PointerButton::Primary);
+        if self.is_held
+            && let Some(pointer) = map.interact_pointer_pos()
+        {
+            self.move_to(pointer, window);
+        }
+        let is_near = map
+            .hover_pos()
+            .is_some_and(|pointer| near.contains(pointer));
+        if self.is_held || is_near && !map.dragged() {
+            self.show_cursor(ui);
+        }
+        self.is_held
+    }
+
+    /// Draws the line with the names of the layers beside it, and lets its grip be dragged.
+    fn show_line(&mut self, ui: &Ui, window: Rect, names: [&str; 2]) {
         let Some(line) = self.line(window) else {
             return;
         };
         let middle = line[0].lerp(line[1], 0.5);
-        let reach = match only_grip {
-            true => Rect::from_center_size(middle, Vec2::splat(2.0 * GRIP)),
-            false => Rect::from_points(&line).expand(REACH),
-        };
+        let reach = Rect::from_center_size(middle, Vec2::splat(2.0 * GRIP));
         let id = Id::unique("line between the layers");
         let handle = ui.interact(reach, id, Sense::drag());
         name(&handle, "Line between the layers");
         if handle.hovered() || handle.dragged() {
-            ui.ctx().set_cursor_icon(match self.is_level {
-                true => egui::CursorIcon::ResizeVertical,
-                false => egui::CursorIcon::ResizeHorizontal,
-            });
+            self.show_cursor(ui);
         }
         if handle.dragged()
             && let Some(pointer) = handle.interact_pointer_pos()
         {
-            let place = match self.is_level {
-                true => (pointer.y - window.top()) / window.height(),
-                false => (pointer.x - window.left()) / window.width(),
-            };
-            self.place = place.clamp(0.0, 1.0);
+            self.move_to(pointer, window);
             // The layers were drawn before this.
             ui.ctx().request_repaint();
         }
@@ -433,9 +473,28 @@ impl App {
         }
     }
 
+    /// Whether the pointer drags the line. Where something is drawn on the map, only the grip can be dragged.
+    pub(super) fn hold_line(&mut self, ui: &Ui, map: &egui::Response, window: Rect) -> bool {
+        let is_drawing = self.is_drawing_on_map();
+        match &mut self.comparing {
+            Some(comparing) if !is_drawing => comparing.hold(ui, map, window),
+            _ => false,
+        }
+    }
+
+    /// The styles of the layers that the map does not draw in their own one now.
+    pub(super) fn lent_styles(&self) -> Vec<(LayerId, Style)> {
+        let comparing = (self.comparing.as_ref()).filter(|it| it.has_same_colours);
+        match (comparing, self.same_colours()) {
+            (Some(comparing), Some(Ok(([left, right], _)))) => {
+                vec![(comparing.left, left), (comparing.right, right)]
+            }
+            _ => Vec::new(),
+        }
+    }
+
     /// The line on the map, and the key that switches between the layers.
     pub(super) fn use_comparing(&mut self, ui: &Ui, window: Rect) {
-        let only_grip = self.brush().is_some();
         let has_keys = self.map_has_keys(ui.ctx());
         let Some(comparing) = &mut self.comparing else {
             return;
@@ -458,7 +517,7 @@ impl App {
             ui.ctx().request_repaint();
         }
         let names = names(&self.map, comparing);
-        comparing.show_line(ui, window, names, only_grip);
+        comparing.show_line(ui, window, names);
     }
 
     pub(super) fn show_comparing(&mut self, ui: &mut Ui) {
@@ -526,12 +585,14 @@ mod tests {
     #[test]
     fn the_two_parts_fill_the_map_and_the_line_stays_within_reach() {
         let mut comparing = two();
+        comparing.covered = 20.0;
         for (place, is_level, at) in [
             (0.25, false, 200.0),
             (0.0, false, 116.0),
             (1.0, false, 484.0),
             (0.5, true, 150.0),
-            (1.0, true, 234.0),
+            (0.0, true, 114.0),
+            (1.0, true, 206.0),
         ] {
             (comparing.place, comparing.is_level) = (place, is_level);
             let [left, right] = [comparing.left, comparing.right]

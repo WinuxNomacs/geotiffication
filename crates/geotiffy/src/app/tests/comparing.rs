@@ -109,16 +109,6 @@ fn the_line_is_dragged_and_the_map_stays_where_it_is() {
     let (_folder, mut window) = compare_two();
     let canvas = app(&mut window).canvas;
     let view = app(&mut window).view;
-    let drag = |window: &mut Window, from: egui::Pos2, to: egui::Pos2| {
-        window.hover_at(from);
-        window.step();
-        window.drag_at(from);
-        window.step();
-        window.hover_at(to);
-        window.step();
-        window.drop_at(to);
-        window.run_steps(2);
-    };
     // Not by its grip.
     let from = canvas.center() + vec2(0.0, 150.0);
     drag(&mut window, from, from + vec2(120.0, 10.0));
@@ -294,7 +284,13 @@ fn the_panel_says_whether_two_layers_hold_the_same() {
     click(&mut window, "Compare them");
     wait(&mut window, "the comparison", is_quiet);
     window.get_by_label("Comparison of old and new");
-    for text in ["They differ.", "1 (0.08 %)", "3", "500075, 4982955"] {
+    for text in [
+        "They differ.",
+        "1 (0.08 %)",
+        "3",
+        "500075, 4982955",
+        "Differences are new minus old.",
+    ] {
         window.get_by_label(text);
     }
     let table = match app(&mut window).analysing.summing.table() {
@@ -315,4 +311,112 @@ fn the_panel_says_whether_two_layers_hold_the_same() {
     window.run_steps(2);
     assert!(window.query_by_label("They are the same.").is_none());
     window.get_by_label("There is no other layer");
+}
+
+fn drag(window: &mut Window, from: egui::Pos2, to: egui::Pos2) {
+    window.hover_at(from);
+    window.step();
+    window.drag_at(from);
+    window.step();
+    window.hover_at(to);
+    window.step();
+    window.drop_at(to);
+    window.run_steps(2);
+}
+
+#[test]
+fn clicks_on_the_line_reach_the_map_and_its_tools() {
+    let (_folder, mut window) = compare_two();
+    let on_line = app(&mut window).canvas.center() + vec2(0.0, 90.0);
+    drag(&mut window, on_line, on_line);
+    wait(&mut window, "the values", is_quiet);
+    window.get_by_label("new minus old: +50");
+    // So do the coordinates of the pointer.
+    window.hover_at(on_line);
+    window.run_steps(2);
+    assert!(app(&mut window).pointer.is_some());
+
+    click(&mut window, "Measure length");
+    let aside = on_line + vec2(60.0, 0.0);
+    for place in [on_line, aside] {
+        drag(&mut window, place, place);
+    }
+    let measuring = app(&mut window).measuring.as_ref().unwrap();
+    assert_eq!(measuring.line().map(<[_]>::len), Some(2));
+    // Dragging there moves the map, as it does elsewhere while measuring.
+    let (view, parts) = (app(&mut window).view, drawn_in(&mut window));
+    drag(&mut window, on_line, aside);
+    assert_ne!(app(&mut window).view, view);
+    assert_eq!(drawn_in(&mut window), parts);
+    // Its grip still moves the line.
+    let grip = app(&mut window).canvas.center();
+    drag(&mut window, grip, grip + vec2(80.0, 0.0));
+    assert_ne!(drawn_in(&mut window), parts);
+}
+
+#[test]
+fn a_level_line_stays_below_the_tools() {
+    let (_folder, mut window) = compare_two();
+    click(&mut window, "Level line");
+    let canvas = app(&mut window).canvas;
+    drag(&mut window, canvas.center(), canvas.center_top());
+    let bar = window.get_by_label("End comparing").rect();
+    let line = drawn_in(&mut window)[0].bottom();
+    let is_free = line > bar.bottom() + 30.0 && line < canvas.center().y;
+    assert!(is_free, "{line} {bar}");
+}
+
+#[test]
+fn an_empty_map_has_nothing_to_compare() {
+    let (_folder, mut window) = compare_two();
+    let context = window.ctx.clone();
+    app(&mut window).new_map(&context);
+    window.run_steps(2);
+    assert_eq!(shows(&mut window), None);
+}
+
+#[test]
+fn escape_ends_comparing_also_while_the_brush_is_chosen() {
+    let (_folder, mut window) = compare_two();
+    super::editing::edit(&mut window, "new");
+    write_in(&mut window, "Value:", "7");
+    choose(&mut window, "Change:", "A brush");
+    assert!(app(&mut window).brush().is_some());
+    window.key_press(Key::Escape);
+    window.run_steps(2);
+    assert_eq!(shows(&mut window), None);
+}
+
+#[test]
+fn the_legends_show_the_colours_that_both_have_now() {
+    let (_folder, mut window) = compare_two();
+    let count = |window: &Window, text: &str| window.query_all_by_label(text).count();
+    let range = |style: Style| style.channels()[0].range.unwrap();
+    let low = range(style(&mut window, 1)).low().to_string();
+    let high = range(style(&mut window, 0)).high().to_string();
+    let counts = |window: &Window| (count(window, &low), count(window, &high));
+    assert_eq!(counts(&window), (1, 1));
+    click(&mut window, "Same colours");
+    wait(&mut window, "the same colours", is_quiet);
+    assert_eq!(counts(&window), (2, 2));
+    click(&mut window, "End comparing");
+    wait(&mut window, "their own colours", is_quiet);
+    assert_eq!(counts(&window), (1, 1));
+}
+
+#[test]
+fn the_line_in_a_picture_is_as_wide_as_on_the_screen() {
+    let (folder, mut window) = compare_two();
+    for scale in [1_usize, 2, 3] {
+        let file = folder.path().join("map.png");
+        let order = app(&mut window).order(scale as f32).unwrap();
+        saving::save(&order, &file, true).unwrap();
+        let values = stored(&file);
+        let start = values.len() / 2 / order.width * order.width + order.width / 2;
+        let middle = &values[start - 2 * scale - 3..start + 2 * scale + 3];
+        let dark = vec![0.0; scale];
+        let line = [&dark[..], &vec![255.0; 2 * scale], &dark].concat();
+        let is_there = middle.windows(line.len()).any(|it| it == line);
+        assert!(is_there, "{scale}: {middle:?}");
+    }
 }

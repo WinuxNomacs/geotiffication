@@ -162,7 +162,12 @@ no two values lie further apart than `--tolerance`, which is 0 unless given. Com
 value for no data do not count. The last three are printed where they differ.
 
 - Values are those that the bands stand for, with their scale and offset. Differences are the second file less the first.
-- With a tolerance, the rounding of the files is forgiven too: 100.02 less 100 is a little more than 0.02 in a file with 32 bits.
+- The same place means that no corner lies more than a hundredth of a pixel away.
+- An infinity counts as no data, as in `stats`.
+- With a tolerance, the rounding of the files is forgiven too, by at most a tenth of the tolerance: 100.02 less 100 is a little more than 0.02
+  in a file with 32 bits.
+- Whole numbers of 2^53 or more cannot be told apart, and are an error. Where such a number stands for no data, those right beside it can
+  count as no data too.
 - Files on other grids always differ. Their values are still compared where both lie, on the finer pixels of the two, as `calculate`
   does it. `resampled` is then `true`, unless the pixels lie on each other.
 - Files that do not overlap, or of which only one says where it lies, give no values. `obstacle` says why.
@@ -177,7 +182,7 @@ both files have:
 | `different` | Those of them whose values lie further apart than the tolerance |
 | `only_first`, `only_second` | Those with data in one of the files alone |
 | `mean`, `root_mean_square` | Of all differences, also of those within the tolerance. `null` when no pixel has data in both |
-| `largest` | The difference furthest from zero: `difference`, the `column` and `row` in the first file, counted from 0, and `x` and `y`, the middle of that pixel in the coordinates of the first file. `null` when there is no difference at all |
+| `largest` | The difference furthest from zero: `difference`, the `column` and `row` in the first file, counted from 0, and `x` and `y`, the middle of the pixel that was compared, in the coordinates of the first file. It is a smaller pixel when the second file is finer. `null` when there is no difference at all |
 
 ## validate
 

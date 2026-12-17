@@ -1,11 +1,15 @@
 //! Whether two files hold the same, and by how much their values differ.
 
-use crate::convert::{check_can_be_computed, check_is_one_image, same_place};
+use std::iter;
+
+use crate::compute::VALUES_AT_ONCE;
+use crate::convert::{Plan, check_can_be_computed, check_is_one_image};
 use crate::crs::Conversion;
 use crate::error::{Error, Result};
 use crate::job::OnProgress;
 use crate::placed::Affine;
-use crate::raster::{Raster, check_block_size};
+use crate::raster::{BandInfo, Raster, Window, check_block_size};
+use crate::sheets::same_pixels;
 use crate::table::{Cell, Table};
 use crate::task::values_on_finest;
 
@@ -13,7 +17,7 @@ use crate::task::values_on_finest;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Comparison {
     pub same_size: bool,
-    /// The top left corner, and the size and direction of the pixels.
+    /// The top left corner, and the size and direction of the pixels, to a hundredth of a pixel.
     pub same_place: bool,
     pub same_crs: bool,
     pub same_number_of_bands: bool,
@@ -55,7 +59,7 @@ pub struct LargestDifference {
     /// In the first file, counted from 0.
     pub column: usize,
     pub row: usize,
-    /// The middle of the pixel, in the coordinate system of the first file. `None` when it does not say where it lies.
+    /// The middle of the pixel that was compared, which is smaller than that of the first file when the second one is finer. In the coordinate system of the first file. `None` when it does not say where it lies.
     pub place: Option<(f64, f64)>,
 }
 
@@ -138,7 +142,11 @@ impl Raster {
         };
         let mut found = Comparison {
             same_size: (first.width, first.height) == (second.width, second.height),
-            same_place: same_place(self.transform(), other.dataset()),
+            same_place: same_pixels(
+                self.transform(),
+                other.transform(),
+                (first.width, first.height),
+            ),
             same_crs,
             same_number_of_bands: first.bands.len() == second.bands.len(),
             bands: Vec::new(),
@@ -155,11 +163,28 @@ impl Raster {
         }
 
         let count = first.bands.len().min(second.bands.len());
-        let bands: Vec<_> = (1..=count)
-            .flat_map(|band| [(self, band), (other, band)])
-            .collect();
-        let mut plan = match values_on_finest(&bands) {
-            Ok(plan) => plan,
+        // `None` for files that do not overlap. The window is what both cover.
+        let prepare = |from: usize, to: usize| -> Result<Option<(Plan, Window)>> {
+            let bands: Vec<_> = (from + 1..=to)
+                .flat_map(|band| [(self, band), (other, band)])
+                .collect();
+            let mut plan = values_on_finest(&bands)?;
+            let computed = plan.computed.as_ref().expect("they are always computed");
+            let places = computed.sheets.iter().map(|sheet| Some(sheet.place));
+            let Some(Some(shared)) = places.reduce(|all, next| all?.overlap(next?)) else {
+                return Ok(None);
+            };
+            let mut part = shared;
+            (part.x, part.y) = (shared.x - plan.window.x, shared.y - plan.window.y);
+            plan.narrow(part);
+            Ok(Some((plan, part)))
+        };
+        let (plan, part) = match prepare(0, count) {
+            Ok(Some(prepared)) => prepared,
+            Ok(None) => {
+                found.obstacle = Some(APART.into());
+                return Ok(found);
+            }
             // The same grid needs no work, so this is about something else.
             Err(error) if found.same_size && found.same_place && same_crs => return Err(error),
             Err(error) => {
@@ -167,36 +192,34 @@ impl Raster {
                 return Ok(found);
             }
         };
-        let computed = plan.computed.as_ref().expect("they are always computed");
-        let places = computed.sheets.iter().map(|sheet| Some(sheet.place));
-        let Some(Some(shared)) = places.reduce(|all, next| all?.overlap(next?)) else {
-            found.obstacle = Some(APART.into());
-            return Ok(found);
-        };
-        let mut part = shared;
-        (part.x, part.y) = (shared.x - plan.window.x, shared.y - plan.window.y);
-        plan.narrow(part);
         found.is_resampled = plan.resampling.is_some();
-
-        let mut tallies: Vec<Tally> = (0..count)
-            .map(|index| {
-                let types = [first, second].map(|info| info.bands[index].data_type.as_str());
-                Tally::new(tolerance, types)
-            })
-            .collect();
-        let mut row = 0;
-        let computed = plan.computed.as_ref().expect("they are always computed");
-        computed.rows(on_progress, &mut |values, height| {
-            let pixels = part.width * height;
-            for (tally, pair) in tallies.iter_mut().zip(values.chunks_exact(2 * pixels)) {
-                let (one, other) = pair.split_at(pixels);
-                tally.take(one, other, row * part.width);
-            }
-            row += height;
-            Ok(())
-        })?;
-
         let to_place = plan.transform.map(Affine);
+        drop(plan);
+
+        let mut tallies: Vec<Tally> = iter::zip(&first.bands, &second.bands)
+            .map(|(one, other)| Tally::new(tolerance, [one, other]))
+            .collect();
+        // Whole rows of all bands at once would take any amount of memory.
+        let together = (VALUES_AT_ONCE / 4 / part.width).max(1);
+        for (index, tallies) in tallies.chunks_mut(together).enumerate() {
+            let begun = index * together;
+            let prepared = prepare(begun, begun + tallies.len())?;
+            let (plan, part) = prepared.ok_or_else(|| Error::new(APART))?;
+            let share = tallies.len() as f64;
+            let mut report = |done: f64| on_progress((begun as f64 + done * share) / count as f64);
+            let mut row = 0;
+            let computed = plan.computed.as_ref().expect("they are always computed");
+            computed.rows(&mut report, &mut |values, height| {
+                let pixels = part.width * height;
+                for (tally, pair) in tallies.iter_mut().zip(values.chunks_exact(2 * pixels)) {
+                    let (one, other) = pair.split_at(pixels);
+                    tally.take(one, other, row * part.width);
+                }
+                row += height;
+                Ok(())
+            })?;
+        }
+
         let to_own = self.transform().and_then(|own| Affine(own).inverse());
         let whereabouts = |index: usize| {
             let pixel = (index % part.width, index / part.width);
@@ -218,13 +241,17 @@ impl Raster {
     }
 }
 
+/// How much rounding adds to the tolerance at most, as a part of it. Where numbers are stored more coarsely, they differ.
+const MOST_FORGIVEN: f64 = 0.1;
+
 const APART: &str = "the files do not overlap";
 
 /// What is known of one band so far.
 struct Tally {
     tolerance: f64,
-    /// How far a number can lie from the one that was meant, as a part of it.
-    exactness: f64,
+    /// For both files: how far a stored number can lie from the one that was meant, as a part of it, and the offset that
+    /// was added to it.
+    rounding: [(f64, f64); 2],
     pixels: u64,
     different: u64,
     only_first: u64,
@@ -236,15 +263,18 @@ struct Tally {
 }
 
 impl Tally {
-    fn new(tolerance: f64, types: [&str; 2]) -> Self {
-        let is_short = types.iter().any(|it| ["Float16", "Float32"].contains(it));
-        Tally {
-            tolerance,
-            exactness: match is_short {
-                _ if tolerance == 0.0 => 0.0,
+    fn new(tolerance: f64, bands: [&BandInfo; 2]) -> Self {
+        let rounding = bands.map(|band| {
+            let is_short = ["Float16", "Float32"].contains(&band.data_type.as_str());
+            let part = match is_short {
                 true => f64::from(f32::EPSILON) / 2.0,
                 false => f64::EPSILON,
-            },
+            };
+            (part, band.conversion.1)
+        });
+        Tally {
+            tolerance,
+            rounding,
             pixels: 0,
             different: 0,
             only_first: 0,
@@ -266,7 +296,10 @@ impl Tally {
                     let difference = other - one;
                     self.pixels += 1;
                     // 100.02 less 100 is a little more than 0.02 in a file with 32 bits.
-                    let most = self.tolerance + (one.abs() + other.abs()) * self.exactness;
+                    let [(part, offset), (other_part, other_offset)] = self.rounding;
+                    let rounding =
+                        (one - offset).abs() * part + (other - other_offset).abs() * other_part;
+                    let most = self.tolerance + rounding.min(self.tolerance * MOST_FORGIVEN);
                     self.different += u64::from(difference.abs() > most);
                     self.sum += difference;
                     self.squares += difference * difference;

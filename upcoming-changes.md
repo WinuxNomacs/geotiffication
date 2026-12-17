@@ -165,7 +165,8 @@ So comparing surveys is in two phases. Swipe and `compare` need neither piece, a
 
 ## Next: compare two layers
 
-Planned 2026-12-17, and begun the same day with the user's go-ahead. Part 1 is built, on the branch `compare-layers`. Part 2 is next.
+Planned 2026-12-17, and begun the same day with the user's go-ahead. Both parts are built, on the branch `compare-layers`. A review found 17 faults, whose repairs are in the code. Still to do: all tests on Windows
+and Linux, a look at the real window, the merge into `main`.
 
 ### Part 1: swipe and flicker in the window
 
@@ -196,6 +197,25 @@ range had 12 digits, and a difference of 120 between heights stored in 32 bits r
 - **Exit code 3** when they differ, so that a script can tell that from a failure (1).
 - **Also** with `--json`, in Python (`old.compare(new)`), and in the window as "Compare" in the panel "Analyse".
 - **Code:** one pass in blocks over `sheets.rs`, which already brings files onto one grid.
+
+Code as built: `crates/core/src/comparing.rs`, `crates/geotiffy/src/compare.rs`, "Compare" in `analysing.rs` and `summing.rs` of the app, and `compare` in
+`crates/python`. Tests in `crates/core/tests/comparing.rs`, `crates/geotiffy/tests/command_line.rs`, `crates/geotiffy/src/app/tests/comparing.rs` and
+`crates/python/tests/test_measuring.py`.
+
+### What the review of both parts found
+
+Three reviewers, and three more that checked their findings. All repaired, each with a test unless it says otherwise:
+
+- **Turned files** whose positions differed only by rounding were resampled, and files that differ were called the same. Now the same place means that no
+  corner lies more than a hundredth of a pixel away.
+- **Rounding** was forgiven far beyond the tolerance for large numbers. Now by at most a tenth of the tolerance.
+- **Many bands with long rows** took any amount of memory. Now a few bands are compared at a time.
+- **Text that read the same** for both files did not say what differs ("turned or mirrored", "with other parameters").
+- **The line swallowed** clicks, the wheel and the coordinates beneath it. Now only its grip does, and while something is drawn on the map, only the grip moves the line.
+- **Smaller ones in the window:** "New" left an empty bar, Escape did nothing while the brush was chosen, a level line could hide beneath the tools, the
+  legends did not follow "Same colours", the line in a picture was thin on screens with a high resolution, and the panel did not say which file was subtracted.
+- **Only written down:** whole numbers of 2^53 or more cannot be told apart, so those right beside such a value for no data can count as no data. An infinity
+  counts as no data.
 
 ### What can go wrong (each gets a test)
 

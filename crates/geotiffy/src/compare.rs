@@ -104,6 +104,14 @@ fn as_json(found: &Comparison, [first, second]: [&RasterInfo; 2], tolerance: f64
     })
 }
 
+/// For two that differ, although they may read the same.
+fn unlike(first: String, second: String, how: &str) -> String {
+    match first == second {
+        true => format!("{first} in both, but {how}"),
+        false => format!("{first} and {second}"),
+    }
+}
+
 /// One of them when both say the same.
 fn both(first: String, second: String) -> String {
     match first == second {
@@ -151,12 +159,16 @@ fn describe(found: &Comparison, [first, second]: [&RasterInfo; 2], tolerance: f6
     // Two that are the same can still be written with other digits or names.
     let place = match found.same_place {
         true => place(first),
-        false => both(place(first), place(second)),
+        false => unlike(place(first), place(second), "turned or mirrored"),
     };
     line("Place", place);
     let system = match found.same_crs {
         true => crs(first.crs.as_ref()),
-        false => both(crs(first.crs.as_ref()), crs(second.crs.as_ref())),
+        false => unlike(
+            crs(first.crs.as_ref()),
+            crs(second.crs.as_ref()),
+            "with other parameters",
+        ),
     };
     line("Coordinate system", system);
     let count = |info: &RasterInfo| info.bands.len().to_string();
@@ -171,18 +183,18 @@ fn describe(found: &Comparison, [first, second]: [&RasterInfo; 2], tolerance: f6
     for (index, band) in found.bands.iter().enumerate() {
         line(&format!("Band {}", index + 1), String::new());
         let abouts = [&first.bands[index], &second.bands[index]];
-        let mut unlike = |label: &str, of: fn(&BandInfo) -> String| {
+        let mut unequal = |label: &str, of: fn(&BandInfo) -> String| {
             let [first, second] = abouts.map(of);
             if first != second {
                 line(label, format!("{first} and {second}"));
             }
         };
-        unlike("  Numbers", |band| band.data_type.clone());
-        unlike("  Nodata", |band| {
+        unequal("  Numbers", |band| band.data_type.clone());
+        unequal("  Nodata", |band| {
             band.nodata
                 .map_or_else(|| "none".into(), |it| it.to_string())
         });
-        unlike("  Unit", |band| {
+        unequal("  Unit", |band| {
             band.unit.clone().unwrap_or_else(|| "none".into())
         });
         let share = band.different as f64 / band.pixels.max(1) as f64 * 100.0;

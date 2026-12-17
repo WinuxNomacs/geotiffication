@@ -2100,6 +2100,17 @@ fn compared_files_that_differ_have_an_exit_code_of_their_own() {
         (&Value::Null, &json!(0.0))
     );
 
+    // What reads the same is not left at that.
+    let turned = write("turned.tif", &[1.0, 2.0, 3.0, f32::NAN]);
+    let transform = [500_000.0, 10.0, 0.0, 4_982_980.0, 0.0, 10.0];
+    test_files::lie_at(Path::new(&turned), 32631, &transform);
+    let (code, text, _) = run(&[&old, &turned]);
+    assert_eq!(code, Some(3));
+    assert!(
+        text.contains(" in both, but turned or mirrored\n"),
+        "{text}"
+    );
+
     // A failure is not a difference.
     let (code, _, errors) = run(&[&old, &at("missing.tif")]);
     assert_eq!(code, Some(1));

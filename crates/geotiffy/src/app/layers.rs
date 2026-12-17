@@ -98,6 +98,8 @@ pub struct Panel<'a> {
     pub editing: &'a Editor,
     /// Names of files: the one being opened, and those that are next.
     pub opening: Vec<String>,
+    /// The styles of the layers that the map does not draw in their own one now.
+    pub lent: Vec<(LayerId, Style)>,
     pub renaming: &'a mut Renaming,
     pub actions: &'a mut Vec<Action>,
 }
@@ -222,7 +224,9 @@ impl Panel<'_> {
                 let text = RichText::new(summary(&raster.info)).weak().small();
                 ui.add(egui::Label::new(text).wrap())
                     .on_hover_text(raster.info.path.display().to_string());
-                legend::show(ui, raster);
+                let lent = self.lent.iter().find(|(layer, _)| *layer == id);
+                let style = lent.map_or(&raster.style, |(_, style)| style);
+                legend::show(ui, &raster.info, style);
             }
             LayerData::Missing(missing) => {
                 warning(ui, &format!("Not shown: {}", missing.reason));

@@ -111,7 +111,7 @@ class LargestDifference:
     column: int
     row: int
     x: float | None
-    """The middle of the pixel, in the coordinates of the first file."""
+    """The middle of the pixel that was compared, in the coordinates of the first file. It is smaller if the other is finer."""
     y: float | None
 
 

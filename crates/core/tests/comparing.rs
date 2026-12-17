@@ -133,6 +133,108 @@ fn rounding_in_the_file_does_not_go_beyond_the_tolerance() {
     );
 }
 
+/// 10,000,001 is the number after 10,000,000 in 32 bits.
+#[test]
+fn a_difference_far_beyond_the_tolerance_is_never_rounding() {
+    let (_folder, at) = folder();
+    let is_same = |old: f64, new: f64, tolerance: f64| {
+        test_files::write_numbers(&at("a.tif"), (1, 1), &[old as f32]);
+        test_files::write_numbers(&at("b.tif"), (1, 1), &[new as f32]);
+        compare(&at("a.tif"), &at("b.tif"), tolerance).is_same()
+    };
+    assert!(!is_same(1e7, 1e7 + 1.0, 0.01));
+    assert!(is_same(1e7, 1e7 + 1.0, 1.0));
+    // The difference itself is more than a number can hold.
+    test_files::write_numbers(&at("a.tif"), (1, 1), &[1.7e308]);
+    test_files::write_numbers(&at("b.tif"), (1, 1), &[-1.7e308]);
+    for tolerance in [0.0, 1.0] {
+        assert!(!compare(&at("a.tif"), &at("b.tif"), tolerance).is_same());
+    }
+}
+
+/// Another program may write the same position with other last digits.
+#[test]
+fn turned_files_are_compared_pixel_by_pixel() {
+    let (_folder, at) = folder();
+    let (sine, cosine) = 30_f64.to_radians().sin_cos();
+    let write = |name: &str, shift: f64, change: i16| {
+        let values: Vec<i16> = (0..70 * 60)
+            .map(|it| (it * 7919 % 1000) as i16 + if it == 1234 { change } else { 0 })
+            .collect();
+        test_files::write_numbers(&at(name), (70, 60), &values);
+        let across = (2.0 * cosine, 2.0 * sine);
+        let transform = [
+            CORNER.0 + shift,
+            across.0,
+            across.1,
+            CORNER.1,
+            across.1,
+            -across.0,
+        ];
+        test_files::lie_at(&at(name), 32631, &transform);
+    };
+    write("old.tif", 0.0, 0);
+    write("new.tif", 1e-7, 1);
+    let found = compare(&at("old.tif"), &at("new.tif"), 0.0);
+    assert!(found.same_place && !found.is_resampled && !found.is_same());
+    assert_eq!(counts(&found), [4200, 1, 0, 0]);
+    let largest = found.bands[0].differences.as_ref().unwrap().largest;
+    let largest = largest.unwrap();
+    assert_eq!(
+        (largest.column, largest.row, largest.difference),
+        (1234 % 70, 1234 / 70, 1.0)
+    );
+
+    // A little in each pixel is much at the end of a long row.
+    let row = vec![1_u8; 60_000];
+    let widths = [
+        ("exact.tif", 2.0),
+        ("near.tif", 2.000_000_1),
+        ("far.tif", 2.000_01),
+    ];
+    for (name, width) in widths {
+        test_files::write_numbers(&at(name), (60_000, 1), &row);
+        let transform = [CORNER.0, width, 0.0, CORNER.1, 0.0, -2.0];
+        test_files::lie_at(&at(name), 32631, &transform);
+    }
+    assert!(compare(&at("exact.tif"), &at("near.tif"), 0.0).is_same());
+    assert!(!compare(&at("exact.tif"), &at("far.tif"), 0.0).same_place);
+}
+
+/// Small files can say that they have any number of bands.
+#[test]
+fn many_bands_with_long_rows_are_compared_a_few_at_a_time() {
+    let (_folder, at) = folder();
+    let (width, bands) = (3_000_000, 6);
+    for (name, change) in [("old.tif", 0), ("new.tif", 1)] {
+        test_files::write_bytes(&at(name), (width, 1, bands), CORNER, 1.0, |x, _, band| {
+            band as u8
+                + if x == 2_999_999 && band == 5 {
+                    change
+                } else {
+                    0
+                }
+        });
+    }
+    let (old, new) = (
+        Raster::open(at("old.tif")).unwrap(),
+        Raster::open(at("new.tif")).unwrap(),
+    );
+    let mut reported = Vec::new();
+    let found = old
+        .compare(&new, 0.0, &mut |done| {
+            reported.push(done);
+            ControlFlow::Continue(())
+        })
+        .unwrap();
+    let different: Vec<u64> = found.bands.iter().map(|band| band.different).collect();
+    assert_eq!(different, [0, 0, 0, 0, 1, 0]);
+    let is_whole = reported.is_sorted() && reported.last() == Some(&1.0);
+    assert!(is_whole, "{reported:?}");
+    // Each band is begun and ended on its own.
+    assert_eq!(reported.len(), 2 * bands, "{reported:?}");
+}
+
 #[test]
 fn values_count_as_what_they_stand_for() {
     let (_folder, at) = folder();
@@ -328,7 +430,10 @@ fn numbers_that_cannot_be_told_apart_are_refused() {
     test_files::write_numbers(&at("one.tif"), (2, 1), &[1, large]);
     test_files::write_numbers(&at("other.tif"), (2, 1), &[1, large + 1]);
     let error = attempt(&at("one.tif"), &at("other.tif"), 0.0).unwrap_err();
-    assert!(error.contains("2^53"), "{error}");
+    assert!(
+        error.contains("2^53") && error.contains("one.tif"),
+        "{error}"
+    );
     // Also where the grids differ, which by itself is no failure.
     test_files::write_complex(&at("radar.tif"));
     for other in ["radar.tif", "one.tif", "three.tif"] {

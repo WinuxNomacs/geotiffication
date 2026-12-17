@@ -19,7 +19,7 @@ use crate::placed::Affine;
 use crate::raster::{BandInfo, Raster, check_block_size};
 use crate::reclassify::Reclassification;
 use crate::relief::{Ground, metres_of};
-use crate::sheets::{Grid, Joining, Sheet, arrange};
+use crate::sheets::{Grid, Joining, Sheet, arrange, same_pixels};
 use crate::style::Style;
 use crate::terrain::{Survey, Terrain};
 
@@ -537,7 +537,7 @@ fn common_grid<'a>(
     let mut is_same = options.pixel_size.is_none();
     for source in sources {
         let info = source.info();
-        is_same &= source.transform() == sources[0].transform()
+        is_same &= same_pixels(sources[0].transform(), source.transform(), own.size)
             && (info.width, info.height) == own.size
             && match (&info.crs, crs) {
                 (Some(own), Some(wanted)) => Conversion::between(own, wanted)?.is_none(),

@@ -492,7 +492,9 @@ impl App {
         };
         let opening = self.opening.iter().map(|(file, _)| file.as_path());
         let of_project = (self.project_layers.iter()).filter_map(|queued| queued.layer.file());
+        let lent = self.lent_styles();
         layers::Panel {
+            lent,
             opening: opening
                 .chain(of_project)
                 .chain(self.waiting.iter().map(PathBuf::as_path))
@@ -1443,6 +1445,7 @@ impl App {
             width,
             height,
             line,
+            scale: pixels_per_point,
         })
     }
 

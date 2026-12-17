@@ -150,7 +150,8 @@ enum Found {
     Values(Counted),
     Zones(Zoned),
     Volumes(Volumes),
-    Comparison(Comparison),
+    /// With what its differences are.
+    Comparison(Comparison, String),
 }
 
 /// What the numbers are about.
@@ -675,11 +676,12 @@ impl Summing {
                 unit: unit(first).filter(|_| unit(first) == unit(second)),
                 is_drawn: false,
             };
+            let direction = format!("Differences are {} minus {}.", second.name, first.name);
             self.start(ui.ctx(), about, move |progress| {
                 let (_in_use, first) = files[0].file.open()?;
                 let (_also_in_use, second) = files[1].file.open()?;
                 let found = first.compare(&second, tolerance, &mut |done| progress.report(done));
-                Ok(unless_stopped(found)?.map(Found::Comparison))
+                Ok(unless_stopped(found)?.map(|it| Found::Comparison(it, direction)))
             });
         }
         self.show_progress(ui, Kind::Comparison);
@@ -710,7 +712,12 @@ impl Summing {
             }
             Found::Zones(zoned) => show_zoned(ui, zoned, &value_names(about.names, rasters)),
             Found::Volumes(volumes) => show_volumes(ui, volumes, about.unit.as_deref()),
-            Found::Comparison(found) => show_comparison(ui, found, about.unit.as_deref()),
+            Found::Comparison(found, direction) => {
+                show_comparison(ui, found, about.unit.as_deref());
+                if !found.is_same() && !found.bands.is_empty() {
+                    note(ui, direction);
+                }
+            }
         }
         ui.horizontal_wrapped(|ui| {
             let text = format!("Save the {} as CSV", about.kind.numbers());
@@ -730,7 +737,7 @@ impl Summing {
             Found::Values(counted) => counted.table(),
             Found::Zones(zoned) => zoned.table(),
             Found::Volumes(volumes) => volumes.table(),
-            Found::Comparison(found) => found.table(),
+            Found::Comparison(found, _) => found.table(),
         };
         Some(Action::SaveTable {
             table: Box::new(table),

@@ -1,5 +1,5 @@
 # Compares the two layers "old" and "new" of a project: the line, dragging it, the same colours, a click, the space bar, a level line, and
-# a saved picture. Captures each step. Run from the repository root.
+# a saved picture, and the tool in the panel "Analyse". Captures each step. Run from the repository root.
 param([Parameter(Mandatory)][string]$Out, [Parameter(Mandatory)][string]$File)
 Remove-Item "$Out\compare-saved.png" -ErrorAction SilentlyContinue
 . (Join-Path $PSScriptRoot 'drive-window.ps1')
@@ -20,4 +20,5 @@ try {
   Click ($at.X-60) $at.Y
   foreach($n in 1,2){ [Shot]::Key($h,0x20); Start-Sleep -Milliseconds 700; [Shot]::Save($h,"$Out\compare-space-$n.png") }
   Press 'End comparing'; [Shot]::Save($h,"$Out\compare-ended.png")
+  Press 'More for old'; Press 'Analyse'; Choose 'Tool:' 'Compare'; Press 'Compare them'; Start-Sleep -Seconds 2; [Shot]::Save($h,"$Out\compare-panel.png")
 } catch { "FAILED: $_"; [Shot]::Save($h,"$Out\failed.png") } finally { Stop-It }
