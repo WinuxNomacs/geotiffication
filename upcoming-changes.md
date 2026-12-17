@@ -13,11 +13,19 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Later**
 
-3. Vector layers: viewing
-4. Vector layers: editing and analysis
-5. Remote files (cloud-optimized GeoTIFF over HTTP)
-6. The raster features marked "Later"
-7. Background themes
+3. What changed between two surveys: swipe, compare, change map
+4. Can I trust this surface, and hand it over: surveyed points, reports, cross-sections, how a file was made
+5. See it while you change it: draggable histogram, indices, live layers
+6. From raw surface to clean ground: repairs, smoothing, slope over a distance
+7. Water and sight: fill with water, viewshed, watershed
+8. Vector layers: viewing
+9. Vector layers: editing and analysis
+10. Remote files (cloud-optimized GeoTIFF over HTTP), and a folder of tiles as one layer
+11. The raster features marked "Later"
+12. Background themes
+
+3 to 7 come from research into ArcGIS, and the user chose them on 2026-12-16: [docs/arcgis-features.md](docs/arcgis-features.md). Their place before the vector
+layers is a proposal that the user has not confirmed.
 
 **Done**
 
@@ -2079,13 +2087,15 @@ Each is planned in detail with the user before it is built.
    Python package. Planned: see [above](#done-python-sdk).
 2. **Packaging and first release.** Done: see [above](#done-packaging-and-first-release).
 3. **macOS.** See [below](#macos-for-the-session-on-the-users-mac).
-4. **Vector layers: viewing.**
-5. **Vector layers: editing and analysis.** Needs GEOS, which is LGPL and left out today, or a replacement. Decide
+4. **Five phases with features of ArcGIS** (3 to 7 in the list at the top): contents, sources and what is left to decide are in
+   [docs/arcgis-features.md](docs/arcgis-features.md).
+5. **Vector layers: viewing.** Points would come earlier, with the check against surveyed points.
+6. **Vector layers: editing and analysis.** Needs GEOS, which is LGPL and left out today, or a replacement. Decide
    before this phase.
-6. **Remote files.** Reading by HTTP range. Needs limits on where it may connect, since a file or project could name
+7. **Remote files.** Reading by HTTP range. Needs limits on where it may connect, since a file or project could name
     an internal address.
-7. **The raster features marked "Later"** in the [feature list](docs/qgis-raster-features.md).
-8. **Background themes.** Other backgrounds behind the map than the grid, such as deep space or sky, chosen by the user
+8. **The raster features marked "Later"** in the [feature list](docs/qgis-raster-features.md).
+9. **Background themes.** Other backgrounds behind the map than the grid, such as deep space or sky, chosen by the user
     (asked for on 2026-12-13).
 
 QGIS is GPL-2.0 and this program is MIT or Apache-2.0: follow its behaviour, but copy none of its code, icons or text.
@@ -2138,3 +2148,4 @@ QGIS is GPL-2.0 and this program is MIT or Apache-2.0: follow its behaviour, but
   ([details](#done-python-sdk)).
 - 2026-12-16: the first release: zip and MSI for Windows, a tarball for Linux, the package on PyPI; unsigned, then signed by the
   SignPath Foundation; the MSI made with WiX Toolset 7 ([details](#done-packaging-and-first-release)).
+- 2026-12-16: five themes from ArcGIS become phases; a web page file for sharing does not ([details](docs/arcgis-features.md)).
