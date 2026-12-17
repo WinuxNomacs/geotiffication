@@ -8,24 +8,30 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 
 **Up next**
 
-1. macOS: full support, built, tested and searched for faults with the user on their Mac, in a session there ([what is known](#macos-for-the-session-on-the-users-mac))
-2. Signed programs for Windows: the user applies to the SignPath Foundation, which takes only projects that have been released. Starts once they accept.
+The user's priorities of 2026-12-17: comparing surveys, seeing while changing, water and sight, and vector viewing, in the order that the design asks for
+([why this order](#why-this-order)).
+
+1. Compare two layers: swipe, flicker, and the command `compare` ([plan](#next-compare-two-layers))
+2. Vector layers: viewing, with points from CSV files
+3. See it while you change it: histogram to drag, light from several sides, values between two limits, indices, live layers
+4. What changed between two surveys: change map, numbered areas of cut and fill, lining up
+5. Water and sight: fill with water, viewshed, watershed
+
+**Before the next release** (the user, 2026-12-17)
+
+- macOS: full support, built, tested and searched for faults with the user on their Mac, in a session there ([what is known](#macos-for-the-session-on-the-users-mac))
+- Signed programs for Windows: the user applies to the SignPath Foundation, which takes only projects that have been released. Starts once they accept.
 
 **Later**
 
-3. What changed between two surveys: swipe, compare, change map
-4. Can I trust this surface, and hand it over: surveyed points, reports, cross-sections, how a file was made
-5. See it while you change it: draggable histogram, indices, live layers
-6. From raw surface to clean ground: repairs, smoothing, slope over a distance
-7. Water and sight: fill with water, viewshed, watershed
-8. Vector layers: viewing
-9. Vector layers: editing and analysis
-10. Remote files (cloud-optimized GeoTIFF over HTTP), and a folder of tiles as one layer
-11. The raster features marked "Later"
-12. Background themes
+6. Can I trust this surface, and hand it over: surveyed points, reports, cross-sections, how a file was made
+7. From raw surface to clean ground: repairs, smoothing, slope over a distance
+8. Vector layers: editing and analysis
+9. Remote files (cloud-optimized GeoTIFF over HTTP), and a folder of tiles as one layer
+10. The raster features marked "Later"
+11. Background themes
 
-3 to 7 come from research into ArcGIS, and the user chose them on 2026-12-16: [docs/arcgis-features.md](docs/arcgis-features.md). Their place before the vector
-layers is a proposal that the user has not confirmed.
+1 and 3 to 7 come from research into ArcGIS: [docs/arcgis-features.md](docs/arcgis-features.md).
 
 **Done**
 
@@ -144,6 +150,60 @@ layers is a proposal that the user has not confirmed.
 - Project setup and stack research (2026-12-12): this file, `CLAUDE.md`, `README.md`.
 
 Each phase is planned with the user before it is built.
+
+## Why this order
+
+Read in the code on 2026-12-17. Two pieces carry the rest, and the order builds each before it is needed, so that nothing is built twice:
+
+- **Vector data on the map.** Today a layer is a raster, a basemap or a missing file (`LayerData` in `crates/core/src/map.rs`). `zones`, `volume`,
+  `edit` and `contours` read or write vector files already, but the map cannot show them. The numbered areas of a change map, the shore of a lake, streams,
+  contours and surveyed points all need it.
+- **Live layers:** rasters that are computed and have no file. The threads that draw (`reader.rs` in the app) open a file for each layer. "Surface minus
+  surface" for the change map, and the depth of water, are such layers.
+
+So comparing surveys is in two phases. Swipe and `compare` need neither piece, and come first. The change map comes after both.
+
+## Next: compare two layers
+
+Planned 2026-12-17, not built. Waits for the user's go-ahead.
+
+### Part 1: swipe and flicker in the window
+
+- **Start:** "Compare with" in the "..." menu of a layer in the panel "Layers", which lists the other rasters.
+- **The map:** a line to drag, with the name of each layer on its side. The left side shows the map without the right layer, and the right side without the
+  left one. All other layers and basemaps stay as they are.
+- **A small bar above the map:** upright or level line, swap sides, "Same colours", close. Escape closes it too.
+- **Flicker:** while the space bar is held, the whole map shows the one layer, and then the other again. Nothing flashes by itself, since fast flashing
+  can harm people.
+- **"Same colours":** both sides in the style of the left layer, with one range that covers both, so that a difference in colour is one in value. Only for
+  layers that show one band, and only while comparing: the layers keep their styles.
+- **A click** shows the values of both layers, as now, and their difference when both show one band.
+- **"Save picture"** writes the map with its line, since it writes what the map shows.
+- **Not kept in projects:** it would need a new version of the format, which 0.1.0 could not open.
+- **Code:** a clip for each layer in `Tiles::draw` (`tiles.rs`) and for basemaps (`canvas.rs`), and the same in `draw_map` (`map_picture.rs`).
+
+### Part 2: `compare`
+
+- **`geotiffy compare old.tif new.tif --tolerance 0.02`** says in a sentence whether the files are the same, and then: size, place, coordinate system, bands
+  and value for no data, the share of pixels that differ, the mean and the largest difference with its place, the root mean square, and pixels that only
+  one of them has.
+- **Same** means the same grid, coordinate system and bands, and all values within the tolerance, which is 0 unless given. Metadata and compression do not count.
+- **Files on other grids** are different, and still get their numbers where they overlap, brought onto one grid as `calculate` does.
+- **Exit code 3** when they differ, so that a script can tell that from a failure (1).
+- **Also** with `--json`, in Python (`old.compare(new)`), and in the window as "Compare" in the panel "Analyse".
+- **Code:** one pass in blocks over `sheets.rs`, which already brings files onto one grid.
+
+### What can go wrong (each gets a test)
+
+| What | What happens |
+|---|---|
+| One of the two layers is closed, hidden or replaced while comparing | Comparing ends, and the map is whole again |
+| The line is dragged to the edge, or the window gets smaller | The line stays where it can be reached |
+| Dragging the line near a tool that draws, or the brush | The line wins only on its handle |
+| Layers in other coordinate systems, or half see-through | Both sides are clipped at the same place on the screen, and no tile is drawn twice |
+| Space is pressed in a text field | It types a space |
+| Files that do not overlap | `compare` says so, and gives no numbers |
+| Missing values, also NaN, in one file or in both | Missing in both is the same. Missing in one is counted by itself |
 
 ## Stack: Rust or Go
 
@@ -2087,9 +2147,9 @@ Each is planned in detail with the user before it is built.
    Python package. Planned: see [above](#done-python-sdk).
 2. **Packaging and first release.** Done: see [above](#done-packaging-and-first-release).
 3. **macOS.** See [below](#macos-for-the-session-on-the-users-mac).
-4. **Five phases with features of ArcGIS** (3 to 7 in the list at the top): contents, sources and what is left to decide are in
+4. **The phases with features of ArcGIS** (1 and 3 to 7 in the list at the top): contents, sources and what is left to decide are in
    [docs/arcgis-features.md](docs/arcgis-features.md).
-5. **Vector layers: viewing.** Points would come earlier, with the check against surveyed points.
+5. **Vector layers: viewing.** Second in the list at the top.
 6. **Vector layers: editing and analysis.** Needs GEOS, which is LGPL and left out today, or a replacement. Decide
    before this phase.
 7. **Remote files.** Reading by HTTP range. Needs limits on where it may connect, since a file or project could name
@@ -2149,3 +2209,5 @@ QGIS is GPL-2.0 and this program is MIT or Apache-2.0: follow its behaviour, but
 - 2026-12-16: the first release: zip and MSI for Windows, a tarball for Linux, the package on PyPI; unsigned, then signed by the
   SignPath Foundation; the MSI made with WiX Toolset 7 ([details](#done-packaging-and-first-release)).
 - 2026-12-16: five themes from ArcGIS become phases; a web page file for sharing does not ([details](docs/arcgis-features.md)).
+- 2026-12-17: comparing surveys, seeing while changing, water and sight, and vector viewing come first, in the order that the design asks for;
+  macOS is tested before the next release.

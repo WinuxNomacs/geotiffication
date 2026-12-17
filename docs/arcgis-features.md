@@ -1,7 +1,7 @@
 # ArcGIS features: what Geotiffy takes up, in its own way
 
 **Themes chosen by the user, 2026-12-16:** 1, 2, 3, 4 and 5 below. Each is a phase, planned in detail with the user before it is built, so the
-contents here are proposals.
+contents here are proposals. The order in which they are built is in [upcoming-changes.md](../upcoming-changes.md).
 
 Features of ArcGIS Pro, its extensions and Drone2Map that the [list from QGIS](qgis-raster-features.md) lacks, or has as "Later".
 QGIS often has a plugin for them. What Geotiffy adds is that they are built in, work together, need no setup, and give the same result
