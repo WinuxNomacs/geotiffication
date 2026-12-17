@@ -133,7 +133,7 @@ pub fn run(arguments: &Arguments) -> Result<(), Box<dyn Error>> {
     }
     if drawing.is_rough {
         output::note(
-            "drawn roughly, from samples, since a file is large and has no overviews. The window builds them",
+            "drawn roughly, from samples, since a file is large and has no overviews. `geotiffy overviews` builds them",
         );
     }
     Ok(())

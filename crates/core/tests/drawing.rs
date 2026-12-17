@@ -191,6 +191,71 @@ fn what_the_map_cannot_hold_is_left_out() {
     raster.draw(&style, far, 256, 256).unwrap();
 }
 
+/// Draws a raster without a place, stored in rows, at its actual size from the top left corner.
+fn draw_rows(size: (usize, usize), (width, height): (usize, usize)) -> Drawing {
+    let (_folder, path) = file(|path| test_files::write_rows(path, size, 1));
+    let raster = placed(&path, None);
+    let style = Style::grey(Channel {
+        range: Range::new(0.0, 255.0),
+        ..Channel::new(1, Rule::Typed)
+    });
+    let area = Area {
+        west: 0.0,
+        south: -(height as f64),
+        east: width as f64,
+        north: 0.0,
+    };
+    raster.draw(&style, area, width, height).unwrap()
+}
+
+fn assert_shows_the_rows(drawing: &Drawing) {
+    assert!(!drawing.is_rough);
+    for row in 0..drawing.picture.height {
+        for column in 0..drawing.picture.width {
+            let expected = test_files::value_in_rows(column, row);
+            assert_eq!(
+                level(drawing, column, row),
+                Some(expected),
+                "{column}, {row}"
+            );
+        }
+    }
+}
+
+/// The window draws tiles next to each other at once when a file is stored in rows: here seven.
+#[test]
+fn a_wide_and_low_drawing_shows_every_pixel() {
+    assert_shows_the_rows(&draw_rows((21_600, 2048), (7 * 512, 512)));
+    assert_shows_the_rows(&draw_rows((21_600, 8192), (12 * 512, 512)));
+}
+
+/// Overviews are of no use at the actual size, so samples would stay there for good.
+#[test]
+fn a_very_wide_raster_stored_in_rows_shows_every_pixel_at_its_actual_size() {
+    assert_shows_the_rows(&draw_rows((92_160, 600), (512, 512)));
+}
+
+#[test]
+fn a_large_drawing_comes_from_overviews_and_not_from_samples() {
+    let (_folder, path) = file(test_files::write_survey);
+    test_files::build_overviews(&path, "AVERAGE", &[2, 4, 8, 16], true);
+    let raster = placed(&path, None);
+    let style = raster.raster().first_style().unwrap();
+    let drawing = raster.draw(&style, raster.extent(), 4000, 4000).unwrap();
+    assert!(!drawing.is_rough);
+}
+
+/// Such a file is too small to get overviews, so nothing would ever replace the samples.
+#[test]
+fn a_raster_that_gets_no_overviews_is_not_drawn_from_samples() {
+    let (_folder, path) = file(|path| test_files::write_rows(path, (70_000, 700), 100));
+    let raster = placed(&path, None);
+    assert!(!raster.raster().needs_overviews());
+    let style = raster.raster().first_style().unwrap();
+    let drawing = raster.draw(&style, raster.extent(), 5000, 50).unwrap();
+    assert!(!drawing.is_rough);
+}
+
 #[test]
 fn a_large_raster_without_overviews_is_drawn_from_samples() {
     let (_folder, path) = file(test_files::write_survey);

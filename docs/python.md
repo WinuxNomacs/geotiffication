@@ -20,12 +20,13 @@ option.
 
 ## Install
 
-The package is not on PyPI yet. [Prepare the build](../README.md#build-it), and then build and install it from the folder of the
-repository:
+```
+pip install geotiffy
+```
 
-```
-pip install ./crates/python
-```
+There are packages for Windows, and for Linux with glibc 2.34 or newer (such as Ubuntu 22.04, Debian 12, Fedora 35 and RHEL 9), both for
+64-bit Intel and AMD processors. There is none for macOS yet, and no source package: elsewhere, [prepare the
+build](../README.md#build-it) and run `pip install ./crates/python` in the folder of the repository.
 
 This brings numpy along, and only the library: the program with its window and commands is a separate file. `geotiffy.licences()` gives
 the licences of Geotiffy and of everything inside the package.

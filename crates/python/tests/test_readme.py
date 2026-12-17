@@ -72,6 +72,16 @@ def test_the_examples_in_the_readme_do_what_they_say(folder, capsys, surface):
     check_edits(surface)
 
 
+@pytest.mark.filterwarnings("ignore::geotiffy.InexactConversion")
+def test_the_example_on_pypi_does_what_it_says(folder, surface):
+    before = names(folder)
+    run_examples("crates/python/README.md", 1)
+    results = ["height.tif", "lines.geojson", "small.tif", "surface.old.tif", "surface.png"]
+    assert names(folder) == sorted([*before, *results])
+    assert np.array_equal(geotiffy.open("height.tif").read(), surface - 60, equal_nan=True)
+    assert geotiffy.open("surface.tif").at(393250, 5817250).values == [98.5]
+
+
 def check_edits(surface):
     """A level lake, and no heap."""
     assert np.array_equal(geotiffy.open("surface.old.tif").read(), surface, equal_nan=True)

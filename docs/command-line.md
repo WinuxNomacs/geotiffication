@@ -473,7 +473,7 @@ A style that is damaged, made by a later version, or names a band that the file 
 the one beside the file. The window opens such a file in its first look instead, and says why.
 
 Of a large file without overviews only samples are read, so the picture is rough. A note on stderr says so, and the exit code
-is still 0. Opening the file in the window once builds its overviews.
+is still 0. [`geotiffy overviews`](#overviews) builds them, and so does opening the file in the window.
 
 ## Projects
 

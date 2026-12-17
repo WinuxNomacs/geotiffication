@@ -621,6 +621,28 @@ fn picture_draws_a_file_in_the_style_it_is_given_or_that_is_kept_beside_it() {
 }
 
 #[test]
+fn picture_of_a_large_file_names_the_command_that_makes_it_sharp() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("survey.tif");
+    test_files::write_survey(&path);
+    let run = |arguments: &[&str]| {
+        let mut command = geotiffy();
+        command.args(arguments).current_dir(folder.path());
+        let output = command.output().unwrap();
+        let errors = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert_eq!(output.status.code(), Some(0), "{errors}");
+        errors
+    };
+    let errors = run(&["picture", "survey.tif", "rough.png"]);
+    assert!(
+        errors.contains("`geotiffy overviews` builds them"),
+        "{errors}"
+    );
+    run(&["overviews", "survey.tif"]);
+    assert_eq!(run(&["picture", "survey.tif", "sharp.png"]), "");
+}
+
+#[test]
 fn picture_draws_a_project_with_the_styles_of_its_layers() {
     let (folder, path) = sample("sample.tif");
     let at = |name: &str| folder.path().join(name);

@@ -24,6 +24,9 @@ struct Shown {
 /// The most pixels worth decoding for one picture. More than this takes over a second, so samples have to do.
 pub(crate) const MAX_DECODED: usize = 32 * 1024 * 1024;
 
+/// The same where samples would stay for good, since no overviews come that would replace them. Takes a few seconds.
+const MAX_DECODED_FOR_GOOD: usize = 8 * MAX_DECODED;
+
 /// The side of the square read for each sample.
 const PATCH_SIDE: usize = 32;
 
@@ -162,6 +165,22 @@ impl Raster {
                 self.ground(),
             ),
         }
+    }
+
+    /// Whether to read all of `window`, in `width` by `height` pixels, rather than samples of it.
+    pub(crate) fn is_worth_reading(&self, window: Window, width: usize, height: usize) -> bool {
+        let block = (self.info().bands.iter())
+            .map(|band| band.block_size.0.saturating_mul(band.block_size.1))
+            .max();
+        // At the actual size overviews are of no use.
+        let is_for_good =
+            (width, height) == (window.width, window.height) || !self.needs_overviews();
+        // A block is decoded whole, in memory.
+        let most = match is_for_good && block.is_none_or(|pixels| pixels <= MAX_DECODED) {
+            true => MAX_DECODED_FOR_GOOD,
+            false => MAX_DECODED,
+        };
+        self.decoded_pixels(window, width, height) <= most
     }
 
     /// The number of pixels that GDAL has to decode to read `window` in `width` by `height` pixels.

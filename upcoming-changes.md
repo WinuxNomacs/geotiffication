@@ -261,7 +261,10 @@ PyPI gets one wheel each for Windows and Linux.
 
 **Where the work stands (2026-12-16):** parts 1 to 3 are done and merged (results of [part 1](#results-of-packaging-part-1),
 [part 2](#results-of-packaging-part-2) and [part 3](#results-of-packaging-part-3)). Of part 4, the [review](#results-of-the-release-part-41-the-review) is done and
-merged, and the documents are next.
+merged. The documents and a trial run are done on the branch `release/0.1.0`
+([results](#results-of-the-release-part-42-and-43)). The user tried the
+installer, the zip and a file of 40,000 x 40,000 pixels, and all worked. With an image from NASA squares stayed on the map: corrected
+([what it was](#squares-that-stayed-on-the-map)), and a new trial run is green. Waiting for the user: a yes to the tag.
 
 Each part is a branch, merged when tested, with `README.md` and `upcoming-changes.md` kept current.
 
@@ -418,12 +421,46 @@ people, names in folders or metadata. Coordinates are those of cities, and of th
 - [x] D9. When nobody reads stderr any more, the program ends with code 101 although the file is complete (`eprintln!`).
 - [x] D10. `edit --value 255,0,0` says "set to 255, 0" (`edit.rs`; the window has the same, `editing/work.rs`).
 - [x] D11. The formula with a quoted file name in the guide fails in Windows PowerShell 5.1 (`docs/command-line.md`).
-- [ ] D12. The documents have to say, with the release: where to get it, glibc 2.34 or newer on Linux, no macOS yet, no source package.
+- [x] D12. The documents have to say, with the release: where to get it, glibc 2.34 or newer on Linux, no macOS yet, no source package.
 - [x] D13. Python: `crs=numpy.int64(4326)` raises `TypeError` (`_crs.py`).
 
 **Packaging**
 
 - [x] P1. `pypi.yml` reads the proof of origin without asking for the permission `attestations: read`.
+
+### Results of the release, part 4.2 and 4.3
+
+2026-12-16, on the branch `release/0.1.0`, which is merged right before the tag, since its README links to the release.
+
+- **Documents:** `CHANGELOG.md`, whose section is also the text of the draft release, "Install" in the README, and a page for PyPI
+  (`crates/python/README.md`). The workflow stops a tag that the changelog says nothing of.
+- **Rehearsal of the upload:** `pypi.yml`, started by hand with the number of a trial run, uploads its packages to TestPyPI. Done on 2026-12-16 with the trial run's
+  packages (run 49919860489). TestPyPI knows the environment `testpypi`, and PyPI knows `pypi` (the user's entry there was compared, and matches). It
+  can be 0.1.0, since TestPyPI and PyPI count versions apart.
+- **Trial run** 49909620296 is green, with the installer tested on GitHub's machine. Its files were then tried here: the tarball as the README
+  says on clean Ubuntu 24.04 and Debian 12, the zip in a folder with a space and an accent, and both Python packages with Python 3.11. The
+  files are in `ignored/trial` on the development computer.
+- **The installer, tried by the user** on Windows, 2026-12-16: installed only for them without an administrator, "Open with" and a double-click on
+  a `.tif`, the question about unsaved edits, uninstalled, and installed again. All of it worked.
+
+### Squares that stayed on the map
+
+2026-12-16, on the branch `fix-blotches`. The user opened NASA's Blue Marble (21,600 x 21,600 pixels, stored in single rows) and saw squares
+of one colour at some zoom levels that never became sharp. These are the samples that stand in until a file has overviews. They were also used where
+no overviews would ever replace them, in four cases:
+
+- **Tiles drawn together:** those next to each other are drawn at once when a file is stored in rows. Without a conversion to another
+  coordinate system, an area as high as it is wide was read for them, which seemed too much to read. Now only what is drawn is read.
+- **Files wider than about 65,000 pixels, stored in rows,** at their actual size, where overviews are of no use.
+- **Large drawings** from a file that has overviews.
+- **Files of 33 to 50 million pixels** seen whole, which are too small to get overviews.
+
+Samples are now used only where overviews will replace them, or where more than 268 million pixels would have to be decoded at once
+(`is_worth_reading` in `crates/core/src/picture.rs`, `net` in `crates/core/src/placed.rs`, tests in `crates/core/tests/drawing.rs`, each seen failing).
+
+Checked in the real window with NASA's file at eight zoom levels, and with one of 92,160 x 8,000 pixels, against the program of the trial run: it showed the
+squares, the corrected one shows none. The second trial run (49933286336) is green on Windows and Linux, with Python and the installer. Its zip and
+its tarball (on Ubuntu 24.04) draw NASA's file without samples. Its files are now those in `ignored/trial`.
 
 ### Results of packaging, part 1
 
