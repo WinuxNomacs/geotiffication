@@ -355,6 +355,30 @@ fn clicks_on_the_line_reach_the_map_and_its_tools() {
 }
 
 #[test]
+fn the_map_stays_where_it_is_when_the_line_goes_while_it_is_dragged() {
+    let (_folder, mut window) = compare_two();
+    let view = app(&mut window).view;
+    let on_line = app(&mut window).canvas.center() + vec2(0.0, 90.0);
+    window.hover_at(on_line);
+    window.step();
+    window.drag_at(on_line);
+    window.step();
+    window.hover_at(on_line + vec2(40.0, 0.0));
+    window.step();
+    window.key_press(Key::Space);
+    window.run_steps(2);
+    assert_eq!(shows(&mut window), Some(Shows::Left));
+    window.hover_at(on_line + vec2(90.0, 0.0));
+    window.run_steps(2);
+    assert_eq!(app(&mut window).view, view);
+    window.drop_at(on_line + vec2(90.0, 0.0));
+    window.run_steps(2);
+    // The next drag is the map's again.
+    drag(&mut window, on_line, on_line + vec2(40.0, 0.0));
+    assert_ne!(app(&mut window).view, view);
+}
+
+#[test]
 fn a_level_line_stays_below_the_tools() {
     let (_folder, mut window) = compare_two();
     click(&mut window, "Level line");

@@ -144,6 +144,13 @@ fn a_difference_far_beyond_the_tolerance_is_never_rounding() {
     };
     assert!(!is_same(1e7, 1e7 + 1.0, 0.01));
     assert!(is_same(1e7, 1e7 + 1.0, 1.0));
+    // Whole numbers that stand for tenths of a degree, from 273.15 below zero up.
+    for (name, value) in [("a.tif", 0_i16), ("b.tif", 1)] {
+        test_files::write_numbers(&at(name), (1, 1), &[value]);
+        test_files::give_meaning(&at(name), 0.1, -273.15);
+    }
+    assert!(compare(&at("a.tif"), &at("b.tif"), 0.1).is_same());
+    assert!(!compare(&at("a.tif"), &at("b.tif"), 0.0999).is_same());
     // The difference itself is more than a number can hold.
     test_files::write_numbers(&at("a.tif"), (1, 1), &[1.7e308]);
     test_files::write_numbers(&at("b.tif"), (1, 1), &[-1.7e308]);

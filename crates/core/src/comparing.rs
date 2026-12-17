@@ -250,7 +250,7 @@ const APART: &str = "the files do not overlap";
 struct Tally {
     tolerance: f64,
     /// For both files: how far a stored number can lie from the one that was meant, as a part of it, and the offset that
-    /// was added to it.
+    /// was added to it. The sum is rounded once more, to 64 bits.
     rounding: [(f64, f64); 2],
     pixels: u64,
     different: u64,
@@ -268,7 +268,7 @@ impl Tally {
             let is_short = ["Float16", "Float32"].contains(&band.data_type.as_str());
             let part = match is_short {
                 true => f64::from(f32::EPSILON) / 2.0,
-                false => f64::EPSILON,
+                false => 0.0,
             };
             (part, band.conversion.1)
         });
@@ -297,8 +297,9 @@ impl Tally {
                     self.pixels += 1;
                     // 100.02 less 100 is a little more than 0.02 in a file with 32 bits.
                     let [(part, offset), (other_part, other_offset)] = self.rounding;
-                    let rounding =
-                        (one - offset).abs() * part + (other - other_offset).abs() * other_part;
+                    let rounding = (one - offset).abs() * part
+                        + (other - other_offset).abs() * other_part
+                        + (one.abs() + other.abs()) * f64::EPSILON;
                     let most = self.tolerance + rounding.min(self.tolerance * MOST_FORGIVEN);
                     self.different += u64::from(difference.abs() > most);
                     self.sum += difference;

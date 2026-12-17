@@ -93,7 +93,8 @@ impl Comparing {
             true => (window.height(), self.covered + BESIDE, BESIDE),
             false => (window.width(), MARGIN, MARGIN),
         };
-        let first = first.min(length / 2.0);
+        // On a small map the room below the tools counts for more than that at the other end.
+        let first = first.min((length - last).max(length / 2.0));
         (self.place * length).clamp(first, (length - last).max(first))
     }
 
@@ -173,17 +174,16 @@ impl Comparing {
     /// Lets the line be dragged beside its grip. Returns whether the pointer has it, so that the map stays where it is.
     /// Clicks and the wheel go to the map there, as everywhere.
     fn hold(&mut self, ui: &Ui, map: &egui::Response, window: Rect) -> bool {
-        let Some(line) = self.line(window) else {
-            self.is_held = false;
-            return false;
-        };
-        let near = Rect::from_points(&line).expand(REACH);
+        let line = self.line(window);
+        let near = line.map_or(Rect::NOTHING, |line| Rect::from_points(&line).expand(REACH));
         if map.drag_started_by(egui::PointerButton::Primary) {
             let began = ui.input(|input| input.pointer.press_origin());
             self.is_held = began.is_some_and(|began| near.contains(began));
         }
+        // Until the button is let go, also when the space bar has taken the line away.
         self.is_held &= map.dragged_by(egui::PointerButton::Primary);
         if self.is_held
+            && line.is_some()
             && let Some(pointer) = map.interact_pointer_pos()
         {
             self.move_to(pointer, window);
@@ -191,7 +191,7 @@ impl Comparing {
         let is_near = map
             .hover_pos()
             .is_some_and(|pointer| near.contains(pointer));
-        if self.is_held || is_near && !map.dragged() {
+        if line.is_some() && self.is_held || is_near && !map.dragged() {
             self.show_cursor(ui);
         }
         self.is_held
@@ -605,6 +605,9 @@ mod tests {
             };
             assert_eq!(edges, [at; 4]);
         }
+        // Tools that cover more than half of a small map.
+        (comparing.place, comparing.covered) = (0.5, 120.0);
+        assert_eq!(comparing.line(WINDOW).unwrap()[0].y, 206.0);
         // Smaller than the margins on both sides.
         let tiny = Rect::from_min_max(pos2(0.0, 0.0), pos2(10.0, 10.0));
         assert_eq!(comparing.line(tiny).unwrap()[0].y, 5.0);
