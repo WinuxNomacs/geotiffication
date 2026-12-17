@@ -32,7 +32,9 @@ The user's priorities of 2026-12-17: comparing surveys, seeing while changing, w
 
 2 to 6 come from research into ArcGIS: [docs/arcgis-features.md](docs/arcgis-features.md).
 
-**Where to go on** (2026-12-17): vector viewing is planned [below](#next-vector-layers-viewing), and decided. Part 1 is built. Part 2 is next: first the choice of what draws, by timing.
+**Where to go on** (2026-12-17, from a Windows computer to the user's Mac): **macOS is next**, [with all that is known](#macos-for-the-session-on-the-users-mac).
+Vector viewing waits meanwhile. Its part 1 is in `main`. Its part 2 has only begun, on the branch `vector-map`: `crates/core/src/ink.rs` draws lines and fills with smooth
+edges, its tests pass, and nothing uses it yet. [How it goes on](#next-vector-layers-viewing).
 
 **Done**
 
@@ -224,7 +226,9 @@ Planned 2026-12-17 with the user, from reading the code and GDAL's source.
 
 ### What can draw them, checked 2026-12-17 from crates.io and GitHub
 
-To be chosen in part 2, after timing a tile with a million corners:
+Our own was chosen at the start of part 2, if its speed holds: in lines with corners close together, the cover of a pixel is best taken from its distance to the nearest
+piece, and fills need only a small pass over the rows. It is written (`ink.rs` on the branch `vector-map`), but not timed yet. Next: draw a placed `Features` into a tile, and time one with
+a million corners.
 
 | | Upkeep | Comes with |
 |---|---|---|
@@ -2238,24 +2242,47 @@ On 2026-12-13, with rasterio 1.5.2 on 20 threads, on a generated 40,000 x 40,000
 
 ## macOS: for the session on the user's Mac
 
-After the first release (the user's decision, 2026-12-16): full support for macOS, with testing and a search for faults, in a session on
-the user's Mac. Geotiffy has never been built or run on macOS.
+Full support for macOS, with testing and a search for faults, in a session on the user's Mac (the user's decisions of 2026-12-16 and 2026-12-17), before the next
+release. Geotiffy has never been built or run on macOS. As in every phase: plan it with the user first, and work on a branch.
 
-**To begin:** check the repository out, install Xcode's command line tools, CMake and Rust, and follow "Environment" in `CLAUDE.md`. Ask first
-whether the Mac has Apple silicon or an Intel processor: an Intel one needs its own build.
+**To begin**
 
-**Written for macOS, and never tried:**
+1. Ask whether the Mac has Apple silicon or an Intel processor (`uname -m`), and which macOS. Everything so far is meant for Apple silicon. An Intel one needs its own build.
+2. Check the tools, and ask the user before installing any: Xcode's command line tools (`xcode-select --install`), Rust 1.100.1 as in the release, CMake 3.22.1 or later,
+   `cargo-nextest` 0.9.152, `uv`, and for later `cargo-deny`. macOS brings `sqlite3`.
+3. `cargo xtask fetch`, then `cargo nextest run --release --locked --workspace`. The first build compiles GDAL and PROJ and takes minutes: run it without a time limit. On
+   Windows 753 tests pass and on Linux 749, since a few are for one system only. Then the Python tests.
+4. Then the window, with pictures of it (`screencapture`). The skill `check-window` knows only Windows and WSL: it needs a part for macOS.
+
+Nothing else has to come along: the tests make their own data. Not in the repository are the large samples of the user's Windows computer (`ignored/`, `data/`), requests in
+`new.md`, and Claude's memory, whose rules for this repository are now in `CLAUDE.md`.
+
+**Written for macOS, and never tried**
+
 - GDAL's C++ runtime is linked in `crates/gdal-src/build.rs`. `.cargo/config.toml` builds for macOS 11 and later, which GDAL may not allow.
+- `GTIFFSetMaxZError` is called by its name in C++ (`crates/core/src/raster.rs`), in the form for Linux. macOS should have the same.
 - `cargo xtask package` makes a tarball for Apple silicon, and refuses libraries that are not part of macOS (`crates/xtask/src/package.rs`).
 - A job for GitHub's Macs: `macos` in `.github/workflows/release.yml` and the tools in `.github/get-tools.sh`, both as of commit `d7f3099`. It never ran:
   on 2026-12-16 GitHub had no free machine within 15 minutes, twice. `release.yml` and `pypi.yml` count the files of a release, so they change with it.
 
-**To look at:** shortcuts with Cmd, file dialogs, the trackpad, sharp text on Retina screens, tests that need a graphics card, dark and light
-mode, and where settings and tiles go.
+**Likely faults,** from reading our code and that of the libraries on 2026-12-17
+
+- **Cmd+Q may lose edits.** winit 0.30.13 only hears of it when the program is ending already (`applicationWillTerminate`), so the question about unsaved edits may never come. Try it
+  first. Windows had a similar fault at shutdown, see `shutdown.rs` in the app.
+- **A double-click on a file in the Finder** comes as an event (`application:openURLs:`) that winit leaves to the program. It needs an app bundle, and code of ours.
+- **Hints say Ctrl** where the keys are Cmd: "Ctrl+O" in `canvas.rs`, "Ctrl+Z", "Ctrl+Y" and "Ctrl+S" in `editing.rs`. The keys themselves follow the system
+  (`Modifiers::COMMAND`).
+- **File dialogs** are opened from a thread of their own. `rfd` 0.18.0 hands them to the main thread, so the window stands still while one is open.
+- **Small and capital letters** are the same in most file names on macOS, as on Windows, but `project.rs` ignores the difference only on Windows.
+
+**To look at:** the trackpad (two fingers, pinching), sharp text and lines on Retina screens, tests that need a graphics card, dark and light mode, full screen, where settings and
+tiles go, files on iCloud and on other drives, memory with large files.
 
 **To decide with the user:** an app for the Dock with file associations, or only the bare program; Apple's approval (a paid developer
 account). Without it macOS blocks a download until it is allowed under System Settings > Privacy & Security, or with
 `xattr -d com.apple.quarantine`.
+
+**When it works:** `README.md`, `docs/python.md`, `crates/python/README.md` and `docs/command-line.md` say that there is no version for macOS yet, or where its files go.
 
 ## Open phases: proposed content
 
@@ -2267,7 +2294,7 @@ Each is planned in detail with the user before it is built.
 3. **macOS.** See [below](#macos-for-the-session-on-the-users-mac).
 4. **The phases with features of ArcGIS** (1 and 3 to 7 in the list at the top): contents, sources and what is left to decide are in
    [docs/arcgis-features.md](docs/arcgis-features.md).
-5. **Vector layers: viewing.** Second in the list at the top.
+5. **Vector layers: viewing.** Begun: see [above](#next-vector-layers-viewing).
 6. **Vector layers: editing and analysis.** Needs GEOS, which is LGPL and left out today, or a replacement. Decide
    before this phase.
 7. **Remote files.** Reading by HTTP range. Needs limits on where it may connect, since a file or project could name

@@ -10,6 +10,12 @@ Stack: Rust, with GDAL and PROJ linked statically, and egui for the app.
 The stack is proven. [upcoming-changes.md](upcoming-changes.md) holds the phases, the stack research, the
 decisions and the results so far.
 
+## Working here
+
+- The user follows progress in `upcoming-changes.md`: keep it current at each step, not only at the end of a phase, and commit unfinished work on its branch early.
+- Claude may push `main` and branches of this repository without asking (the user, 2026-12-12), once they are tested and checked for personal data. Tags, releases and
+  force-pushes still need a yes each time.
+
 ## Environment
 
 Building GDAL and PROJ from source needs more than Rust: a C++ compiler, CMake 3.22.1 or later, and the `sqlite3`
@@ -27,6 +33,12 @@ cargo xtask notices                          # after a change of a library: writ
 uv run --no-editable --project crates/python pytest crates/python    # builds the Python package, and tests it
 uv run --no-editable --project crates/python ruff check crates/python    # and: ruff format crates/python
 uv run --no-editable --project crates/python mypy --config-file crates/python/pyproject.toml crates/python/geotiffy
+```
+
+For quick loops, compile only our own crates without optimising, which takes seconds. One test times out that way, so finish with the plain command above:
+
+```
+cargo nextest run --release --locked --config profile.release.package.geotiffy.opt-level=0 --config profile.release.package.geotiffy-core.opt-level=0 -p geotiffy-core -E 'test(features)'
 ```
 
 The first build of each profile compiles GDAL and PROJ and takes minutes; later ones take seconds. Run it in the background or
