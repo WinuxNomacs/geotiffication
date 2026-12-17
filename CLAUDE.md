@@ -12,7 +12,6 @@ decisions and the results so far.
 
 ## Working here
 
-- The user follows progress in `upcoming-changes.md`: keep it current at each step, not only at the end of a phase, and commit unfinished work on its branch early.
 - Claude may push `main` and branches of this repository without asking (the user, 2026-12-12), once they are tested and checked for personal data. Tags, releases and
   force-pushes still need a yes each time.
 
