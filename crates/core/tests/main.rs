@@ -13,6 +13,7 @@ mod drawing;
 mod drone_survey;
 mod editing;
 mod exporting;
+mod features;
 mod finishing;
 mod formats;
 mod joining;

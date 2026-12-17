@@ -4,11 +4,11 @@ use std::fs;
 use std::path::Path;
 
 use gdal::vector::{Geometry, LayerAccess, OGRwkbGeometryType, geometry_type_flatten};
-use gdal::{Dataset, DatasetOptions, GdalOpenFlags};
 
 use crate::crs::{Conversion, Crs};
 use crate::engine;
 use crate::error::{Error, Result};
+use crate::features::open_vectors;
 use crate::placed::Area;
 use crate::raster::Window;
 
@@ -261,30 +261,15 @@ impl Fill {
 }
 
 fn load(file: &Path, field: Option<&str>) -> Result<Outlines> {
-    engine::start();
-    let cannot = |error: std::io::Error| Error::new(error.to_string());
-    let about = fs::metadata(file).map_err(cannot)?;
-    if !about.is_file() {
-        return Err(Error::new("not a file"));
-    }
-    if about.len() > MOST_BYTES {
+    // What cannot be read here is said better by what opens it.
+    if fs::metadata(file).is_ok_and(|about| about.len() > MOST_BYTES) {
         return Err(Error::new("the file is too large"));
     }
-    // An absolute path to a file that exists is never taken for anything else by GDAL.
-    let path = std::path::absolute(file).map_err(cannot)?;
-    engine::forget_error();
-    let dataset = Dataset::open_ex(
-        &path,
-        DatasetOptions {
-            open_flags: GdalOpenFlags::GDAL_OF_READONLY | GdalOpenFlags::GDAL_OF_VECTOR,
-            allowed_drivers: Some(&["GeoJSON", "ESRI Shapefile"]),
-            ..Default::default()
-        },
-    )
-    .map_err(|_| match engine::failure() {
-        Some(error) => error,
-        None => Error::new("it is neither GeoJSON nor a Shapefile"),
-    })?;
+    let dataset = open_vectors(
+        file,
+        &["GeoJSON", "ESRI Shapefile"],
+        "it is neither GeoJSON nor a Shapefile",
+    )?;
 
     let mut list = Vec::new();
     let mut crs: Option<Crs> = None;
