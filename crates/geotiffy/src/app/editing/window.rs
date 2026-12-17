@@ -345,6 +345,7 @@ impl App {
 
     /// Keeps the window open when closing it would lose edits, and asks what to do with them.
     pub(in crate::app) fn ask_before_leaving(&mut self, context: &egui::Context) {
+        #[cfg_attr(not(windows), expect(unused_mut))]
         let mut is_closing = context.input(|input| input.viewport().close_requested());
         let is_at_risk = !self.at_risk(Leaving::Close).is_empty() || self.project_has_changes();
         #[cfg(windows)]
