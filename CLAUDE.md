@@ -68,7 +68,7 @@ After a change to the app, use the `check-window` skill: the tests draw without 
 - `crates/gdal-src`: builds the official releases of GDAL and PROJ, with datum grids and a newer libpng inside, and replaces the
   crates.io package of that name. To update one, change its version and checksum in `downloads.rs`. `border.rs` changes two grids and
   PROJ's database: after an update of PROJ the build stops once and prints a new checksum for it. After an update of GDAL, check whether it still needs
-  `renew_png`, `repair_readers`, `refuse_named_files` and `repair_threads` in `build.rs`.
+  `renew_png`, `repair_readers`, `refuse_named_files`, `repair_threads` and `repair_lerc` in `build.rs`.
 - `crates/python`: the Python package, with PyO3 and maturin. It only translates between Python and the engine.
 - `THIRD-PARTY.txt`: the notices of everything built in, which every copy of the program carries (`licences.rs` in the core). The lists in
   `crates/xtask/src/notices.rs` name what is not written in Rust.

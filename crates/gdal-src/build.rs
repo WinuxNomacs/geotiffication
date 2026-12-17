@@ -45,6 +45,7 @@ fn main() {
     repair_readers(&gdal);
     refuse_named_files(&gdal);
     repair_threads(&gdal);
+    repair_lerc(&gdal);
 
     let system = required_env("CARGO_CFG_TARGET_OS");
     let msvc = required_env("CARGO_CFG_TARGET_ENV") == "msvc";
@@ -364,6 +365,69 @@ CPLWorkerThreadPool *GDALGetGlobalThreadPool(int nThreads)
     std::lock_guard oGuard(GetMutexThreadPool());
     ForgetThreadPoolOfParent();
 ",
+            ),
+        ],
+    );
+}
+
+/// LERC stores the lowest value of each block of 8 x 8 pixels in the smallest type that holds it, and tested that by casting
+/// to the type and back. A cast to a type that cannot hold the value is undefined in C++, and Apple's clang on ARM took
+/// 258 for a byte: it stored 2, and those 64 pixels came back 256 too low. Now each type is asked whether the value fits
+/// before the cast.
+fn repair_lerc(gdal: &Path) {
+    change(
+        &gdal.join("third_party/LercLib/Lerc2.h"),
+        &[
+            (
+                "template<class T>
+int Lerc2::TypeCode(T z, DataType& dtUsed) const
+{
+  Byte b = (Byte)z;",
+                "template<class I, class T>
+static inline I NarrowOrZero(T z)
+{
+  const double d = (double)z;
+  return d >= (double)std::numeric_limits<I>::lowest() && d <= (double)std::numeric_limits<I>::max() ? (I)z : (I)0;
+}
+
+template<class T>
+int Lerc2::TypeCode(T z, DataType& dtUsed) const
+{
+  Byte b = NarrowOrZero<Byte>(z);",
+            ),
+            (
+                "      signed char c = (signed char)z;
+      int tc = (T)c == z",
+                "      signed char c = NarrowOrZero<signed char>(z);
+      int tc = (T)c == z",
+            ),
+            (
+                "      short s = (short)z;
+      unsigned short us = (unsigned short)z;
+      int tc = (T)b == z ? 3",
+                "      short s = NarrowOrZero<short>(z);
+      unsigned short us = NarrowOrZero<unsigned short>(z);
+      int tc = (T)b == z ? 3",
+            ),
+            (
+                "      unsigned short us = (unsigned short)z;
+      int tc = (T)b == z ? 2",
+                "      unsigned short us = NarrowOrZero<unsigned short>(z);
+      int tc = (T)b == z ? 2",
+            ),
+            (
+                "      short s = (short)z;
+      int tc = (T)b == z ? 2 : (T)s == z ? 1 : 0;",
+                "      short s = NarrowOrZero<short>(z);
+      int tc = (T)b == z ? 2 : (T)s == z ? 1 : 0;",
+            ),
+            (
+                "      short s = (short)z;
+      int l = (int)z;
+      float f = (float)z;",
+                "      short s = NarrowOrZero<short>(z);
+      int l = NarrowOrZero<int>(z);
+      float f = NarrowOrZero<float>(z);",
             ),
         ],
     );
