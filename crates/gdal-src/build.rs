@@ -208,6 +208,67 @@ CPLErr HFABand::ReadBlockInfo()
             ),
         ],
     );
+    // The blocks of a drawing can hold each other, and each copy can be a grid of copies: a few lines ask for more than any
+    // memory holds. Now a drawing with more than a million copies is an error.
+    let dxf = gdal.join("ogr/ogrsf_frmts/dxf");
+    change(
+        &dxf.join("ogr_dxf.h"),
+        &[(
+            "    bool PushBlockInsertion(const CPLString &osBlockName);
+",
+            "    bool PushBlockInsertion(const CPLString &osBlockName);
+
+    int nBlockCopies = 0;
+
+    bool HasTooManyCopies() const
+    {
+        return nBlockCopies > 1000000;
+    }
+
+    bool CountBlockCopy()
+    {
+        if (HasTooManyCopies())
+            return false;
+        nBlockCopies++;
+        if (HasTooManyCopies())
+            CPLError(CE_Failure, CPLE_AppDefined,
+                     \"the drawing asks for more than a million copies of its blocks\");
+        return !HasTooManyCopies();
+    }
+",
+        )],
+    );
+    change(
+        &dxf.join("ogrdxflayer.cpp"),
+        &[
+            (
+                "         iSubFeat++)
+    {
+        OGRDXFFeature *poSubFeature =
+            poBlock->apoFeatures[iSubFeat]->CloneDXFFeature();
+",
+                "         iSubFeat++)
+    {
+        if (!poDS->CountBlockCopy())
+            break;
+        OGRDXFFeature *poSubFeature =
+            poBlock->apoFeatures[iSubFeat]->CloneDXFFeature();
+",
+            ),
+            (
+                "            if (GenerateINSERTFeatures())
+            {
+                m_oInsertState.m_iCurCol++;
+",
+                "            if (!poDS->CountBlockCopy())
+                return nullptr;
+            if (GenerateINSERTFeatures())
+            {
+                m_oInsertState.m_iCurCol++;
+",
+            ),
+        ],
+    );
 }
 
 /// A raster can name any other file as its overviews, and GDAL opens that: on another computer, which then learns who the user

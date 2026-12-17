@@ -23,6 +23,8 @@ pub(crate) fn start() {
         }
         // SAFETY: only sets a number.
         unsafe { gdal_sys::GDALSetCacheMax64(CACHE_BYTES) };
+        // SAFETY: only sets a flag. Curves then come as lines with many corners, which is what all of this program knows.
+        unsafe { OGRSetNonLinearGeometriesEnabledFlag(0) };
         gdal::DriverManager::register_all();
     });
 }
@@ -33,6 +35,7 @@ type TiffHandler = unsafe extern "C" fn(*const c_char, *const c_char, *mut c_voi
 unsafe extern "C" {
     fn gdal_TIFFSetErrorHandler(handler: Option<TiffHandler>) -> Option<TiffHandler>;
     fn gdal_TIFFSetWarningHandler(handler: Option<TiffHandler>) -> Option<TiffHandler>;
+    fn OGRSetNonLinearGeometriesEnabledFlag(is_enabled: c_int);
     fn CPLvsnprintf(
         text: *mut c_char,
         size: usize,

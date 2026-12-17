@@ -2,12 +2,23 @@ use std::error::Error;
 use std::fmt::Write as _;
 use std::path::Path;
 
-use geotiffy_core::{Description, Raster, RasterInfo};
+use geotiffy_core::{Crs, Description, Features, Holds, Raster, RasterInfo, VectorInfo};
 use serde_json::{Map, Value, json};
 
 use crate::output::{self, number};
+use crate::progress::Progress;
 
 pub fn run(file: &Path, json: bool) -> Result<(), Box<dyn Error>> {
+    if Features::is_named_so(file) {
+        let features = {
+            let mut progress = Progress::new("Reading");
+            Features::open(file, &mut |done| progress.update(done))?
+        };
+        return match json {
+            true => output::print_json(&vector_as_json(features.info())),
+            false => output::print(&describe_vector(features.info())),
+        };
+    }
     let raster = Raster::open(file)?;
     if json {
         output::print_json(&as_json(raster.info(), &raster.description()?))
@@ -48,7 +59,7 @@ fn as_json(info: &RasterInfo, description: &Description) -> Value {
         "width": info.width,
         "height": info.height,
         "compression": info.compression,
-        "crs": info.crs.as_ref().map(|crs| json!({ "name": crs.name, "epsg": crs.epsg })),
+        "crs": crs_as_json(info.crs.as_ref()),
         "placement": info.placement.map(|place| json!({
             "west": number(place.west),
             "south": number(place.south),
@@ -71,6 +82,108 @@ fn as_json(info: &RasterInfo, description: &Description) -> Value {
     })
 }
 
+fn crs_as_json(crs: Option<&Crs>) -> Value {
+    crs.map_or(
+        Value::Null,
+        |crs| json!({ "name": crs.name, "epsg": crs.epsg }),
+    )
+}
+
+fn crs_text(crs: Option<&Crs>) -> String {
+    match crs {
+        Some(Crs {
+            name,
+            epsg: Some(code),
+            ..
+        }) => format!("{name} (EPSG:{code})"),
+        Some(crs) => crs.name.clone(),
+        None => "none".into(),
+    }
+}
+
+/// The names are documented in docs/command-line.md, as those for rasters.
+fn vector_as_json(info: &VectorInfo) -> Value {
+    let columns = info.columns.iter().map(|column| {
+        json!({
+            "name": column.name,
+            "type": match column.holds {
+                Holds::Text => "text",
+                Holds::Whole => "whole number",
+                Holds::Number => "number",
+            },
+        })
+    });
+    json!({
+        "file": info.path.display().to_string(),
+        "format": info.format,
+        "file_size": info.file_size,
+        "crs": crs_as_json(info.crs.as_ref()),
+        "extent": info.extent.map(|extent| json!({
+            "west": number(extent.west),
+            "south": number(extent.south),
+            "east": number(extent.east),
+            "north": number(extent.north),
+        })),
+        "features": info.features,
+        "points": info.points,
+        "lines": info.lines,
+        "polygons": info.polygons,
+        "without_place": info.without_place,
+        "corners": info.corners,
+        "heights": info.heights.map(|(lowest, highest)| json!({
+            "lowest": number(lowest),
+            "highest": number(highest),
+        })),
+        "columns": columns.collect::<Vec<_>>(),
+    })
+}
+
+fn describe_vector(info: &VectorInfo) -> String {
+    let mut text = String::new();
+    let mut line = |label: &str, value: String| {
+        writeln!(text, "{label:<14}{value}").expect("a String takes any text")
+    };
+
+    line("File", info.path.display().to_string());
+    line("Kind", info.format.into());
+    line("Size", format!("{} bytes", info.file_size));
+    line("CRS", crs_text(info.crs.as_ref()));
+    line("Features", info.features.to_string());
+    for (label, count) in [
+        ("  Points", info.points),
+        ("  Lines", info.lines),
+        ("  Polygons", info.polygons),
+        ("  Nowhere", info.without_place),
+    ] {
+        if count > 0 {
+            line(label, count.to_string());
+        }
+    }
+    line("Corners", info.corners.to_string());
+    if let Some(extent) = info.extent {
+        line("West, east", format!("{}, {}", extent.west, extent.east));
+        line(
+            "South, north",
+            format!("{}, {}", extent.south, extent.north),
+        );
+    }
+    if let Some((lowest, highest)) = info.heights {
+        line("Heights", format!("{lowest} to {highest}"));
+    }
+    for (index, column) in info.columns.iter().enumerate() {
+        let holds = match column.holds {
+            Holds::Text => "text",
+            Holds::Whole => "whole numbers",
+            Holds::Number => "numbers",
+        };
+        line(
+            &format!("Column {}", index + 1),
+            format!("{}, {holds}", column.name),
+        );
+    }
+    text
+}
+
 fn describe(info: &RasterInfo) -> String {
     let mut text = String::new();
     let mut line = |label: &str, value: String| {
@@ -90,16 +203,7 @@ fn describe(info: &RasterInfo) -> String {
         "Compression",
         info.compression.clone().unwrap_or_else(|| "none".into()),
     );
-    line(
-        "CRS",
-        match &info.crs {
-            Some(crs) => match crs.epsg {
-                Some(code) => format!("{} (EPSG:{code})", crs.name),
-                None => crs.name.clone(),
-            },
-            None => "none".into(),
-        },
-    );
+    line("CRS", crs_text(info.crs.as_ref()));
     if let Some(place) = info.placement {
         line(
             "Pixel size",

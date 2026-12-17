@@ -100,6 +100,61 @@ fn info_gives_scripts_the_same_facts_as_json() {
 }
 
 #[test]
+fn info_describes_points_lines_and_polygons() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Points.GeoJSON");
+    let text = r#"{"type": "FeatureCollection", "features": [
+        {"type": "Feature", "properties": {"code": "GCP", "number": 1},
+         "geometry": {"type": "Point", "coordinates": [3, 45, 12.5]}},
+        {"type": "Feature", "properties": {"code": "GCP", "number": 2},
+         "geometry": {"type": "Point", "coordinates": [4, 46, 10]}},
+        {"type": "Feature", "properties": {"code": null, "number": 3}, "geometry": null}]}"#;
+    fs::write(&path, text).unwrap();
+    let run = |arguments: &[&str]| {
+        let output = geotiffy().args(arguments).arg(&path).output().unwrap();
+        assert!(output.status.success());
+        stdout(&output)
+    };
+    let mut found: Value = serde_json::from_str(&run(&["info", "--json"])).unwrap();
+    assert!(
+        found["crs"].take()["name"]
+            .as_str()
+            .unwrap()
+            .starts_with("WGS 84")
+    );
+    let expected = json!({
+        "file": path.display().to_string(),
+        "format": "GeoJSON",
+        "file_size": text.len(),
+        "crs": null,
+        "extent": { "west": 3.0, "south": 45.0, "east": 4.0, "north": 46.0 },
+        "features": 3,
+        "points": 2,
+        "lines": 0,
+        "polygons": 0,
+        "without_place": 1,
+        "corners": 2,
+        "heights": { "lowest": 10.0, "highest": 12.5 },
+        "columns": [
+            { "name": "code", "type": "text" },
+            { "name": "number", "type": "whole number" },
+        ],
+    });
+    assert_eq!(found, expected);
+    let text = run(&["info"]);
+    for line in [
+        "Features      3",
+        "  Points      2",
+        "  Nowhere     1",
+        "Heights       10 to 12.5",
+        "Column 2      number, whole numbers",
+    ] {
+        assert!(text.lines().any(|it| it == line), "{text}");
+    }
+    assert!(!text.contains("Polygons"), "{text}");
+}
+
+#[test]
 fn info_says_what_makes_pixels_see_through() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("hidden.tif");

@@ -11,7 +11,7 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 The user's priorities of 2026-12-17: comparing surveys, seeing while changing, water and sight, and vector viewing, in the order that the design asks for
 ([why this order](#why-this-order)).
 
-1. Vector layers: viewing, with points from CSV files
+1. Vector layers: viewing, with points from CSV files ([plan](#next-vector-layers-viewing))
 2. See it while you change it: histogram to drag, light from several sides, values between two limits, indices, live layers
 3. What changed between two surveys: change map, numbered areas of cut and fill, lining up
 4. Water and sight: fill with water, viewshed, watershed
@@ -32,7 +32,7 @@ The user's priorities of 2026-12-17: comparing surveys, seeing while changing, w
 
 2 to 6 come from research into ArcGIS: [docs/arcgis-features.md](docs/arcgis-features.md).
 
-**Where to go on** (2026-12-17): nothing is half done. Next is to plan vector viewing with the user, before any of it is built.
+**Where to go on** (2026-12-17): vector viewing is planned [below](#next-vector-layers-viewing), and decided. Part 1 is built. Part 2 is next: first the choice of what draws, by timing.
 
 **Done**
 
@@ -166,6 +166,95 @@ Read in the code on 2026-12-17. Two pieces carry the rest, and the order builds 
   surface" for the change map, and the depth of water, are such layers.
 
 So comparing surveys is in two phases. Swipe and `compare` need neither piece, and come first. The change map comes after both.
+
+## Next: vector layers, viewing
+
+Planned 2026-12-17 with the user, from reading the code and GDAL's source.
+
+**What it is:** points, lines and polygons as layers of the map: styled, labelled, clicked for what they hold, kept in projects, drawn in pictures. Files are only read.
+
+### Design
+
+- **Formats:** GeoJSON, Shapefile and DXF, which GDAL has already in our build. GeoPackage as decided on 2026-12-14, with the SQLite that PROJ brings; whether GDAL
+  links with it has to be tried. CSV and TXT points with our own reader, since GDAL's knows no decimal commas.
+- **One model in the core** (`Features`), filled from a file or from memory, so that the change map and the shore of a lake can use it later: geometry with its
+  height, typed columns, coordinate system. It keeps the original coordinates beside those of the map.
+- **Read whole, once,** in a job that can be stopped, with limits on corners, features, columns and text. A file beyond them is refused with the limit named, and never shown in
+  part. The limits come from measuring: contours of 20,000 x 20,000 pixels make files of 242 to 372 MB, more than the 256 MB that polygons for cutting may have.
+- **Drawn in the core into the same tiles as rasters,** on the threads that draw, so that window, pictures and Python show the same, and order, opacity and comparing work.
+  Long lines are indexed in pieces. Vector tiles get a budget of their own, since the shared one would make rasters coarser.
+- **Coordinate system of the map:** a vector layer sets it only until the first raster comes, unless the user chose it, since GeoJSON is nearly always in degrees. A file
+  that names no system gets that of the map, which can be changed. The project keeps it.
+- **Style:** colour, width, size and shape of points, fill with its own opacity, colour by a column or by height, labels from a column or the height.
+- **CSV:** a dialog shows the first rows, and guesses separator, decimal mark and columns. Without a header, point-northing-easting and
+  point-easting-northing look alike, so it picks the one whose points fall on an open raster, and the command line refuses to guess.
+- **Projects** with a vector layer become version 3, which 0.1.0 refuses with a clear message. Others keep their version.
+- **Command line and Python:** `info`, `view` and `picture` know vector files, and so do `open_vector` and layers of projects in Python.
+
+### Parts
+
+1. Measurements, reader, limits, `info`
+2. Drawing in one colour, coordinate system, window, projects, `picture`, `view`, Python
+3. Clicks, style, colour by column or height
+4. Points from CSV
+5. Labels, the same in window, pictures and Python
+6. GeoPackage
+7. KML, KMZ and GPX. To be chosen then, after a look at their state: Expat for GDAL's readers, with KMZ unpacked by us, or a small reader of our own in Rust
+8. Polygon layers of the map in the tools
+
+### Results of part 1
+
+2026-12-17. Code in `crates/core/src/features.rs` and `crates/geotiffy/src/info.rs`, tests in `crates/core/tests/features.rs` and
+`crates/geotiffy/tests/command_line.rs`.
+
+- **Limits:** 1 GB for a file with those that belong to it, and 1 GB of memory for its features. Measured on Windows with contours of a noisy surface:
+
+  | File | Corners | Time | Most memory |
+  |---|---|---|---|
+  | Shapefile, 1.0 GB | 38.5 million | 5.8 s | 1.3 GB |
+  | DXF, 535 MB | 14.0 million | 11.1 s | 389 MB |
+  | GeoJSON, 480 MB | 14.0 million | 33.0 s | 454 MB |
+
+- So the contours of 20,000 x 20,000 pixels of smooth ground (242 to 372 MB) can be opened. GeoJSON is slow because GDAL reads it twice, the first time before it
+  gives any sign of progress: until then it cannot be stopped.
+- **A fault in GDAL, repaired in our build** (`repair_readers` in `crates/gdal-src/build.rs`): the blocks of a drawing can hold each other many times over, so a DXF of a few
+  kilobytes kept it busy without end, with more and more memory. Now more than a million copies are an error.
+- **A trap in the `gdal` crate:** a number that a feature does not have is read as 0. Our reader asks first whether it is there.
+- GeoJSON can name an address on the web as its coordinate system. GDAL is built without a way to ask there, and a test makes sure of it.
+
+### What can draw them, checked 2026-12-17 from crates.io and GitHub
+
+To be chosen in part 2, after timing a tile with a million corners:
+
+| | Upkeep | Comes with |
+|---|---|---|
+| Our own: fills, wide lines and dots with smooth edges | Ours, small | Nothing |
+| `tiny-skia` 0.12.0 (2026-02-02), BSD-3-Clause | Linebender, last change 2026-12-13, about a release a year | Few libraries. Not in the window on Windows today |
+| `vello_cpu` 0.5.0 (2026-12-07), Apache-2.0 or MIT | Linebender, changes daily, a release that breaks things about every month | Version 0.4.0 is in the window already, through egui, so two versions could end up in the program |
+
+None has an advisory on GitHub.
+
+### Decided by the user, 2026-12-17
+
+- **KML, KMZ and GPX** come in this phase.
+- **A table of all features** comes with editing. Until then clicks and labels show what a feature holds.
+- **The tools take polygon layers of the map** too, beside the polygons of a file: "Export", "Edit", and "Zones" and "Volume" in the panel "Analyse". The whole layer
+  is used, since features can be selected only with editing.
+
+### What can go wrong (each gets a test)
+
+| What | What happens |
+|---|---|
+| A damaged or huge file, also a huge `.dbf` beside a small `.shp` | A message that names the limit, no crash |
+| A small DXF that repeats a block millions of times | It ends. To be tried before DXF is allowed |
+| A GeoJSON that names an address on the web as its coordinate system | Nothing is fetched |
+| A single point, or an exactly level line | It is drawn, and "Zoom to" works |
+| Points and lines across the edges of tiles | No seams |
+| A feature that the map's coordinate system cannot show | The others are drawn, and the layer says how many are missing |
+| A project whose vector file is gone | It keeps its place and style, as rasters do |
+| Saving a project, or a picture, with a vector layer | The layer is in it. Three places in the window would leave it out without a warning from the compiler |
+| Opening a GeoPackage | Its folder and checksum are as before |
+| `zones` and `volume`, which read polygons today | They give the same results and accept the same files |
 
 ## Done: compare two layers
 
