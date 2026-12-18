@@ -433,6 +433,31 @@ int Lerc2::TypeCode(T z, DataType& dtUsed) const
     );
 }
 
+/// After a fork, PROJ opens its database again in the new process. It did so by the name the open database has, which for the
+/// database inside the program names a part of memory that was closed just before: the open failed, and the next question to
+/// the database read through a null pointer. A process forked by Python's `multiprocessing` crashed when it calculated.
+/// GDAL asks only one thread to close its database after a fork, so the others take this way. Now PROJ opens again by the
+/// name it was given.
+fn reopen_after_fork(proj: &Path) {
+    change(
+        &proj.join("src/iso19111/factory.cpp"),
+        &[
+            (
+                "    std::string databasePath_{};\n",
+                "    std::string databasePath_{};\n    std::string openedPath_{};\n",
+            ),
+            (
+                "        closeDB();\n        open(databasePath_, pjCtxt_);",
+                "        closeDB();\n        open(openedPath_, pjCtxt_);",
+            ),
+            (
+                "    sqlite_handle_ = SQLiteHandleCache::get().getHandle(path, ctx);\n",
+                "    sqlite_handle_ = SQLiteHandleCache::get().getHandle(path, ctx);\n    openedPath_ = path;\n",
+            ),
+        ],
+    );
+}
+
 /// Replaces text in a file of GDAL or PROJ, which must hold each of the old ones once.
 fn change(file: &Path, changes: &[(&str, &str)]) {
     let name = file.display();
@@ -523,6 +548,7 @@ fn build_proj(workspace: &Path, out: &Path, gdal: &Path, msvc: bool) -> PathBuf 
             "set(docfiles COPYING)",
         )],
     );
+    reopen_after_fork(&source);
     let database = source.join("data/sql");
     let changes = database.join("customizations.sql");
     let mut sql = fs::read_to_string(&changes).expect("cannot read the changes to PROJ's database");

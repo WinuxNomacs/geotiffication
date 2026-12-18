@@ -32,11 +32,9 @@ The user's priorities of 2026-12-17: comparing surveys, seeing while changing, w
 
 2 to 6 come from research into ArcGIS: [docs/arcgis-features.md](docs/arcgis-features.md).
 
-**Where to go on** (2026-12-17, 14:00, the Mac powered down to travel): **macOS is in progress on the branch `macos`** (pushed). Done there:
-the Python package links, the crash on closing a warped file is fixed, and LERC's rounding is repaired: all 746 Rust tests pass on the Mac, and clippy is
-clean. Next: the result of the Python tests, why the read-back check let a wrong LERC block through, then the window. [Details](#macos-for-the-session-on-the-users-mac).
-Vector viewing waits meanwhile. Its part 1 is in `main`. Its part 2 has only begun, on the branch `vector-map`: `crates/core/src/ink.rs` draws lines and fills with smooth
-edges, its tests pass, and nothing uses it yet. [How it goes on](#next-vector-layers-viewing).
+**Where to go on** (2026-12-18): **macOS is in progress on the branch `macos`**. Done there: the Python package links, the crash on closing a
+warped file, LERC's rounding, the check after writing rounded values, and three faults in forked processes. Next: the window.
+[Details](#macos-for-the-session-on-the-users-mac).
 
 **Done**
 
@@ -2281,14 +2279,19 @@ Nothing else has to come along: the tests make their own data. Not in the reposi
 3. Done: LERC. Its `TypeCode` cast a block's lowest value to smaller types and back to see whether it fits, undefined in C++ when it does not; Apple's clang
    took 258 for a byte. `repair_lerc` in `crates/gdal-src/build.rs`. rasterio's GDAL, with LERC of its own, wrote the same data right.
 4. Done: all 746 Rust tests pass, `cargo clippy --all-targets -D warnings`, `fmt` and `deny` pass.
-5. **Open: the read-back check passed** a file whose block was wrong (the test failed only when it read the file again). The copy is reopened from disk
-   before the check (`Plan::copy` in `convert.rs`), so either a later step rewrites the block, or the check misses it. To find out: build the commit
-   before the repair (`457145e`) in a worktree and convert `crates/core/tests/data/aukerman/dsm.tif` with `--compression lerc --tolerance 0.01`;
-   rows 0 to 7, columns 120 to 127 come back 256 too low. It matters on every system: the check is what makes a bad result an error.
-   **Confirmed 2026-12-17:** built so, `convert` ends with exit 0 and the file has the wrong block. Why the check misses it is still to find.
-6. Python tests (2026-12-17): 155 pass, 1 skipped, 1 fails: `test_forked.py::test_a_fork_downloads_tiles_after_its_parent_did`, whose forked
-   children end with signal 5 (SIGTRAP). Probably macOS refusing system frameworks (likely its TLS) in a child forked from a process with threads;
-   Python uses "spawn" on macOS for that reason. Not checked yet: what the child calls when it dies, and whether to fix it or leave the test to Linux.
+5. Done: **the check after writing missed a wrong block.** When values are worked out (here because the nodata value changes), `Computed::check`
+   only read the blocks back. Rounded results now go the way of cloud-optimized ones: written beside the result without loss, then copied with
+   LERC, which compares every value (`Plan::write` in `convert.rs`). Shown with the build before `repair_lerc`: it wrote the bad file with exit 0,
+   and with this change refuses it.
+6. Done: **forked processes** (Python's `multiprocessing`, `test_forked.py`). Three faults, each seen as a crash on the Mac:
+   - Waiting for tiles with a channel, and the end of `thread::scope`, park the thread on a libdispatch semaphore that it makes once. A child
+     forked after the parent waited is stopped with SIGTRAP when it waits on its copy. Now a `Condvar` in `web.rs`, and `join_all` in
+     `compute.rs` and `gaps.rs`. Linux parks on futexes, so only macOS.
+   - GDAL asks only the first thread that uses PROJ after a fork to close its database (`ogr_proj_p.cpp`), so the thread that forked keeps its
+     own, and PROJ opens it again by itself. For the database inside the program it did so by a name that points at memory closed just before,
+     and read through a null pointer (SIGSEGV): `reopen_after_fork` in `crates/gdal-src/build.rs`. Probably on Linux too, being checked in the
+     container. Test: `test_a_fork_calculates_after_its_parent_did`, which failed before.
+   Rust tests: 746 pass. Python: 157 pass, 1 skipped (Windows only). Lints pass.
 7. Next: the window, with a macOS part for the skill `check-window`, then the likely faults below.
 
 **Written for macOS, and never tried**
