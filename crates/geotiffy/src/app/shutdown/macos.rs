@@ -7,7 +7,6 @@
 use std::sync::OnceLock;
 
 use eframe::egui;
-use objc2::ffi::{class_addMethod, object_getClass};
 use objc2::runtime::{AnyObject, Imp, Sel};
 use objc2::{class, msg_send, sel};
 
@@ -24,29 +23,18 @@ const TERMINATE_NOW: usize = 1;
 /// The parameter `kAEQuitReason` ('why?') of the event to quit, which the system adds when it ends the session.
 const QUIT_REASON: u32 = u32::from_be_bytes(*b"why?");
 
-/// Answers for the program from now on. Call it in the main thread, once winit has made the delegate of the application.
+/// Asks this window when the program is to quit.
 pub(in crate::app) fn watch(context: &egui::Context) {
-    if CONTEXT.set(context.clone()).is_err() {
-        return;
-    }
+    let _ = CONTEXT.set(context.clone());
+}
+
+/// Answers for the program from now on. Call it in the main thread, once winit has made the delegate of the application.
+pub(in crate::app) fn teach() {
     let answer: Answer = should_end;
-    // SAFETY: the main thread sends these messages, which both classes answer. The method added has the types that its
-    // description gives: an unsigned integer returned, and an object besides the receiver and the selector.
+    // SAFETY: the function returns an unsigned integer, and takes an object besides the receiver and the selector, as described.
     unsafe {
-        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
-        let delegate: *mut AnyObject = msg_send![app, delegate];
-        if delegate.is_null() {
-            return;
-        }
-        let class = object_getClass(delegate).cast_mut();
         let answer = std::mem::transmute::<Answer, Imp>(answer);
-        // When the delegate already answers, it keeps its own answer.
-        let _ = class_addMethod(
-            class,
-            sel!(applicationShouldTerminate:),
-            answer,
-            c"Q@:@".as_ptr(),
-        );
+        crate::app::macos::teach_delegate(sel!(applicationShouldTerminate:), answer, c"Q@:@");
     }
 }
 
@@ -59,12 +47,14 @@ extern "C-unwind" fn should_end(
     if super::has_to_wait(context) {
         return TERMINATE_CANCEL;
     }
+    // Before the window is there, nothing can be lost.
+    let Some(context) = context else {
+        return TERMINATE_NOW;
+    };
     if is_ending_session() {
         return TERMINATE_NOW;
     }
-    if let Some(context) = context {
-        context.send_viewport_cmd(egui::ViewportCommand::Close);
-    }
+    context.send_viewport_cmd(egui::ViewportCommand::Close);
     TERMINATE_CANCEL
 }
 
@@ -112,5 +102,14 @@ mod tests {
             TERMINATE_CANCEL
         );
         assert!(!was_refused() && closes(&context));
+    }
+
+    #[test]
+    fn quitting_before_there_is_a_window_ends_at_once() {
+        let none = std::ptr::null_mut();
+        assert_eq!(
+            should_end(none, sel!(applicationShouldTerminate:), none),
+            TERMINATE_NOW
+        );
     }
 }

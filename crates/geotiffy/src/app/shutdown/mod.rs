@@ -12,7 +12,7 @@ mod macos;
 mod windows;
 
 #[cfg(target_os = "macos")]
-pub(super) use macos::watch;
+pub(super) use macos::{teach, watch};
 #[cfg(windows)]
 pub(super) use windows::watch;
 

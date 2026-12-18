@@ -2,10 +2,10 @@
 //! Ctrl+Cmd+F did nothing. Everything else is in the window, as on the other systems. The name in bold, first in the bar, is the
 //! one that macOS registered the program by: that of the file, or of the application bundle; changing it later shows nothing.
 
-use std::ffi::CString;
-
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{class, msg_send, sel};
+
+use super::text;
 
 /// `NSEventModifierFlags`.
 const CONTROL: usize = 1 << 18;
@@ -13,7 +13,7 @@ const OPTION: usize = 1 << 19;
 const COMMAND: usize = 1 << 20;
 
 /// Puts our menu bar in place of winit's. Call it in the main thread, once the application has started.
-pub(super) fn set() {
+pub(in crate::app) fn set() {
     let app_menu = menu(
         "Geotiffy",
         &[
@@ -55,12 +55,6 @@ pub(super) fn set() {
 }
 
 /// The menus and their items live as long as the program, so what they hold is never given back.
-fn text(text: &str) -> *mut AnyObject {
-    let text = CString::new(text).expect("a text of our own, without a zero");
-    // SAFETY: the bytes are UTF-8 and end with a zero, and NSString copies them.
-    unsafe { msg_send![class!(NSString), stringWithUTF8String: text.as_ptr()] }
-}
-
 fn menu(title: &str, items: &[*mut AnyObject]) -> *mut AnyObject {
     // SAFETY: a menu made and filled in the main thread, with items made there.
     unsafe {

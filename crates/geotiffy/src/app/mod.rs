@@ -17,7 +17,7 @@ mod jobs;
 mod layers;
 mod legend;
 #[cfg(target_os = "macos")]
-mod mac_menu;
+mod macos;
 mod making;
 mod measuring;
 mod open_dialog;
@@ -84,6 +84,8 @@ pub fn run(file: Option<PathBuf>) -> Result<(), Box<dyn Error>> {
         ..Default::default()
     };
     choose_graphics(&mut options);
+    #[cfg(target_os = "macos")]
+    macos::prepare();
     eframe::run_native(
         "geotiffy",
         options,
@@ -101,7 +103,8 @@ pub fn run(file: Option<PathBuf>) -> Result<(), Box<dyn Error>> {
             #[cfg(target_os = "macos")]
             {
                 shutdown::watch(&context.egui_ctx);
-                mac_menu::set();
+                macos::files::watch(&context.egui_ctx);
+                macos::menu::set();
             }
             let mut app = App::new(&context.egui_ctx);
             let settings =
@@ -380,6 +383,8 @@ impl App {
             files.map(|file| file.path().to_owned()).collect::<Vec<_>>()
         });
         self.waiting.extend(dropped);
+        #[cfg(target_os = "macos")]
+        self.waiting.extend(macos::files::take());
         self.receive(&context);
         self.prepare_ruler();
 
