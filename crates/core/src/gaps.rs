@@ -3,6 +3,7 @@
 use std::num::NonZero;
 use std::thread;
 
+use crate::compute::join_all;
 use crate::raster::Window;
 use crate::smooth::smoothed;
 
@@ -70,6 +71,7 @@ impl Gaps {
         let threads = thread::available_parallelism().map_or(1, NonZero::get);
         let rows = part.height.div_ceil(threads);
         thread::scope(|scope| {
+            let mut threads = Vec::new();
             for (index, filled) in filled.chunks_mut(rows * part.width).enumerate() {
                 let (plain, first) = (&plain, index * rows);
                 let own = Window {
@@ -78,7 +80,7 @@ impl Gaps {
                     width: part.width,
                     height: filled.len() / part.width,
                 };
-                scope.spawn(move || {
+                threads.push(scope.spawn(move || {
                     let smooth = smoothed(plain, wide.width, own, self.smoothing);
                     for (index, filled) in filled.iter_mut().enumerate() {
                         let (column, row) = (index % part.width, index / part.width);
@@ -90,8 +92,9 @@ impl Gaps {
                             false => old,
                         };
                     }
-                });
+                }));
             }
+            join_all(threads);
         });
     }
 
@@ -106,10 +109,13 @@ impl Gaps {
         let threads = thread::available_parallelism().map_or(1, NonZero::get);
         let rows = part.height.div_ceil(threads);
         thread::scope(|scope| {
+            let mut threads = Vec::new();
             for (index, filled) in filled.chunks_mut(rows * part.width).enumerate() {
                 let first = part.y + index * rows;
-                scope.spawn(move || self.fill_rows(values, width, part, first, filled));
+                threads
+                    .push(scope.spawn(move || self.fill_rows(values, width, part, first, filled)));
             }
+            join_all(threads);
         });
     }
 
