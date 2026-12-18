@@ -99,6 +99,18 @@ with sharp text. `window-macos.swift <pid>` lists the windows of a process for `
 so it saves no settings, and the second picture lists nothing under "Opened last:". `$!` of a plain command started in the background is the
 program itself; the shell line that `ps` may show for an instant becomes the program.
 
+After a change to closing, quitting or what asks before work is lost, also check quitting, which macOS sends to the program and not to its
+window:
+
+```bash
+bash .claude/skills/check-window/quit-macos.sh "$out" "$out/hills.tif"
+```
+
+Expect seven lines "ok:" and "0 failed". It edits a copy of the file through Accessibility, then quits with Cmd+Q and with the event that
+logging out sends, each with an edit and without. `ax-macos.applescript <pid> press|has|set|frame <name>` drives a widget by the name egui gives
+it (AccessKit). It works only on the frontmost window: keep other windows from coming to the front meanwhile. Accessibility's own click
+does not reach the map, so `click-macos.swift` clicks as a mouse does.
+
 ## Linux
 
 Build in the container, copying the program out of the cache volume to `$out`:

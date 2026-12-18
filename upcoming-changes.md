@@ -2300,8 +2300,15 @@ Nothing else has to come along: the tests make their own data. Not in the reposi
 8. Done: **hints** name Cmd on macOS (`shortcut` in `crates/geotiffy/src/app/canvas.rs`), Redo there is Cmd+Shift+Z.
 9. Left as it is: **small and capital letters** in `relative` of `project.rs`. On macOS a file typed in other letters than its project's folder is
    kept by its full name, and still found; ignoring the difference would be wrong on volumes that tell letters apart.
-10. Waiting for Accessibility for Visual Studio Code (the user granted it on 2026-12-18, `osascript` is still refused): Cmd+Q with unsaved edits,
-    the file dialog, menus, the trackpad.
+10. Done: **quitting lost edits.** macOS sends Cmd+Q, Quit in the Dock and logging out to the program, as `terminate:`, and winit lets AppKit end
+    it at once: no question, settings not written, GDAL's and PROJ's global data taken away by `exit()`. `shutdown/macos.rs` adds
+    `applicationShouldTerminate:` to winit's delegate: with work at risk it refuses and asks as when closing the window; otherwise it refuses
+    and closes the window, so the program ends in its own way; only when the system ends the session (the event's `kAEQuitReason`) with
+    nothing at risk does it let AppKit end it, since a refusal stops the logging out. Answering "later" was tried: AppKit then waits in a loop
+    of its own and the program never ends. `shutdown/mod.rs` now holds what Windows and macOS share; the Windows part is unchanged in what it
+    does, and **not yet compiled on Windows**. Checked with `quit-macos.sh` in the skill `check-window` (7 checks, through Accessibility).
+    The CHANGELOG's entry for macOS should say that quitting asks before edits are lost.
+11. Next: the file dialog (does the window freeze while it is open?), menus, the trackpad, dark and light mode, full screen.
 
 **Written for macOS, and never tried**
 
