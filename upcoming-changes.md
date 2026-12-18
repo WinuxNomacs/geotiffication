@@ -2308,7 +2308,9 @@ Nothing else has to come along: the tests make their own data. Not in the reposi
     of its own and the program never ends. `shutdown/mod.rs` now holds what Windows and macOS share; the Windows part is unchanged in what it
     does, and **not yet compiled on Windows**. Checked with `quit-macos.sh` in the skill `check-window` (7 checks, through Accessibility).
     The CHANGELOG's entry for macOS should say that quitting asks before edits are lost.
-11. Next: the file dialog (does the window freeze while it is open?), menus, the trackpad, dark and light mode, full screen.
+11. Seen on Linux in the container under emulation (amd64 on this Mac), on `main` too: `a_desktop_without_a_file_dialog_is_not_taken_for_a_user_who_chose_nothing`
+    in `open_dialog.rs` gets "nothing chosen" with no error logged by `rfd`. Not on the branch's account; check on a native Linux machine.
+12. Next: the file dialog (does the window freeze while it is open?), menus, the trackpad, dark and light mode, full screen.
 
 **Written for macOS, and never tried**
 
