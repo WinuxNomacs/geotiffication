@@ -33,7 +33,8 @@ The user's priorities of 2026-12-17: comparing surveys, seeing while changing, w
 2 to 6 come from research into ArcGIS: [docs/arcgis-features.md](docs/arcgis-features.md).
 
 **Where to go on** (2026-12-18): **macOS is in progress on the branch `macos`**. Done there: the Python package links, the crash on closing a
-warped file, LERC's rounding, the check after writing rounded values, and three faults in forked processes. Next: the window.
+warped file, LERC's rounding, the check after writing rounded values, three faults in forked processes, the window opens, hints say Cmd.
+Next: Cmd+Q, file dialogs and menus, which need Accessibility.
 [Details](#macos-for-the-session-on-the-users-mac).
 
 **Done**
@@ -2292,7 +2293,15 @@ Nothing else has to come along: the tests make their own data. Not in the reposi
      and read through a null pointer (SIGSEGV): `reopen_after_fork` in `crates/gdal-src/build.rs`. Probably on Linux too, being checked in the
      container. Test: `test_a_fork_calculates_after_its_parent_did`, which failed before.
    Rust tests: 746 pass. Python: 157 pass, 1 skipped (Windows only). Lints pass.
-7. Next: the window, with a macOS part for the skill `check-window`, then the likely faults below.
+   On Linux (the container, amd64 under emulation) the new fork test passes also without `reopen_after_fork`: the crash is not seen there, and why
+   is not known. The repair stays, since macOS needs it.
+7. Done: **the window** opens on macOS, stays open and draws as on Windows, sharp on Retina (`check-macos.sh` in the skill `check-window`, with
+   `window-macos.swift`). It needs the permission to record the screen.
+8. Done: **hints** name Cmd on macOS (`shortcut` in `crates/geotiffy/src/app/canvas.rs`), Redo there is Cmd+Shift+Z.
+9. Left as it is: **small and capital letters** in `relative` of `project.rs`. On macOS a file typed in other letters than its project's folder is
+   kept by its full name, and still found; ignoring the difference would be wrong on volumes that tell letters apart.
+10. Waiting for Accessibility for Visual Studio Code (the user granted it on 2026-12-18, `osascript` is still refused): Cmd+Q with unsaved edits,
+    the file dialog, menus, the trackpad.
 
 **Written for macOS, and never tried**
 
