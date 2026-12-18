@@ -2338,9 +2338,21 @@ Nothing else has to come along: the tests make their own data. Not in the reposi
 **To look at:** the trackpad (two fingers, pinching), light mode, where settings and tiles go, files on iCloud and on other drives, memory with
 large files. Done: sharp text and lines on Retina, the tests that need a graphics card (they pass), dark mode, full screen.
 
-**To decide with the user:** an app for the Dock with file associations, or only the bare program; Apple's approval (a paid developer
-account). Without it macOS blocks a download until it is allowed under System Settings > Privacy & Security, or with
-`xattr -d com.apple.quarantine`.
+**Decided with the user (2026-12-18):**
+
+- **An application bundle,** `Geotiffy.app`, with the command line inside it. It shows Geotiffy in the menu bar and the Dock, and opens .tif
+  files from the Finder (`application:openURLs:`, code of ours).
+- **Signed and notarized:** the user has an Apple Developer account. The release workflow will need its Developer ID certificate and a key
+  for the notary service as secrets, which the user puts in GitHub.
+- **The Mac App Store,** asked about by the user: possible, but not with the program as it is. Apple's review guidelines (updated 2026-10-16):
+  2.4.5(i) store apps "must be appropriately sandboxed", 2.5.2 no reading or writing "outside the designated container area". A sandboxed app
+  gets the file that the user chose, not its folder, so these would need work: saving (a new file beside the original, then swapped in:
+  `NSItemReplacementDirectory` instead), the files GDAL reads and writes beside a raster (`.ovr`, `.aux.xml`, world files, a Shapefile's
+  other files: related items in `Info.plist`, or overviews kept elsewhere), and projects and "Opened last" (security-scoped bookmarks). The
+  command line inside would be sandboxed too, so the store's version is the window only (2.4.5(ii): one self-contained bundle). 5.2.2: the
+  basemaps need their services' permission, shown on request. Updates only through the store (2.4.5(vii)). No rule names open-source
+  licences; ours have no copyleft beyond the GCC runtime's exception. Proposed: a phase of its own after the notarized download, once the
+  user agrees.
 
 **When it works:** `README.md`, `docs/python.md`, `crates/python/README.md` and `docs/command-line.md` say that there is no version for macOS yet, or where its files go.
 
