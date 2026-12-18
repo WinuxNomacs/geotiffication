@@ -1,6 +1,6 @@
 ---
 name: check-window
-description: Open the real Geotiffy window on Windows and in WSL, capture it and look at it. Use after any change to the app, its graphics or its dependencies, since the automated tests draw without a real window and miss driver crashes.
+description: Open the real Geotiffy window on Windows, in WSL and on macOS, capture it and look at it. Use after any change to the app, its graphics or its dependencies, since the automated tests draw without a real window and miss driver crashes.
 ---
 
 # Check the real window
@@ -80,6 +80,24 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .claude/skills/check-window/
 Expect the line right of the middle in `compare-dragged.png`, one range for both layers in `compare-same.png`, "new minus old" under "Results" in
 `compare-values.png`, "compare-saved.png exists: True", "They differ." with numbers in `compare-panel.png`, and a whole layer in each of `compare-space-1.png` (old) and `-2.png` (new). When the line has
 not moved, run it again with the real mouse outside the window: Windows then sometimes says that the mouse has left.
+
+## macOS
+
+Visual Studio Code, or the terminal that runs the checks, needs the permission to record the screen (System Settings > Privacy & Security >
+Screen & System Audio Recording): without it a window has no title, and `screencapture` cannot take it. Pressing keys and clicking also needs
+Accessibility there; `osascript` says "not allowed to send keystrokes" without it. Swift comes with Xcode's command line tools.
+
+```bash
+cargo build --release
+uv run --no-project --with rasterio==1.5.2 python -I .claude/skills/check-window/make_sample.py "$out/hills.tif"
+bash .claude/skills/check-window/check-macos.sh "$out/view.png" "$out/hills.tif"
+bash .claude/skills/check-window/check-macos.sh "$out/empty.png"
+```
+
+Expect "captured 2400 1664" on a Retina screen (twice the points), "still open: good" and an empty log, then the same pictures as on Windows,
+with sharp text. `window-macos.swift <pid>` lists the windows of a process for `screencapture -l`. The script ends the program with a signal,
+so it saves no settings, and the second picture lists nothing under "Opened last:". `$!` of a plain command started in the background is the
+program itself; the shell line that `ps` may show for an instant becomes the program.
 
 ## Linux
 
