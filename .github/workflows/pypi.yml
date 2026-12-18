@@ -39,7 +39,10 @@ jobs:
           cd release
           sha256sum --check --ignore-missing SHA256SUMS
           wheels=(geotiffy-"${TAG#v}"-*.whl)
-          test "${#wheels[@]}" = 2
+          # That for macOS is missing when its files were made by hand.
+          for system in win_amd64 manylinux_2_34_x86_64; do
+            test -s "geotiffy-${TAG#v}-cp311-abi3-$system.whl"
+          done
           # They have to come from the workflow for releases, for this tag, and not from someone's computer.
           for wheel in "${wheels[@]}"; do
             gh attestation verify "$wheel" --repo "$GITHUB_REPOSITORY" --source-ref "refs/tags/$TAG" \
@@ -73,7 +76,9 @@ jobs:
           cd release
           sha256sum --check SHA256SUMS
           wheels=(geotiffy-*.whl)
-          test "${#wheels[@]}" = 2
+          for system in win_amd64 manylinux_2_34_x86_64; do
+            test -s geotiffy-*-cp311-abi3-"$system".whl
+          done
           mkdir ../dist && mv "${wheels[@]}" ../dist
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:

@@ -73,8 +73,8 @@ After a change to the app, use the `check-window` skill: the tests draw without 
 - `THIRD-PARTY.txt`: the notices of everything built in, which every copy of the program carries (`licences.rs` in the core). The lists in
   `crates/xtask/src/notices.rs` name what is not written in Rust.
 - `assets`: the icon, and the pictures of the installer. After a change to `icon.svg`, run `make_icons.py`.
-- `installer`: what the packages hold besides the program: the Windows installer (`geotiffy.wxs`, whose upgrade code must never change) and
-  the files for Linux desktops. `crates/xtask/src/package.rs` makes the packages. Never install a trial on the user's machine without asking.
+- `installer`: what the packages hold besides the program: the Windows installer (`geotiffy.wxs`, whose upgrade code must never change),
+  the files for Linux desktops, and `Geotiffy.app`'s `Info.plist` for macOS (whose identifier must never change either). `crates/xtask/src/package.rs` makes the packages. Never install a trial on the user's machine without asking.
 - `crates/test-files`: writes the synthetic GeoTIFFs the tests use.
 - `crates/xtask`: development commands.
 - `cmake/toolchain.cmake`: settings for every C and C++ library, read through `.cargo/config.toml`.
@@ -111,4 +111,7 @@ The repo is public, so a push publishes the code and its whole history. An ordin
   (`installer/test-installer.ps1`), and makes a draft release. The tag has to be that of the version in `Cargo.toml`.
 - Started by hand (`gh workflow run release.yml --ref <branch>`), it does the same without the draft: do so after a change to what it runs.
   `gh workflow run pypi.yml --ref <branch> -f run=<number>` then uploads the packages of that run to TestPyPI, which needs the user's yes.
+- The macOS job signs and notarizes with the secrets `MACOS_CERTIFICATE` (the Developer ID as a .p12, in base64), `MACOS_CERTIFICATE_PASSWORD`,
+  `MACOS_NOTARY_KEY` (a key of App Store Connect), `MACOS_NOTARY_KEY_ID` and `MACOS_NOTARY_ISSUER`, which the user keeps. Without GitHub's Macs,
+  the skill `macos-release-by-hand` makes those files on a Mac.
 - Publishing the draft, which only the user does, starts `pypi.yml`: it uploads the Python packages to PyPI, where a version can never be replaced.
