@@ -16,6 +16,8 @@ mod identify;
 mod jobs;
 mod layers;
 mod legend;
+#[cfg(target_os = "macos")]
+mod mac_menu;
 mod making;
 mod measuring;
 mod open_dialog;
@@ -97,7 +99,10 @@ pub fn run(file: Option<PathBuf>) -> Result<(), Box<dyn Error>> {
                 }
             }
             #[cfg(target_os = "macos")]
-            shutdown::watch(&context.egui_ctx);
+            {
+                shutdown::watch(&context.egui_ctx);
+                mac_menu::set();
+            }
             let mut app = App::new(&context.egui_ctx);
             let settings =
                 (context.storage).and_then(|storage| eframe::get_value(storage, settings::KEY));
