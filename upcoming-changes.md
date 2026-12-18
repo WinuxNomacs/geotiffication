@@ -2328,16 +2328,15 @@ Nothing else has to come along: the tests make their own data. Not in the reposi
 
 **Likely faults,** from reading our code and that of the libraries on 2026-12-17
 
-- **Cmd+Q may lose edits.** winit 0.30.13 only hears of it when the program is ending already (`applicationWillTerminate`), so the question about unsaved edits may never come. Try it
-  first. Windows had a similar fault at shutdown, see `shutdown.rs` in the app.
+- Fixed (item 10 above): **Cmd+Q lost edits.**
 - **A double-click on a file in the Finder** comes as an event (`application:openURLs:`) that winit leaves to the program. It needs an app bundle, and code of ours.
-- **Hints say Ctrl** where the keys are Cmd: "Ctrl+O" in `canvas.rs`, "Ctrl+Z", "Ctrl+Y" and "Ctrl+S" in `editing.rs`. The keys themselves follow the system
-  (`Modifiers::COMMAND`).
+- Fixed (item 8 above): **hints said Ctrl** where the keys are Cmd.
 - **File dialogs** are opened from a thread of their own. `rfd` 0.18.0 hands them to the main thread, so the window stands still while one is open.
-- **Small and capital letters** are the same in most file names on macOS, as on Windows, but `project.rs` ignores the difference only on Windows.
+  Tried (item 12): the dialog covers the window as one that waits for an answer, so this shows nothing wrong.
+- Left as it is (item 9 above): **small and capital letters** in file names.
 
-**To look at:** the trackpad (two fingers, pinching), sharp text and lines on Retina screens, tests that need a graphics card, dark and light mode, full screen, where settings and
-tiles go, files on iCloud and on other drives, memory with large files.
+**To look at:** the trackpad (two fingers, pinching), light mode, where settings and tiles go, files on iCloud and on other drives, memory with
+large files. Done: sharp text and lines on Retina, the tests that need a graphics card (they pass), dark mode, full screen.
 
 **To decide with the user:** an app for the Dock with file associations, or only the bare program; Apple's approval (a paid developer
 account). Without it macOS blocks a download until it is allowed under System Settings > Privacy & Security, or with
