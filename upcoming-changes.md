@@ -2332,7 +2332,10 @@ Nothing else has to come along: the tests make their own data. Not in the reposi
     `RELEASE_WITHOUT_MACOS`, or the input `macos`, leaves it out; then the skill `macos-release-by-hand` makes the image on a Mac. A build
     there names no user folder with `--remap-path-prefix`, `-ffile-prefix-map` and a target folder outside the home folder (GDAL keeps the
     folder of its build). Linted with actionlint 1.7.12 and shellcheck 0.12.0.
-18. Next: the user makes the secrets; a run by hand of `release.yml` on this branch; then merge.
+18. Run by hand on this branch without macOS (run 50372037360, 2026-12-18): Windows, Linux, the installer and the checksums pass, so the
+    quit code compiles and passes on Windows, and a release without macOS goes through. The first run had failed on the test of the
+    application's contents, which cannot run on Windows (now only on Unix).
+19. Next: the user makes the secrets for signing; a run by hand with macOS; then merge.
 
 **Written for macOS, and never tried**
 
