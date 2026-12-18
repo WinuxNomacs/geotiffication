@@ -24,7 +24,7 @@ mod projects;
 mod reader;
 mod saving;
 mod settings;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod shutdown;
 mod sources;
 mod status;
@@ -96,6 +96,8 @@ pub fn run(file: Option<PathBuf>) -> Result<(), Box<dyn Error>> {
                     shutdown::watch(handle.hwnd.get() as _, &context.egui_ctx);
                 }
             }
+            #[cfg(target_os = "macos")]
+            shutdown::watch(&context.egui_ctx);
             let mut app = App::new(&context.egui_ctx);
             let settings =
                 (context.storage).and_then(|storage| eframe::get_value(storage, settings::KEY));
