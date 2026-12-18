@@ -2351,8 +2351,8 @@ large files. Done: sharp text and lines on Retina, the tests that need a graphic
   other files: related items in `Info.plist`, or overviews kept elsewhere), and projects and "Opened last" (security-scoped bookmarks). The
   command line inside would be sandboxed too, so the store's version is the window only (2.4.5(ii): one self-contained bundle). 5.2.2: the
   basemaps need their services' permission, shown on request. Updates only through the store (2.4.5(vii)). No rule names open-source
-  licences; ours have no copyleft beyond the GCC runtime's exception. Proposed: a phase of its own after the notarized download, once the
-  user agrees.
+  licences; ours have no copyleft beyond the GCC runtime's exception. **The user decided against the store:** a DMG with the release's files,
+  whose `Geotiffy.app` registers the file types, is enough.
 
 **When it works:** `README.md`, `docs/python.md`, `crates/python/README.md` and `docs/command-line.md` say that there is no version for macOS yet, or where its files go.
 
