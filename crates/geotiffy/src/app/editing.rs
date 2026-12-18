@@ -9,7 +9,9 @@ use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use eframe::egui::{self, Ui};
+use eframe::egui::{self, Key, Modifiers, Ui};
+
+use super::canvas::shortcut;
 use geotiffy_core::{Change, Crs, Cut, Edit, Editing, LayerId, RasterInfo, Saving, Spot};
 
 use super::jobs::Opened;
@@ -531,6 +533,18 @@ impl Editor {
         let can_save = self.can_save(layer);
         let edits = &self.edits[&layer];
         let is_free = edits.editing.is_some();
+        let context = ui.ctx().clone();
+        let keys = |modifiers, key| shortcut(&context, modifiers, key);
+        let undo = keys(Modifiers::COMMAND, Key::Z);
+        // On macOS, as other programs there; Ctrl+Y works too.
+        let redo = match context.os() {
+            egui::os::OperatingSystem::Mac => keys(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z),
+            _ => keys(Modifiers::COMMAND, Key::Y),
+        };
+        let save_hint = format!(
+            "Replaces the file, once the new one is complete and checked ({})",
+            keys(Modifiers::COMMAND, Key::S)
+        );
         ui.horizontal_wrapped(|ui| {
             let mut button = |text: &str, is_possible: bool, hint: &str, action: Action| {
                 let button = ui.add_enabled(is_possible, egui::Button::new(text));
@@ -539,13 +553,12 @@ impl Editor {
                 }
             };
             let edit = |step| Action::Edit(layer, step);
-            button("Undo", can_undo, "Ctrl+Z", edit(Step::Undo));
-            button("Redo", can_redo, "Ctrl+Y", edit(Step::Redo));
+            button("Undo", can_undo, &undo, edit(Step::Undo));
+            button("Redo", can_redo, &redo, edit(Step::Redo));
             let save = Step::Save {
                 keep_old: self.keep_old,
             };
-            let hint = "Replaces the file, once the new one is complete and checked (Ctrl+S)";
-            button("Save", can_save, hint, edit(save));
+            button("Save", can_save, &save_hint, edit(save));
             let hint = "Writes a new GeoTIFF file with the edits";
             button("Save as", is_free, hint, Action::SaveEditsAs(layer));
         });
