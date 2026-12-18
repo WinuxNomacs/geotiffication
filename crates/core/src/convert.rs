@@ -766,7 +766,9 @@ impl<'a> Plan<'a> {
         let Some(computed) = &mut self.computed else {
             return self.copy(new.path(), store, on_progress);
         };
-        if options.layout != Layout::CloudOptimized {
+        // Rounded values are compared with those they come from, which only a copy can do: computed ones are only read.
+        let is_rounded = matches!(options.compression, Compression::Rounded { .. });
+        if options.layout != Layout::CloudOptimized && !is_rounded {
             let predictor = match computed.numbers.is_whole() {
                 true => Predictor::Whole,
                 false => Predictor::Real,
@@ -780,7 +782,7 @@ impl<'a> Plan<'a> {
             });
         }
 
-        // The order of a cloud-optimized file is known only when all pixels are.
+        // The order of a cloud-optimized file is known only when all pixels are, and rounded ones are compared with these.
         let path = self.write_aside(new, &mut |done| on_progress(done * 0.5))?;
         let pixels = Raster::open(&path)?;
         let half = &mut |done| on_progress(0.5 + done * 0.5);

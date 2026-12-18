@@ -11,6 +11,8 @@ What changed in each version of Geotiffy. The numbers follow [Semantic Versionin
   is 3 when they differ. The same is "Compare" in the panel "Analyse", and `raster.compare` in Python.
 - `geotiffy info` describes GeoJSON, Shapefile and DXF files too: how many points, lines and polygons they hold, where they lie, and their columns.
 - Removing small patches from a raster with rows that are too long for it is refused at once, and no longer after the work has begun.
+- With `--compression lerc`, every value of the result is now compared with the one it comes from also when the values are worked out, such as
+  when a file gets another nodata value. Before, only its blocks were read back, so a wrong value could have gone unnoticed.
 
 ## 0.1.0 - 2026-12-16
 
