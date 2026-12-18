@@ -8,7 +8,6 @@ use std::collections::HashMap;
 use std::io::Cursor;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -177,38 +176,106 @@ impl Web {
         // The last one first, since they are taken from the end.
         let wanted: Vec<TileNumber> = numbers.iter().rev().copied().collect();
         let wanted = Arc::new(Mutex::new(wanted));
-        let (sender, arrived) = channel();
-        for _ in 0..(AT_ONCE * 2).min(numbers.len()) {
+        let threads = (AT_ONCE * 2).min(numbers.len());
+        let arrivals = Arc::new(Arrivals {
+            state: Mutex::new(Arrived {
+                tiles: Vec::new(),
+                working: threads,
+                is_abandoned: false,
+            }),
+            changed: Condvar::new(),
+        });
+        let _abandon = Abandon(arrivals.clone());
+        for _ in 0..threads {
             let (shared, service) = (self.0.clone(), service.clone());
-            let (wanted, sender) = (wanted.clone(), sender.clone());
+            let (wanted, arrivals) = (wanted.clone(), arrivals.clone());
             thread::spawn(move || {
+                // Also when getting a tile panics.
+                let _done = Finished(arrivals.clone());
                 loop {
                     let next = wanted.lock().unwrap_or_else(PoisonError::into_inner).pop();
                     let Some(tile) = next else {
                         break;
                     };
+                    let got = shared.tile(&service, tile);
+                    let mut state = arrivals.lock();
                     // Nobody is there any more when the work was stopped.
-                    if sender.send((tile, shared.tile(&service, tile))).is_err() {
+                    if state.is_abandoned {
                         break;
                     }
+                    state.tiles.push((tile, got));
+                    arrivals.changed.notify_one();
                 }
             });
         }
-        drop(sender);
         let (mut tiles, mut errors) = (Tiles::default(), Vec::new());
         loop {
             let done = tiles.len() + errors.len();
             report(on_progress, done, numbers.len())?;
-            match arrived.recv_timeout(ASKED_EVERY) {
-                Ok((tile, Ok(picture))) => tiles.insert(tile, picture),
-                Ok((_, Err(error))) => errors.push(error),
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) if done < numbers.len() => {
-                    errors.push(Error::new("getting a tile stopped unexpectedly"));
+            let mut state = arrivals.lock();
+            if state.tiles.is_empty() && state.working > 0 {
+                state = (arrivals.changed)
+                    .wait_timeout(state, ASKED_EVERY)
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .0;
+            }
+            let (got, working) = (std::mem::take(&mut state.tiles), state.working);
+            drop(state);
+            if got.is_empty() && working == 0 {
+                let missing = numbers.len() - done;
+                errors.extend(
+                    (0..missing).map(|_| Error::new("getting a tile stopped unexpectedly")),
+                );
+                return Ok((tiles, errors));
+            }
+            for (tile, got) in got {
+                match got {
+                    Ok(picture) => tiles.insert(tile, picture),
+                    Err(error) => errors.push(error),
                 }
-                Err(RecvTimeoutError::Disconnected) => return Ok((tiles, errors)),
             }
         }
+    }
+}
+
+/// Tiles that threads have got, and are waited for with a condition variable rather than a channel: on macOS a channel
+/// parks the waiting thread on a semaphore that the thread makes once, and a process forked from one that waited before
+/// is stopped by the system when it waits on its copy.
+struct Arrivals {
+    state: Mutex<Arrived>,
+    changed: Condvar,
+}
+
+struct Arrived {
+    tiles: Vec<(TileNumber, Result<Option<Arc<Picture>>>)>,
+    /// Threads that have not ended.
+    working: usize,
+    /// Nobody waits for the tiles any more.
+    is_abandoned: bool,
+}
+
+impl Arrivals {
+    fn lock(&self) -> MutexGuard<'_, Arrived> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Counts a thread as ended when it is dropped.
+struct Finished(Arc<Arrivals>);
+
+impl Drop for Finished {
+    fn drop(&mut self) {
+        self.0.lock().working -= 1;
+        self.0.changed.notify_one();
+    }
+}
+
+/// Tells the threads that nobody waits any more, when the one that waited stops.
+struct Abandon(Arc<Arrivals>);
+
+impl Drop for Abandon {
+    fn drop(&mut self) {
+        self.0.lock().is_abandoned = true;
     }
 }
 
