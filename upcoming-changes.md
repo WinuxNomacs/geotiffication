@@ -29,6 +29,7 @@ The user's priorities of 2026-12-17: comparing surveys, seeing while changing, w
 8. Remote files (cloud-optimized GeoTIFF over HTTP), and a folder of tiles as one layer
 9. The raster features marked "Later"
 10. Background themes
+11. Python SDK, concurrent and async: threads that never wait for each other, no extra copies, stopping, `geotiffy.aio` ([plan](#planned-python-sdk-concurrent-and-async))
 
 2 to 6 come from research into ArcGIS: [docs/arcgis-features.md](docs/arcgis-features.md).
 
@@ -259,6 +260,90 @@ None has an advisory on GitHub.
 | Saving a project, or a picture, with a vector layer | The layer is in it. Three places in the window would leave it out without a warning from the compiler |
 | Opening a GeoPackage | Its folder and checksum are as before |
 | `zones` and `volume`, which read polygons today | They give the same results and accept the same files |
+
+## Planned: Python SDK, concurrent and async
+
+Planned 2026-12-18 with the user. Not begun. The aim: the Python package gets the full speed of the engine, with threads that never wait for each
+other's work and an API for asyncio.
+
+### What the code does today
+
+- Long work already lets other Python threads run: `Open::with` in `crates/python/src/lib.rs` uses `py.detach`, and so do `join`, `calculate`,
+  `finish` and drawing projects.
+- **One raster is one GDAL handle behind a `Mutex`.** Threads that share a `Raster` take turns (`docs/python.md`, "Threads, processes and other
+  libraries"). This is what makes them wait.
+- **Reading copies twice and crosses into Rust once per block.** `Raster.read` in `_raster.py` calls `read_data` or `read_stored` for each band and
+  block of rows. `raster.rs` copies the pixels into a new `bytearray`, and `np.frombuffer` copies them into the result.
+- **Writing copies twice too:** `_writing.py` passes `step.tobytes()`, which `PyBackedBytes` receives.
+- `job::run` (`crates/python/src/job.rs`) takes the GIL at every step of progress, even with no callback, to check for Ctrl+C.
+- Work stops only when the callback raises, or on Ctrl+C. There is no asyncio API.
+
+A GDAL handle is not safe to use from several threads at once, so there is no strict lock-free version. The goal is that **no thread waits for
+another's work**: locks stay only for the moment a handle is taken or given back.
+
+### Decided by the user, 2026-12-18
+
+- **Async comes as a module `geotiffy.aio`**, with the same names, all awaitable. The API without async stays as it is.
+- **Free-threaded Python:** the module is marked safe without the GIL and tested on a free-threaded Python now. The package for it waits until
+  PyO3 and maturin can build abi3t. CPython 3.15 has it ([PEP 803](https://peps.python.org/pep-0803/)); PyO3's support was not confirmed on
+  2026-12-18 (web search). No extra packages until then.
+- **Our own pool of read handles** for each raster, not GDAL's thread-safe dataset, so that edited views and the rules for forked processes
+  stay in one place.
+
+### Parts
+
+1. **Measure first.** A script `crates/python/bench/concurrency.py`, not a test, on a synthetic file of about 8000 x 8000 float32 in tiles:
+   - reading it whole with 1, 2, 4 and 8 threads, on one shared `Raster` and on one `Raster` for each thread;
+   - `stats` of 4 rasters at once;
+   - writing the same size.
+
+   It reports the time and the peak memory. The numbers go here, and every later part is judged against them.
+2. **Handles for each thread.**
+   - A raster keeps its main handle for work that changes state, and a pool of read handles behind a `Mutex<Vec<_>>` that is held only to
+     take or give back one. A read takes an idle handle, or opens a new one with `Source::open`, and never waits. At most about one idle handle
+     per CPU is kept.
+   - It covers `read_data`, `read_stored`, `at`, `stats`, `histogram`, `count_values`, `profile` and the other measurements that only read.
+     Editing and `NewRaster` keep one handle, since their order matters. What `Opened` remembers (`placed`) stays with the main handle.
+   - Pooled handles carry the id of the process that opened them, and a forked process refuses them and forgets them, as `Open::drop` does.
+   - A progress callback that reads its own raster now gets a pooled handle.
+3. **No extra copies, fewer crossings.**
+   - `read_data` and `read_stored` write into the numpy array that `_raster.py` makes: a writable buffer, checked for size and layout, with all
+     bands and blocks in one call while other threads run. If the core cannot read into a given slice, it gets that ("One engine").
+   - `NewRaster.write` takes the array's buffer instead of `tobytes()`.
+   - `job::run` takes the GIL at most about every 50 ms.
+   - The `limit` of `read` and the checks of sizes stay.
+4. **Stopping work from outside.** A token `geotiffy._engine.Cancel`, checked in `job::run` without the GIL. Every function that takes
+   `progress` takes `cancel` too. A stopped call raises `geotiffy.Cancelled`, a kind of `geotiffy.Error`, and leaves no file behind
+   (`new_file.rs`).
+5. **`geotiffy.aio`**, written in Python with no new dependency (pyo3-async-runtimes would bring tokio for work that waits in GDAL anyway).
+   - Each call runs the engine in a thread of a `ThreadPoolExecutor` the size of the CPU count, which scripts can replace.
+   - Progress reaches the script on the event loop through `call_soon_threadsafe`.
+   - A cancelled task stops the engine through the token, and waits for it to stop before it raises `CancelledError`.
+   - `async with geotiffy.aio.open(...)` closes the raster in a thread.
+6. **Ready for free-threaded Python.**
+   - `#[pymodule(gil_used = false)]`, after checking that every `#[pyclass]` is `Sync`.
+   - A test run on a free-threaded CPython (`uv python install 3.14t`), here only, without abi3.
+   - Check PyO3 for abi3t again. The package for it is a change of its own, and needs the user's yes for the release workflow.
+
+### Files
+
+- `crates/python/src`: `lib.rs`, `raster.rs`, `measuring.rs`, `writing.rs`, `job.rs`.
+- `crates/python/geotiffy`: `_raster.py`, `_writing.py`, `__init__.py`, `_engine.pyi`, and a new `aio.py`.
+- Perhaps `crates/core/src/raster.rs`, to read into a slice.
+- `docs/python.md`, with a new section on asyncio and stopping, `CHANGELOG.md`, and `README.md` if it speaks of threads.
+
+### Tests
+
+- 8 threads reading one shared `Raster` get what one thread gets, at the same time (seen in timestamps, not in the total time).
+- A progress callback that reads its own raster works.
+- A stopped `calculate` leaves no file and raises `Cancelled`.
+- A cancelled asyncio task stops `convert`.
+- `aio` gives what the API without async gives.
+- A buffer of the wrong size or layout is refused, without a crash.
+- A forked process refuses pooled handles (`test_forked.py`).
+
+Each new test is seen to fail once. Then: the whole suite, ruff, mypy, nextest, clippy, and the Python tests in the el9 container. Last, the
+script of part 1 again, with the numbers before and after here. A part that brings no gain is dropped.
 
 ## Done: compare two layers
 
