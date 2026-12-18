@@ -2317,6 +2317,22 @@ Nothing else has to come along: the tests make their own data. Not in the reposi
     starts, and setting the process name later shows nothing. An application bundle would fix it.
 14. Not tried: light mode (the system is in dark mode, and switching it is the user's setting; egui follows it), the trackpad (pinch and
     two-finger scrolling need a person).
+15. Done: **files from the Finder** (`app/macos/files.rs`): `application:openURLs:` taken like files dropped on the window. A file that starts
+    the program comes before eframe hands over, so the delegate learns its answers at `NSApplicationWillFinishLaunchingNotification`
+    (`macos::prepare`, before `run_native`). Paths are read back from the disk: an NSURL decomposes accented letters. Tried with a bundle:
+    at launch, and while running.
+16. Done: **packaging** (`cargo xtask package` on macOS): `geotiffy-VERSION-macos-arm64.dmg` with `Geotiffy.app` (`installer/macos/Info.plist`,
+    `assets/icon.icns` from `make_icons.py`, with macOS's margin), a link to Applications and `installer/macos/README.txt`. A release is signed
+    with the hardened runtime and notarized (`GEOTIFFY_SIGN_IDENTITY`, and `GEOTIFFY_NOTARY_PROFILE` or a key of App Store Connect), and the
+    answer of the notary service is read, not only its exit; a trial is signed ad hoc. Tried: the trial image mounts, its signature is
+    valid, and the application opens a file and shows "Geotiffy" in the menu bar. **Not yet tried: signing and notarizing for real**, which
+    needs the user's Developer ID.
+17. Done, **never run**: the job `macos` in `release.yml` again (taken out in `b0fa2f7`), with `.github/get-tools.sh` as it was, signing from
+    secrets (named in `CLAUDE.md`), `spctl` and `stapler validate` on the result, and the counts in `release.yml` and `pypi.yml`. The variable
+    `RELEASE_WITHOUT_MACOS`, or the input `macos`, leaves it out; then the skill `macos-release-by-hand` makes the image on a Mac. A build
+    there names no user folder with `--remap-path-prefix`, `-ffile-prefix-map` and a target folder outside the home folder (GDAL keeps the
+    folder of its build). Linted with actionlint 1.7.12 and shellcheck 0.12.0.
+18. Next: the user makes the secrets; a run by hand of `release.yml` on this branch; then merge.
 
 **Written for macOS, and never tried**
 

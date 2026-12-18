@@ -5,6 +5,9 @@ What changed in each version of Geotiffy. The numbers follow [Semantic Versionin
 
 ## Unreleased
 
+- **Geotiffy for macOS,** on Macs with Apple silicon and macOS 11 or newer: a disk image with the application, signed and notarized by Apple,
+  and the package for Python. Projects open from the Finder, and so do GeoTIFFs with "Open With". Quitting (Cmd+Q, the Dock, logging out)
+  asks before edits are lost, as closing the window does. The commands are inside the application.
 - Two layers can be compared on the map: "Compare with" in the "..." menu of a layer puts a line between them that can be dragged. The space bar
   shows one after the other, both can be given the same colours, and a click tells how much their values differ.
 - `geotiffy compare old.tif new.tif` says whether two files hold the same within a tolerance, and by how much their values differ. Its exit code

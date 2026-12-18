@@ -7,7 +7,8 @@ picture=$1
 file=${2:-}
 here=$(dirname "$0")
 # Settings go beside the picture, never to those of the user.
-export GEOTIFFY_SETTINGS="$(cd "$(dirname "$picture")" && pwd)/settings.ron"
+GEOTIFFY_SETTINGS="$(cd "$(dirname "$picture")" && pwd)/settings.ron"
+export GEOTIFFY_SETTINGS
 log="${picture%.png}.log"
 if [ -n "$file" ]; then
     target/release/geotiffy view "$file" >"$log" 2>&1 &
