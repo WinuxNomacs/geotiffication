@@ -696,6 +696,8 @@ mod tests {
         assert_eq!(lines(&text("THIRD-PARTY.txt")), lines(&notices));
     }
 
+    // The image is made on a Mac. Windows cannot mark the program as one, nor link to a folder.
+    #[cfg(unix)]
     #[test]
     fn the_application_holds_the_program_what_macos_knows_of_it_and_the_notices() {
         let folder = tempfile::tempdir().unwrap();
