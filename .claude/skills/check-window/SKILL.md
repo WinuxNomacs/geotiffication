@@ -99,15 +99,16 @@ with sharp text. `window-macos.swift <pid>` lists the windows of a process for `
 so it saves no settings, and the second picture lists nothing under "Opened last:". `$!` of a plain command started in the background is the
 program itself; the shell line that `ps` may show for an instant becomes the program.
 
-After a change to closing, quitting or what asks before work is lost, also check quitting, which macOS sends to the program and not to its
-window:
+After a change to closing, quitting, the menu bar or what asks before work is lost, also check the keys of the menu bar. macOS sends quitting
+to the program and not to its window:
 
 ```bash
-bash .claude/skills/check-window/quit-macos.sh "$out" "$out/hills.tif"
+bash .claude/skills/check-window/keys-macos.sh "$out" "$out/hills.tif"
 ```
 
-Expect seven lines "ok:" and "0 failed". It edits a copy of the file through Accessibility, then quits with Cmd+Q and with the event that
-logging out sends, each with an edit and without. `ax-macos.applescript <pid> press|has|set|frame <name>` drives a widget by the name egui gives
+Expect twelve lines "ok:" and "0 failed". It edits a copy of the file through Accessibility, then quits with Cmd+Q and with the event that
+logging out sends and closes with Cmd+W, each with an edit and without, and tries Cmd+M and Ctrl+Cmd+F. Accessibility's `AXFullScreen` can read
+false in full screen: the script looks for the windows of the menu bar's height that full screen adds instead. `ax-macos.applescript <pid> press|has|set|frame <name>` drives a widget by the name egui gives
 it (AccessKit). It works only on the frontmost window: keep other windows from coming to the front meanwhile. Accessibility's own click
 does not reach the map, so `click-macos.swift` clicks as a mouse does.
 

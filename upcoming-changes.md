@@ -2306,11 +2306,17 @@ Nothing else has to come along: the tests make their own data. Not in the reposi
     and closes the window, so the program ends in its own way; only when the system ends the session (the event's `kAEQuitReason`) with
     nothing at risk does it let AppKit end it, since a refusal stops the logging out. Answering "later" was tried: AppKit then waits in a loop
     of its own and the program never ends. `shutdown/mod.rs` now holds what Windows and macOS share; the Windows part is unchanged in what it
-    does, and **not yet compiled on Windows**. Checked with `quit-macos.sh` in the skill `check-window` (7 checks, through Accessibility).
+    does, and **not yet compiled on Windows**. Checked with `keys-macos.sh` in the skill `check-window` (through Accessibility).
     The CHANGELOG's entry for macOS should say that quitting asks before edits are lost.
 11. Seen on Linux in the container under emulation (amd64 on this Mac), on `main` too: `a_desktop_without_a_file_dialog_is_not_taken_for_a_user_who_chose_nothing`
     in `open_dialog.rs` gets "nothing chosen" with no error logged by `rfd`. Not on the branch's account; check on a native Linux machine.
-12. Next: the file dialog (does the window freeze while it is open?), menus, the trackpad, dark and light mode, full screen.
+12. Done: **the file dialogs** open over the window, open and save as they should, and start in the folder used last.
+13. Done: **the menu bar** (`mac_menu.rs`). winit's named the program "geotiffy" in its items and had no Window menu: Cmd+M, Cmd+W and
+    Ctrl+Cmd+F did nothing. Ours has Hide, Quit, Minimize, Zoom, Full Screen and Close; `keys-macos.sh` checks the keys. Full screen draws right.
+    The name in bold, first in the bar, stays "geotiffy": macOS takes it from the file, or from the bundle (`CFBundleName`), when the program
+    starts, and setting the process name later shows nothing. An application bundle would fix it.
+14. Not tried: light mode (the system is in dark mode, and switching it is the user's setting; egui follows it), the trackpad (pinch and
+    two-finger scrolling need a person).
 
 **Written for macOS, and never tried**
 
