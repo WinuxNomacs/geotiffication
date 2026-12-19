@@ -1,6 +1,7 @@
 """Files of points, lines and polygons: what they hold, their pictures, and as layers of projects."""
 
 import json
+import os
 
 import numpy as np
 import pytest
@@ -62,11 +63,14 @@ def test_a_vector_file_says_what_it_holds(field, hills):
 def test_a_vector_file_is_drawn_whole_in_the_look_it_is_given(field, tmp_path):
     fields = geotiffy.open_vector(field)
     picture = fields.picture(280)
-    assert picture.shape == (100, 280, 4)
+    # Fourteen to five, in a margin of 4 pixels that holds the outer half of the outline.
+    assert picture.shape == (105, 280, 4)
     # The fill lets what is below through, the point in it and the outline hide more.
     red, green, blue, opacity = picture[20, 60]
     assert (red, green, blue) == RED and 40 < opacity < 90
-    assert picture[50, 140, 3] > 200 and picture[50, 0, 3] > opacity
+    assert picture[52, 140, 3] > 200 and picture[52, 2:7, 3].max() > opacity
+    # Nothing is cut: the edge of the picture is empty.
+    assert not picture[0, :, 3].any() and not picture[:, 0, 3].any() and not picture[-1, :, 3].any()
 
     blue = geotiffy.VectorStyle("#0082C8", line_width=0, point_size=0, fill=1)
     picture = fields.picture((50, 20), blue)
@@ -152,3 +156,40 @@ def test_looks_and_files_of_the_wrong_kind_are_refused(field, hills):
         geotiffy.Layer(basemap="openstreetmap", crs=4326)
     with pytest.raises(geotiffy.Error, match=r"gone\.geojson"):
         geotiffy.Project([geotiffy.Layer(field.with_name("gone.geojson"))]).picture(50)
+
+
+def test_a_vector_file_is_known_by_its_name_and_found_again_from_another_folder(field, tmp_path, monkeypatch):
+    other = field.with_suffix(".txt")
+    other.write_text(field.read_text())
+    with pytest.raises(geotiffy.Error, match=r"field\.txt: .* is known by its name"):
+        geotiffy.open_vector(other)
+
+    monkeypatch.chdir(tmp_path)
+    fields = geotiffy.open_vector("field.geojson")
+    assert os.path.isabs(fields.path) and os.path.samefile(fields.path, field)
+    before = fields.picture(100)
+    (tmp_path / "elsewhere").mkdir()
+    monkeypatch.chdir(tmp_path / "elsewhere")
+    assert np.array_equal(fields.picture(100), before)
+
+
+def test_a_look_comes_back_from_a_project_as_it_was_given(field, tmp_path):
+    look = geotiffy.VectorStyle(colour="#0082C8", line_width=1.1, point_size=7.3, fill=0.3)
+    assert look.colour == "#0082c8"
+    geotiffy.Project([geotiffy.Layer(field, style=look)]).save(tmp_path / "site.geotiffy")
+    assert geotiffy.open_project(tmp_path / "site.geotiffy").layers[0].style == look
+
+    # A project is no way around the name either.
+    renamed = (tmp_path / "site.geotiffy").read_text().replace("field.geojson", "field.txt")
+    (tmp_path / "renamed.geotiffy").write_text(renamed)
+    with pytest.raises(geotiffy.Error, match="its file is not named as one"):
+        geotiffy.open_project(tmp_path / "renamed.geotiffy")
+
+
+def test_a_picture_of_a_file_names_it_when_it_holds_nothing_to_draw(tmp_path):
+    empty = tmp_path / "empty.geojson"
+    empty.write_text(collection((None, {"name": "nowhere"})))
+    nothing = geotiffy.open_vector(empty)
+    assert (nothing.feature_count, nothing.without_place, nothing.bounds) == (1, 1, None)
+    with pytest.raises(geotiffy.Error, match=r"empty\.geojson: it holds no points, lines or polygons"):
+        nothing.picture(100)

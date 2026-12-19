@@ -76,7 +76,7 @@ instead of pixels, and has other fields. It is read whole:
 | `extent` | `west`, `south`, `east` and `north` of all that it holds, or `null` |
 | `features` | How many there are |
 | `points`, `lines`, `polygons` | How many of them have points, how many lines, and how many polygons. One can have several of these |
-| `without_place` | How many have no shape, or corners that are not numbers |
+| `without_place` | How many have no shape, or corners that are not numbers or lie farther away than any map reaches |
 | `corners` | Points, and corners of lines and polygons, all together |
 | `heights` | The `lowest` and the `highest`, or `null` without heights |
 | `columns` | What the file knows about each: `name`, and `type`, which is `text`, `whole number` or `number` |
@@ -503,8 +503,10 @@ and opacity, over the part of the map the project shows, in the map's coordinate
 is missing or cannot be read is an error too, which names the file.
 
 Given a GeoJSON, Shapefile or DXF file, it draws all its points, lines and polygons in one colour, in the file's own coordinate
-system, or by its bare numbers when it names none. `--size` is then the longer side itself, and `--style` is an error. The file is
-read whole, so one that would take more than 1 GB of memory is an error.
+system, or by its bare numbers when it names none. `--size` is then the longer side itself, with a margin of a few pixels in it, so
+that points and outlines at the edge are whole, and `--style` is an error. The file is read whole, so one that would take more than
+1 GB of memory is an error, and so is one that holds nothing with a place. A project without a view is drawn with the same margin
+around its vector layers.
 
 On Windows, a project can name files on other computers (`\\server\maps\a.tif`), and opening one offers that computer your login. Such a
 project is an error that names the computers, also when the layer is not shown, unless `--other-computers` is given. The computer that
@@ -560,7 +562,8 @@ The window saves a map as a project: a JSON file ending in `.geotiffy`. It opens
 - `crs` is the map's coordinate system, as PROJJSON in `definition`, or else by its `epsg` code alone. `null` lets the first layer set it.
 - `view` is the part of the map in view, in its coordinate system, or `null`.
 - `style` is what a style file holds.
-- A layer has either `file` and `style` (a raster), or `file` and `vector` (a GeoJSON, Shapefile or DXF file), or `basemap`.
+- A layer has either `file` and `style` (a raster), or `file` and `vector` (a GeoJSON, Shapefile or DXF file, known by the ending
+  of its name), or `basemap`.
 - `vector` is how points, lines and polygons look: `colour` as `#rrggbb`, `line_width` (0 to 100 pixels) for lines and outlines,
   `point_size` (0 to 100 pixels) across a point, and `fill`, how much of what lies below a polygon hides, from 0 to 1. For a file
   that names no coordinate system, `crs` (as that of the map) says what its numbers are in; without it they are taken to be in the

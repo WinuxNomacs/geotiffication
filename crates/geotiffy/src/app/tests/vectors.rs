@@ -570,3 +570,45 @@ fn a_vector_layer_of_a_project_whose_reading_is_stopped_keeps_its_place() {
     assert_eq!(data.reason, "Its opening was stopped.");
     assert_eq!(app(&mut window).current_project().layers, project.layers);
 }
+
+/// While the layers of such a project open, the map has the system of each in turn, which is no change. What the user
+/// chooses meanwhile is one.
+#[test]
+fn a_coordinate_system_chosen_while_a_project_without_one_opens_is_a_change() {
+    let folder = tempfile::tempdir().unwrap();
+    let (file, mut project, _) = project(folder.path());
+    project.crs = None;
+    project.save(&file, true).unwrap();
+    let mut window = window();
+    app(&mut window).waiting.push_back(file);
+    wait(&mut window, "the project to begin", |app| {
+        app.project.is_some()
+    });
+    let context = window.ctx.clone();
+    app(&mut window).change_crs(Crs::from_epsg(3857).unwrap(), &context);
+    wait(&mut window, "the project", is_quiet);
+    assert_eq!(app(&mut window).map.crs().unwrap().epsg, Some(3857));
+    assert!(app(&mut window).project_has_changes());
+}
+
+#[test]
+fn the_tiles_follow_the_vector_layers_once_the_last_raster_has_gone() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = |name: &str| folder.path().join(name);
+    write_geojson(&at("areas.geojson"), &[SQUARE]);
+    test_files::write(&at("heights.tif"), "ZSTD");
+    let mut window = open(&[&at("heights.tif"), &at("areas.geojson")]);
+    assert_eq!(layers(&mut window), ["areas", "heights"]);
+    assert!(!app(&mut window).division_is_of_vectors);
+    let of_raster = app(&mut window).division.unwrap().corner;
+    let raster = app(&mut window).map.layers()[1].id();
+    app(&mut window).remove(raster);
+    wait(&mut window, "the tiles", is_quiet);
+    let square = extent(&mut window, 0);
+    let app = app(&mut window);
+    assert!(app.division_is_of_vectors);
+    let corner = app.division.unwrap().corner;
+    assert_ne!(corner, of_raster);
+    assert_eq!(corner, (square.west, square.north));
+    assert!(app.tiles.pictures(app.map.layers()[0].id()) > 0);
+}

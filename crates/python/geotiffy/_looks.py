@@ -91,6 +91,8 @@ class VectorStyle:
         digits = colour[1:] if isinstance(colour, str) else ""
         if len(digits) != 6 or colour[0] != "#" or any(digit not in "0123456789abcdefABCDEF" for digit in digits):
             raise ValueError(f"a colour is written as #rrggbb, and not {colour!r}")
+        # As a project keeps it, so that a look read from one equals the look that was saved.
+        object.__setattr__(self, "colour", colour.lower())
         for name, most in [("line_width", 100.0), ("point_size", 100.0), ("fill", 1.0)]:
             number = float(getattr(self, name))
             if not 0 <= number <= most:

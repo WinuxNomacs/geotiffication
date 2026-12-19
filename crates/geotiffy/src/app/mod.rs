@@ -1158,6 +1158,13 @@ impl App {
             let view = view.and_then(|((view, old), new)| view.moved(old, new));
             self.start_over();
             self.view = view;
+        } else if !self.division_is_of_vectors
+            && !self.vectors.is_empty()
+            && !(self.map.layers().iter()).any(|layer| self.position(layer.id()).is_some())
+        {
+            // The last raster has gone and vector layers stay: the tiles no longer follow its pixels, and those of the
+            // next raster are shown as they are.
+            self.lay_tiles_anew();
         }
     }
 
@@ -1176,6 +1183,10 @@ impl App {
 
     /// Gives the map another coordinate system, once every layer has found its place in it.
     fn change_crs(&mut self, crs: Crs, context: &egui::Context) {
+        // The user's choice is a change to a project, also while its layers still open and would set the system.
+        if let Some(current) = &mut self.project {
+            current.follows_layers = false;
+        }
         if self.map.crs() == Some(&crs) {
             // Chosen all the same: no raster replaces it now.
             self.map.set_crs(Some(crs));

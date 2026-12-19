@@ -221,6 +221,12 @@ impl Project {
         // Each file is read once, however many layers show it, and all of them together may hold as much as one alone:
         // a project is a small file that only has to name large ones.
         let mut read: HashMap<&Path, Arc<Features>> = HashMap::new();
+        let too_much = || {
+            Error::new(format!(
+                "the layers of points, lines and polygons hold too much together: more than {} MB of memory",
+                MOST_MEMORY / (1024 * 1024)
+            ))
+        };
         let mut memory = 0;
         for layer in &layers {
             match &layer.content {
@@ -253,17 +259,18 @@ impl Project {
                             let features = Arc::new(Features::open(file, &mut stop)?);
                             memory += features.memory();
                             if memory > MOST_MEMORY {
-                                return Err(Error::new(format!(
-                                    "the layers of points, lines and polygons hold too much together: more than {} MB \
-                                     of memory",
-                                    MOST_MEMORY / (1024 * 1024)
-                                )));
+                                return Err(too_much());
                             }
                             read.insert(file, features.clone());
                             features
                         }
                     };
-                    vectors.push((features, assumed.as_ref()));
+                    // A file that names its coordinate system has no use for an assumed one.
+                    let assumed = match features.info().crs {
+                        Some(_) => None,
+                        None => assumed.as_ref(),
+                    };
+                    vectors.push((features, assumed));
                 }
                 LayerContent::Basemap(_) => {}
             }
@@ -279,6 +286,7 @@ impl Project {
         // Placed once too, when layers show the same file in the same way.
         let mut placed_before: Vec<(Arc<Features>, Option<&Crs>, Arc<PlacedFeatures>)> = Vec::new();
         let mut shown = Vec::new();
+        let mut empty = None;
         for layer in layers {
             match &layer.content {
                 LayerContent::File { file, style } => {
@@ -295,6 +303,16 @@ impl Project {
                     let placed = match before {
                         Some((.., placed)) => placed.clone(),
                         None => {
+                            // Each further placement of a file holds its corners once more.
+                            if placed_before
+                                .iter()
+                                .any(|(other, ..)| Arc::ptr_eq(other, &features))
+                            {
+                                memory += features.memory();
+                            }
+                            if memory > MOST_MEMORY {
+                                return Err(too_much());
+                            }
                             let placed =
                                 PlacedFeatures::new(features.clone(), assumed, crs.as_ref())
                                     .map_err(|error| cannot(file, error))?;
@@ -303,6 +321,9 @@ impl Project {
                             placed
                         }
                     };
+                    if placed.extent().is_none() {
+                        empty.get_or_insert((file, placed.missing()));
+                    }
                     if placed.missing() > 0 {
                         notes.push(format!(
                             "{} features of {} are left out: the coordinate system of the map cannot show them",
@@ -348,6 +369,23 @@ impl Project {
                 }
             })
             .collect();
+        // Without a view, the picture shows all that the layers cover: say which file covers nothing.
+        let covers = |placed: &Placed| match placed {
+            Placed::Raster(..) => true,
+            Placed::Vector(features, ..) => features.extent().is_some(),
+            Placed::Basemap(..) => false,
+        };
+        if let (None, Some((file, missing))) = (self.view, empty)
+            && !placed.iter().any(covers)
+        {
+            return Err(cannot(
+                file,
+                Error::new(match missing {
+                    0 => "it holds no points, lines or polygons",
+                    _ => "the coordinate system of the map can show none of its features",
+                }),
+            ));
+        }
         let mut drawn = draw_placed(&placed, self.view, size.into(), web, on_progress)?;
         notes.append(&mut drawn.notes);
         Ok(MapPicture { notes, ..drawn })
@@ -504,15 +542,52 @@ fn draw_placed(
             Placed::Basemap(..) | Placed::Vector(..) => None,
         })
     };
-    let of_features = layers.iter().filter_map(|layer| match layer {
-        Placed::Vector(features, ..) => features.extent(),
-        _ => None,
-    });
+    let of_features = || {
+        layers.iter().filter_map(|layer| match layer {
+            Placed::Vector(features, ..) => features.extent(),
+            _ => None,
+        })
+    };
     let everything = rasters()
         .map(|raster| raster.extent())
-        .chain(of_features)
+        .chain(of_features())
         .reduce(|all, extent| all.with(&extent))
         .map(Area::with_a_size);
+    // Lines and points reach beyond their corners by half their width: a picture of everything has room for them, and
+    // for their soft edge. A look without lines and points needs none.
+    let reach = layers.iter().filter_map(|layer| match layer {
+        Placed::Vector(features, style, _) if features.extent().is_some() => {
+            let widest = f64::from(style.width.max(style.size));
+            Some(if widest > 0.0 {
+                widest / 2.0 + 1.0
+            } else {
+                0.0
+            })
+        }
+        _ => None,
+    });
+    let reach = reach.reduce(f64::max).unwrap_or(0.0);
+    let sides = match size {
+        PictureSize::Exactly(width, height) => width.min(height),
+        PictureSize::Longest(longest_side) => longest_side,
+    } as f64;
+    let everything = everything.map(|all| {
+        let inside = sides - 2.0 * reach;
+        let Some(features) = of_features().reduce(|all, extent| all.with(&extent)) else {
+            return all;
+        };
+        if reach == 0.0 || inside < sides / 2.0 {
+            return all;
+        }
+        // Only where the features are: rasters that reach farther keep the picture as it is.
+        let margin = all.width().max(all.height()) / inside * reach;
+        all.with(&Area {
+            west: features.west - margin,
+            south: features.south - margin,
+            east: features.east + margin,
+            north: features.north + margin,
+        })
+    });
     let Some(area) = area.or(everything) else {
         return Err(Error::new("the project shows nothing to draw"));
     };
@@ -669,9 +744,16 @@ fn parse(text: &[u8], folder: &Path) -> Result<Project> {
                     if !style.is_possible() {
                         return Err(nonsense());
                     }
+                    let file = resolve(&file, folder)
+                        .ok_or_else(|| wrong("names its file in a way that is not allowed"))?;
+                    // The window, the commands and Python know such a file by its name, and so does a project.
+                    if !Features::is_named_so(&file) {
+                        return Err(wrong(
+                            "has the look of points, lines and polygons, but its file is not named as one of those",
+                        ));
+                    }
                     LayerContent::Vector {
-                        file: resolve(&file, folder)
-                            .ok_or_else(|| wrong("names its file in a way that is not allowed"))?,
+                        file,
                         style,
                         assumed: vector.crs.map(System::crs).transpose()?,
                     }

@@ -42,12 +42,14 @@ impl Area {
     }
 
     /// An area that a view or a picture can show. A single point, a level line, or points that differ only in their last
-    /// digits have no width or height to speak of: such a side gets a millionth of its coordinates, or of 1 around
-    /// nothing, and then the length of the other side.
+    /// digits (by less than a billionth of their coordinates: millimetres on a map in metres) have no width or height to
+    /// speak of: such a side gets a millionth of its coordinates, or of 1 around nothing, and then the length of the
+    /// other side. Whatever is larger stays as it is, however small.
     pub fn with_a_size(self) -> Area {
         let least = |centre: f64| (centre.abs() * 1e-6).max(1e-6);
         let (x, y) = self.centre();
-        let (is_wide, is_high) = (self.width() >= least(x), self.height() >= least(y));
+        let has_length = |length: f64, centre: f64| length >= least(centre) * 1e-3;
+        let (is_wide, is_high) = (has_length(self.width(), x), has_length(self.height(), y));
         let grown = |from: f64, to: f64, centre: f64, is_long: bool| match is_long {
             true => (from, to),
             false => (centre - least(centre), centre + least(centre)),
@@ -602,6 +604,9 @@ mod tests {
         // What has a size stays as it is.
         let field = area(500_000.0, 4_000_000.0, 500_100.0, 4_000_050.0);
         assert_eq!(field.with_a_size(), field);
+        // Also a small one: two metres are far more than last digits.
+        let small = area(391_000.0, 5_818_000.0, 391_002.0, 5_818_002.0);
+        assert_eq!(small.with_a_size(), small);
         // A point gets a millionth of its coordinates to each side.
         let point = area(500_000.0, 4_000_000.0, 500_000.0, 4_000_000.0).with_a_size();
         assert_eq!((point.width(), point.height()), (8.0, 8.0));

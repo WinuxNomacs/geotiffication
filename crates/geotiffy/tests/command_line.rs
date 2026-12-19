@@ -698,18 +698,23 @@ fn picture_draws_a_vector_file_whole_in_its_own_coordinate_system() {
         draw(&["square.geojson", "square.png", "--size", "300"]),
         (Some(0), String::new())
     );
-    assert_eq!(size_of_png(&at("square.png")), (300, 200));
+    // Three to two, in a margin of 4 pixels that holds the outer half of the outline, and would hold that of points.
+    assert_eq!(size_of_png(&at("square.png")), (300, 203));
     // A fill that lets what is below show through, inside an outline that hides more.
     let (width, _, rgba) = pixels(&at("square.png"));
     let opacity = |x: usize, y: usize| rgba[(y * width + x) * 4 + 3];
     let outline = (0..width).map(|x| opacity(x, 100)).max().unwrap();
     assert!(opacity(150, 100) > 0 && outline > opacity(150, 100));
+    // The outline is whole: nothing of it lies on the edge of the picture, and it is as strong at the left as anywhere.
+    assert_eq!((opacity(0, 100), opacity(299, 100)), (0, 0));
+    assert_eq!((2..7).map(|x| opacity(x, 100)).max(), Some(outline));
+    assert!(outline > 190, "{outline}");
     // A file that names no coordinate system is drawn by its numbers.
     assert_eq!(
         draw(&["nowhere.shp", "nowhere.png", "--size", "100"]).0,
         Some(0)
     );
-    assert_eq!(size_of_png(&at("nowhere.png")), (100, 50));
+    assert_eq!(size_of_png(&at("nowhere.png")), (100, 54));
 
     let (code, errors) = draw(&["square.geojson", "no.png", "--style", "look.json"]);
     assert_eq!(code, Some(1));

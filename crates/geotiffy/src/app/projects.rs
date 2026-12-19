@@ -216,9 +216,8 @@ impl App {
             let crs = &mut current.saved.crs;
             // A project that names no coordinate system has that of its layers, which is settled once all are open: a
             // raster replaces what a vector layer below it set.
-            match current.follows_layers {
-                true => *crs = self.map.crs().cloned(),
-                false => *crs = crs.take().or_else(|| self.map.crs().cloned()),
+            if current.follows_layers {
+                *crs = self.map.crs().cloned();
             }
         }
     }

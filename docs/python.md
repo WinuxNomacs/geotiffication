@@ -245,7 +245,8 @@ as long as the service allows, in the same place as those of the window.
 
 ## Points, lines and polygons
 
-`open_vector` reads a GeoJSON, Shapefile or DXF file whole and says what it holds. `picture` and `save_picture` draw it:
+`open_vector` reads a GeoJSON, Shapefile or DXF file whole and says what it holds. It knows the file by the ending of its name.
+`picture` and `save_picture` draw all of it, with a margin of a few pixels for the points and outlines at its edge:
 
 ```python
 fields = geotiffy.open_vector("fields.geojson")

@@ -626,6 +626,13 @@ fn a_project_keeps_its_vector_layers_and_only_then_older_programs_refuse_it() {
         fs::write(&file, document.to_string()).unwrap();
         Project::load(&file).unwrap_err().to_string()
     };
+    let named = refused(&|layer| layer["file"] = "field.txt".into());
+    assert!(
+        named.contains(
+            "layer 1 has the look of points, lines and polygons, but its file is not named as one"
+        ),
+        "{named}"
+    );
     let colour = refused(&|layer| layer["vector"]["colour"] = "magenta".into());
     assert!(
         colour.contains("layer 1 has a colour that is not written as #rrggbb"),
@@ -724,7 +731,13 @@ fn a_project_draws_its_vector_layers_among_the_others_in_the_system_of_the_map()
         project.layers.push(again);
         draw(&project)
     };
-    assert_eq!(twice.rgba, picture.rgba);
+    // Where the field hides all below it: the soft edge of its outline, in the margin of the picture, is drawn twice.
+    let solid = |picture: &Picture| -> Vec<[u8; 4]> { picture.rgba.as_chunks::<4>().0.to_vec() };
+    let (once, twice) = (solid(&picture), solid(&twice));
+    assert!(once.iter().filter(|it| it[3] == 255).count() > 5000);
+    for (once, twice) in once.iter().zip(&twice).filter(|(once, _)| once[3] == 255) {
+        assert_eq!(once, twice);
+    }
 
     // Stopped while a file is read, it ends.
     let stopped = alone.draw(100, &Web::new(None), &[], &mut |_| ControlFlow::Break(()));
@@ -762,4 +775,77 @@ fn a_project_of_a_single_point_is_drawn_around_it() {
     assert_eq!((picture.width, picture.height), (64, 64));
     assert_eq!(picture.rgba[(32 * 64 + 32) * 4 + 3], 255);
     assert_eq!(picture.rgba[3], 0);
+}
+
+fn one_vector_layer(file: PathBuf) -> Project {
+    Project {
+        crs: None,
+        view: None,
+        layers: vec![ProjectLayer {
+            content: LayerContent::Vector {
+                file,
+                style: VectorStyle::nth(0),
+                assumed: None,
+            },
+            name: "Features".into(),
+            is_visible: true,
+            opacity: 1.0,
+        }],
+    }
+}
+
+#[test]
+fn a_file_without_anything_that_has_a_place_is_named_when_nothing_else_is_drawn() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("empty.geojson");
+    fs::write(
+        &file,
+        r#"{"type": "Feature", "properties": {"name": "nowhere"}, "geometry": null}"#,
+    )
+    .unwrap();
+    let project = one_vector_layer(file);
+    let error = project
+        .draw(64, &Web::new(None), &[], &mut go_on)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("empty.geojson") && error.contains("it holds no points, lines or polygons"),
+        "{error}"
+    );
+}
+
+/// Points lie on the very edge of all that a file covers, and are as wide as any other.
+#[test]
+fn a_picture_of_everything_has_room_for_the_points_on_its_edge() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("corners.geojson");
+    fs::write(
+        &file,
+        r#"{"type": "MultiPoint", "coordinates": [[3.0, 45.0], [4.0, 46.0]]}"#,
+    )
+    .unwrap();
+    let drawn = one_vector_layer(file)
+        .draw(100, &Web::new(None), &[], &mut go_on)
+        .unwrap();
+    let picture = drawn.drawing.picture;
+    assert_eq!((picture.width, picture.height), (100, 100));
+    let is_drawn = |x: usize, y: usize| picture.rgba[(y * 100 + x) * 4 + 3] > 127;
+    let covered = |columns: std::ops::Range<usize>, rows: std::ops::Range<usize>| {
+        (rows.clone())
+            .flat_map(|y| columns.clone().map(move |x| (x, y)))
+            .filter(|&(x, y)| is_drawn(x, y))
+            .count()
+    };
+    // A disc 6 pixels across covers about 28 of them: each point is whole, in its corner.
+    let (south_west, north_east) = (covered(0..50, 50..100), covered(50..100, 0..50));
+    assert!(
+        (24..=34).contains(&south_west) && (24..=34).contains(&north_east),
+        "{south_west} {north_east}"
+    );
+    // And nothing of them touches the edge.
+    let on_edge = covered(0..100, 0..1)
+        + covered(0..100, 99..100)
+        + covered(0..1, 0..100)
+        + covered(99..100, 0..100);
+    assert_eq!(on_edge, 0);
 }

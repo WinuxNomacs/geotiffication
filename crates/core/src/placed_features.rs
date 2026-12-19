@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::crs::{Conversion, Crs};
 use crate::error::{Error, Result};
-use crate::features::{Features, ShapeKind, between};
+use crate::features::{Features, ShapeKind, between, is_a_place};
 use crate::ink::Ink;
 use crate::picture::Picture;
 use crate::placed::{Area, MAX_DRAWING};
@@ -185,8 +185,7 @@ impl PlacedFeatures {
                 let (first, end) = between(&features.shapes, shape, |shape| shape.1);
                 let rings = || (first..end).map(|ring| between(&features.rings, ring, |&end| end));
                 let corners = rings().flat_map(|(first, end)| &on_map[first..end]);
-                let is_whole =
-                    (corners.clone()).all(|point| point.0.is_finite() && point.1.is_finite());
+                let is_whole = corners.clone().all(|&point| is_a_place(point));
                 let around = Area::around(corners.copied());
                 let (true, Some(around)) = (is_whole, around) else {
                     is_missing = true;

@@ -318,6 +318,21 @@ On the branch `vector-map`, in the worktree `../geotiffy-vector` on the Mac. Not
 
 None has an advisory on GitHub.
 
+- **A third review (2026-12-19), of `picture`, Python and the repairs of the second.** Four reviewers, three verifiers: the fourth verifier, of the window, stopped at
+  the account's usage limit, so those findings were checked by hand. Repaired, each with a test seen to fail:
+  - A picture of everything has a margin for the lines and points at the edge of the vector layers (half their width and a pixel), so they are no longer cut.
+    A picture of a vector file is therefore not as its extent to the pixel: 300 x 203 where it was 300 x 200.
+  - A vector file that holds nothing with a place is named in the error, as is one that the map's system can show nothing of.
+  - `Area::with_a_size` took sides of metres for no size (a millionth of the coordinates): now only below a billionth.
+  - Corners farther than 1e15 from the middle have no place: one such corner made the extent endless, which the window's tiles cannot sort.
+  - A file is known as a vector file by its name everywhere: `open_vector` and a project's `vector` entry refuse another name, so what opens can be drawn.
+  - `Vector.path`, and the path of every `Features`, is whole, as that of a raster: a script that changes folder draws the same file.
+  - A `VectorStyle` comes back equal from a project: its colour is kept in small letters, and its numbers come back as the file writes them.
+  - A project's memory limit counts each further placement of a file (another assumed system), and a file that names its system is placed once.
+  - In the window: a system chosen while a project without one opens is a change; when the last raster goes and vector layers stay, the tiles follow them.
+  - Left as it is: the window remembers for the whole session in which system it wrote a drawing of contours, also after the layer is removed, since opening that
+    file again by hand then lands on its raster. Not tested: the memory of placements, which needs files of hundreds of megabytes.
+
 ### Decided by the user, 2026-12-17
 
 - **KML, KMZ and GPX** come in this phase.

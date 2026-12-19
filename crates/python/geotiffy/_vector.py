@@ -95,6 +95,6 @@ class Vector:
 
 
 def open_vector(path: Path) -> Vector:
-    """Reads a GeoJSON, Shapefile or DXF file whole, and says what it holds. A file that would take more than 1 GB of memory
-    is an error."""
+    """Reads a GeoJSON, Shapefile or DXF file whole, and says what it holds. The file is known by the ending of its name. One
+    that would take more than 1 GB of memory is an error."""
     return Vector(path)

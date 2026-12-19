@@ -75,7 +75,8 @@ struct LoadedLayer {
     /// As the text of a style file.
     style: Option<String>,
     basemap: Option<Service>,
-    vector: Option<Looks>,
+    /// The colour, and the numbers as a project file writes them.
+    vector: Option<(String, f64, f64, f64)>,
     assumed: Option<Described>,
 }
 
@@ -168,7 +169,14 @@ pub fn load_project(py: Python, file: PathBuf) -> PyResult<(Loaded, Vec<String>)
                 style,
                 assumed: crs,
             } => {
-                vector = Some((style.colour_text(), style.width, style.size, style.fill));
+                // As the project file writes them: 1.1 comes back as 1.1, and not as the nearest number of 32 bits.
+                let short = |number: f32| number.to_string().parse().unwrap_or(f64::from(number));
+                vector = Some((
+                    style.colour_text(),
+                    short(style.width),
+                    short(style.size),
+                    short(style.fill),
+                ));
                 assumed = crs.as_ref().map(describe);
                 (Some(file), None, None)
             }
@@ -245,6 +253,17 @@ pub fn basemaps() -> Vec<Service> {
 /// What a file of points, lines and polygons holds. It is read whole, and then let go.
 #[pyfunction]
 pub fn describe_vector<'py>(py: Python<'py>, file: PathBuf) -> PyResult<Bound<'py, PyDict>> {
+    // Known by its name, as a layer of a project is: what opens here can be drawn too.
+    if !Features::is_named_so(&file) {
+        return Err(Error::new_err(format!(
+            "cannot open {}: a file of points, lines and polygons is known by its name, which ends in {}",
+            file.display(),
+            Features::endings()
+                .map(|ending| format!(".{ending}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )));
+    }
     let features =
         py.detach(|| job::run(None, |on_progress| Features::open(&file, on_progress)))?;
     let info = features.info();

@@ -244,7 +244,19 @@ fn size_with_others(file: &Path) -> u64 {
     size(file) + others.sum::<u64>()
 }
 
+/// Farther from the middle than any coordinate system reaches: numbers of this size no longer tell places a metre apart.
+const FARTHEST: f64 = 1e15;
+
+/// Whether a corner can be drawn. One that is endless, or so far away that the size of all corners together has no end,
+/// cannot.
+pub(crate) fn is_a_place((x, y): (f64, f64)) -> bool {
+    x.abs() <= FARTHEST && y.abs() <= FARTHEST
+}
+
 fn open(path: &Path, on_progress: OnProgress) -> Result<Features> {
+    // As a raster does: what is drawn later is this file, wherever the program is then.
+    let whole = std::path::absolute(path).map_err(|error| Error::new(error.to_string()))?;
+    let path = whole.as_path();
     let file_size = size_with_others(path);
     if file_size > MOST_BYTES {
         return Err(Error::new(format!(
@@ -544,7 +556,7 @@ impl Reading {
         {
             points.push(first);
         }
-        let is_whole = (points.iter()).all(|point| point.0.is_finite() && point.1.is_finite());
+        let is_whole = points.iter().all(|point| is_a_place((point.0, point.1)));
         if points.is_empty() || !is_whole {
             return Ok(false);
         }
