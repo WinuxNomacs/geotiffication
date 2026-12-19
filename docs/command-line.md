@@ -2,7 +2,7 @@
 
 ```
 geotiffy                                 opens an empty window
-geotiffy map.tif                         opens a file in the window
+geotiffy map.tif                         opens a file in the window, also a GeoJSON, Shapefile or DXF file
 geotiffy map.geotiffy                    opens a project in the window
 geotiffy info map.tif [--json]
 geotiffy stats map.tif [--histogram STEPS] [--values] [--json]
@@ -23,6 +23,7 @@ geotiffy contours ground.tif lines.dxf --interval HEIGHT | --at HEIGHT,... [--ba
 geotiffy overviews map.tif [--overwrite]
 geotiffy picture map.tif map.png [--style ...] [--size ...] [--basemap ...] [--overwrite]
 geotiffy picture map.geotiffy map.png [--size ...] [--basemap ...] [--other-computers] [--overwrite]
+geotiffy picture areas.geojson map.png [--size ...] [--basemap ...] [--overwrite]
 geotiffy licences                        prints the licences of geotiffy and of everything built into it
 geotiffy help convert                    describes a command and its options
 ```
@@ -40,8 +41,8 @@ Results go to stdout. Errors and progress go to stderr, and progress only appear
 In JSON, the values `NaN`, `Infinity` and `-Infinity` are written as text, since JSON has no such numbers. What is not
 known is `null`.
 
-Every command reads GeoTIFF, PNG, JPEG, ERDAS Imagine (`.img`) and ASCII grid (`.asc`) files, whatever their names are. `info`
-also reads GeoJSON, Shapefile and DXF files, which it knows by their names. New files are GeoTIFF files, but for the lines of `contours` and the picture of `picture`.
+Every command reads GeoTIFF, PNG, JPEG, ERDAS Imagine (`.img`) and ASCII grid (`.asc`) files, whatever their names are. `info`,
+`picture` and the window also read GeoJSON, Shapefile and DXF files, which they know by their names. New files are GeoTIFF files, but for the lines of `contours` and the picture of `picture`.
 
 ## info
 
@@ -501,6 +502,10 @@ Given a [project](#projects) (a name ending in `.geotiffy`), it draws the projec
 and opacity, over the part of the map the project shows, in the map's coordinate system. `--style` is then an error. A layer whose file
 is missing or cannot be read is an error too, which names the file.
 
+Given a GeoJSON, Shapefile or DXF file, it draws all its points, lines and polygons in one colour, in the file's own coordinate
+system, or by its bare numbers when it names none. `--size` is then the longer side itself, and `--style` is an error. The file is
+read whole, so one that would take more than 1 GB of memory is an error.
+
 On Windows, a project can name files on other computers (`\\server\maps\a.tif`), and opening one offers that computer your login. Such a
 project is an error that names the computers, also when the layer is not shown, unless `--other-computers` is given. The computer that
 the project itself lies on does not count.
@@ -538,10 +543,11 @@ The window saves a map as a project: a JSON file ending in `.geotiffy`. It opens
 
 ```json
 {
-  "geotiffy_project": 2,
+  "geotiffy_project": 3,
   "crs": { "name": "WGS 84 / UTM zone 17N", "epsg": 32617, "definition": { "type": "ProjectedCRS", "...": "PROJJSON" } },
   "view": { "west": 500050, "south": 4499500, "east": 500450, "north": 4499900 },
   "layers": [
+    { "file": "data/fields.geojson", "name": "Fields", "shown": true, "opacity": 1, "vector": { "colour": "#e6194b", "line_width": 1.5, "point_size": 6, "fill": 0.25 } },
     { "file": "data/hills.tif", "name": "Hills", "shown": true, "opacity": 0.5, "style": { "geotiffy_style": 1, "...": "as in a style file" } },
     { "name": "Town map", "shown": true, "opacity": 1, "basemap": { "name": "Town map", "address": "https://tiles.example.com/{z}/{x}/{y}.png", "finest_level": 19, "credit": "Example town" } },
     { "name": "OpenStreetMap", "shown": true, "opacity": 1, "basemap": { "service": "openstreetmap" } }
@@ -554,10 +560,16 @@ The window saves a map as a project: a JSON file ending in `.geotiffy`. It opens
 - `crs` is the map's coordinate system, as PROJJSON in `definition`, or else by its `epsg` code alone. `null` lets the first layer set it.
 - `view` is the part of the map in view, in its coordinate system, or `null`.
 - `style` is what a style file holds.
-- A layer has either `file` and `style`, or `basemap`. A basemap names a service Geotiffy lists by its word in `service`
+- A layer has either `file` and `style` (a raster), or `file` and `vector` (a GeoJSON, Shapefile or DXF file), or `basemap`.
+- `vector` is how points, lines and polygons look: `colour` as `#rrggbb`, `line_width` (0 to 100 pixels) for lines and outlines,
+  `point_size` (0 to 100 pixels) across a point, and `fill`, how much of what lies below a polygon hides, from 0 to 1. For a file
+  that names no coordinate system, `crs` (as that of the map) says what its numbers are in; without it they are taken to be in the
+  system of the map.
+- A basemap names a service Geotiffy lists by its word in `service`
   (`openstreetmap` or `sentinel-2-cloudless`), or another by `name`, `address`, `finest_level` (at most 22, 19 when left out)
   and `credit`. The address is kept without what follows its `?`, so a key there never goes into the project. A key before the `?`, as in a path, does.
-- A project with a basemap is version 2; one without is still written as version 1, which earlier versions of Geotiffy open.
+- A project with a vector layer is version 3 and one with a basemap version 2; any other is still written as version 1, so that
+  earlier versions of Geotiffy open what they can show.
 
 `picture` draws the basemaps of listed services. A basemap of a service that a user added is left out, and a note on stderr
 says so: the command line does not know the services added in the window, and the project holds no key.

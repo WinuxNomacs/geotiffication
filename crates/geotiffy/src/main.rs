@@ -24,7 +24,8 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 use geotiffy_core::{Joining, Raster};
 
-/// View, edit and analyse GeoTIFF files. Also reads PNG, JPEG, ERDAS Imagine and ASCII grid files.
+/// View, edit and analyse GeoTIFF files. Also reads PNG, JPEG, ERDAS Imagine and ASCII grid files, and shows the
+/// points, lines and polygons of GeoJSON, Shapefile and DXF files.
 ///
 /// With only a file, or nothing, opens the window.
 #[derive(Parser)]

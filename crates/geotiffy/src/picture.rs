@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 
 use clap::Args;
 use geotiffy_core::{
-    LayerContent, MapPicture, PlacedRaster, Project, ProjectLayer, Raster, Service, Web,
+    Features, LayerContent, MapPicture, PlacedRaster, Project, ProjectLayer, Raster, Service,
+    VectorStyle, Web,
 };
 
 use crate::output;
@@ -68,6 +69,31 @@ pub fn run(arguments: &Arguments) -> Result<(), Box<dyn Error>> {
         let picture = project.draw(size, &web(), &own, &mut |_| ControlFlow::Continue(()))?;
         let files = project.layers.iter().filter_map(ProjectLayer::file);
         (picture, files.map(Path::to_path_buf).collect())
+    } else if Features::is_named_so(&arguments.file) {
+        if arguments.style.is_some() {
+            return Err(
+                "points, lines and polygons have no style file, so --style is for a raster only"
+                    .into(),
+            );
+        }
+        // A map of this one layer, which sets its coordinate system. The engine reads the file whole, within its limits.
+        let file = ProjectLayer {
+            name: String::new(),
+            is_visible: true,
+            opacity: 1.0,
+            content: LayerContent::Vector {
+                file: std::path::absolute(&arguments.file)?,
+                style: VectorStyle::nth(0),
+                assumed: None,
+            },
+        };
+        let project = Project {
+            crs: None,
+            view: None,
+            layers: [file].into_iter().chain(basemap.map(below)).collect(),
+        };
+        let go_on = &mut |_| ControlFlow::Continue(());
+        (project.draw(size, &web(), &own, go_on)?, Vec::new())
     } else {
         let raster = Raster::open(&arguments.file)?;
         let style = raster.style(arguments.style.as_deref())?;
