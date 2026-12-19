@@ -640,7 +640,12 @@ fn contours_are_written_to_a_file_of_lines_and_counted() {
         lines.display()
     );
     window.get_by_label(&text);
-    assert_eq!(layers(&mut window), ["map"]);
+    // The lines are a layer of the map now.
+    wait(&mut window, "the lines", is_quiet);
+    assert_eq!(layers(&mut window), ["lines", "map"]);
+    // So their file is not written over.
+    make(&mut window, Maker::Analysis, &lines);
+    window.get_by_label_contains("is shown as the layer lines");
 
     choose(&mut window, "Lines:", "At typed heights");
     window.get_by_label("Type the heights of the lines.");
@@ -657,6 +662,36 @@ fn contours_are_written_to_a_file_of_lines_and_counted() {
     heights.sort_by(f64::total_cmp);
     heights.dedup();
     assert_eq!(heights, [-10.0, 20.0, 30.5]);
+}
+
+#[test]
+fn contours_in_a_drawing_lie_on_their_raster_also_on_a_map_in_another_system() {
+    let (folder, path) = hills();
+    let mut window = open(&[&path]);
+    let context = window.ctx.clone();
+    app(&mut window).change_crs(Crs::from_epsg(4326).unwrap(), &context);
+    wait(&mut window, "the places", is_quiet);
+    use_tool(&mut window, "map", "Contours");
+    wait(&mut window, "what will be made", is_quiet);
+    write_in(&mut window, "Every:", "50");
+    choose(&mut window, "File:", "DXF, for CAD");
+    // A drawing names no coordinate system. Its numbers are those of the raster, in metres.
+    make(
+        &mut window,
+        Maker::Analysis,
+        &folder.path().join("lines.dxf"),
+    );
+    wait(&mut window, "the lines", is_quiet);
+    assert_eq!(layers(&mut window), ["lines", "map"]);
+    let app = app(&mut window);
+    let lines = app.map.layers()[0].id();
+    let LayerData::Vector(vector) = &app.map.layers()[0].data else {
+        panic!("not a vector")
+    };
+    assert_eq!(vector.assumed.as_ref().unwrap().epsg, Some(32631));
+    let (lines, raster) = (app.vector_extent(lines).unwrap(), app.everything().unwrap());
+    assert!(lines.west >= raster.west - 0.01 && lines.east <= raster.east + 0.01);
+    assert!(lines.west < 4.0, "in degrees, as the map is: {lines:?}");
 }
 
 /// What was chosen for one file must not cut another one without a word.

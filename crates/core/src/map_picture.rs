@@ -9,6 +9,7 @@ use crate::error::{Error, Result};
 use crate::new_file::NewFile;
 use crate::picture::Picture;
 use crate::placed::{Area, Drawing, PlacedRaster};
+use crate::placed_features::{PlacedFeatures, VectorStyle};
 use crate::style::Style;
 
 /// A layer that is part of the picture. Opacity goes from 0, which is see-through, to 1.
@@ -24,6 +25,12 @@ pub enum Drawn<'a> {
         basemap: &'a Basemap,
         level: u8,
         tiles: &'a Tiles,
+        opacity: f32,
+    },
+    /// Points, lines and polygons.
+    Vector {
+        features: &'a PlacedFeatures,
+        style: &'a VectorStyle,
         opacity: f32,
     },
     /// Another layer, of which only what lies in `within` is shown.
@@ -98,6 +105,19 @@ impl Drawn<'_> {
                 let picture = picture.map_err(|error| {
                     let name = &basemap.service().name;
                     error.context(format_args!("cannot draw the basemap {name}"))
+                })?;
+                lay_over(below, &picture.rgba, opacity);
+                Ok(false)
+            }
+            Drawn::Vector {
+                features,
+                style,
+                opacity,
+            } => {
+                let picture = features.draw(style, area, width, height);
+                let picture = picture.map_err(|error| {
+                    let file = &features.features().info().path;
+                    error.context(format_args!("cannot draw {}", file.display()))
                 })?;
                 lay_over(below, &picture.rgba, opacity);
                 Ok(false)

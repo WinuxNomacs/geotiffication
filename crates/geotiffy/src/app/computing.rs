@@ -594,7 +594,7 @@ impl Computing {
                 warning(ui, &problem);
             }
         }
-        let hint = "Writes the lines to a file. The map cannot show them yet";
+        let hint = "Writes the lines to a file, which becomes a layer";
         (self.making).show_end(ui, "Write to a file", hint, actions);
     }
 

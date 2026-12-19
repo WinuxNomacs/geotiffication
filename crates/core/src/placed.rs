@@ -41,6 +41,39 @@ impl Area {
         }
     }
 
+    /// An area that a view or a picture can show. A single point, a level line, or points that differ only in their last
+    /// digits (by less than a billionth of their coordinates: millimetres on a map in metres) have no width or height to
+    /// speak of: such a side gets a millionth of its coordinates, or of 1 around nothing, and then the length of the
+    /// other side. Whatever is larger stays as it is, however small.
+    pub fn with_a_size(self) -> Area {
+        let least = |centre: f64| (centre.abs() * 1e-6).max(1e-6);
+        let (x, y) = self.centre();
+        let has_length = |length: f64, centre: f64| length >= least(centre) * 1e-3;
+        let (is_wide, is_high) = (has_length(self.width(), x), has_length(self.height(), y));
+        let grown = |from: f64, to: f64, centre: f64, is_long: bool| match is_long {
+            true => (from, to),
+            false => (centre - least(centre), centre + least(centre)),
+        };
+        let ((west, east), (south, north)) = (
+            grown(self.west, self.east, x, is_wide),
+            grown(self.south, self.north, y, is_high),
+        );
+        // As wide as it is high, when one of them was nothing.
+        let side = (east - west).max(north - south);
+        let wider = |from: f64, to: f64, is_long: bool| match is_long {
+            true => (from, to),
+            false => ((from + to - side) / 2.0, (from + to + side) / 2.0),
+        };
+        let ((west, east), (south, north)) =
+            (wider(west, east, is_wide), wider(south, north, is_high));
+        Area {
+            west,
+            south,
+            east,
+            north,
+        }
+    }
+
     pub(crate) fn around(points: impl Iterator<Item = (f64, f64)>) -> Option<Area> {
         points
             .filter(is_real)
@@ -397,7 +430,7 @@ impl PlacedRaster {
 }
 
 /// The most pixels in one drawing.
-const MAX_DRAWING: usize = 16 * 1024 * 1024;
+pub(crate) const MAX_DRAWING: usize = 16 * 1024 * 1024;
 
 fn quarters(part: Window) -> [Window; 4] {
     // Cut between cells, so that no cell is drawn by halves.
@@ -559,6 +592,43 @@ fn is_real(point: &(f64, f64)) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_area_without_a_size_to_speak_of_gets_one() {
+        let area = |west: f64, south: f64, east: f64, north: f64| Area {
+            west,
+            south,
+            east,
+            north,
+        };
+        // What has a size stays as it is.
+        let field = area(500_000.0, 4_000_000.0, 500_100.0, 4_000_050.0);
+        assert_eq!(field.with_a_size(), field);
+        // Also a small one: two metres are far more than last digits.
+        let small = area(391_000.0, 5_818_000.0, 391_002.0, 5_818_002.0);
+        assert_eq!(small.with_a_size(), small);
+        // A point gets a millionth of its coordinates to each side.
+        let point = area(500_000.0, 4_000_000.0, 500_000.0, 4_000_000.0).with_a_size();
+        assert_eq!((point.width(), point.height()), (8.0, 8.0));
+        assert_eq!(point.centre(), (500_000.0, 4_000_000.0));
+        let nothing = area(0.0, 0.0, 0.0, 0.0).with_a_size();
+        assert_eq!((nothing.width(), nothing.height()), (2e-6, 2e-6));
+        // A level line becomes as high as it is long.
+        let line = area(3.0, 45.0, 3.5, 45.0).with_a_size();
+        assert_eq!(
+            (line.west, line.east, line.south, line.north),
+            (3.0, 3.5, 44.75, 45.25)
+        );
+        // Two points that differ in their last digits are one point to a view.
+        let close = area(
+            500_000.0,
+            4_000_000.0,
+            500_000.000_000_1,
+            4_000_000.000_000_1,
+        );
+        let close = close.with_a_size();
+        assert!(close.width() > 7.9 && close.height() > 7.9, "{close:?}");
+    }
 
     #[test]
     fn the_inverse_takes_a_place_back_to_its_pixel() {

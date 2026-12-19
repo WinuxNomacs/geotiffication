@@ -24,7 +24,8 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 use geotiffy_core::{Joining, Raster};
 
-/// View, edit and analyse GeoTIFF files. Also reads PNG, JPEG, ERDAS Imagine and ASCII grid files.
+/// View, edit and analyse GeoTIFF files. Also reads PNG, JPEG, ERDAS Imagine and ASCII grid files, and shows the
+/// points, lines and polygons of GeoJSON, Shapefile and DXF files.
 ///
 /// With only a file, or nothing, opens the window.
 #[derive(Parser)]
@@ -157,9 +158,14 @@ fn main() -> ExitCode {
 
 /// Opens the window, unless the file is no good: that is reported in the terminal.
 fn view(file: PathBuf) -> Result<(), Box<dyn Error>> {
-    match geotiffy_core::Project::is_project(&file) {
-        true => _ = geotiffy_core::Project::load(&file)?,
-        false => _ = Raster::open(&file)?,
+    if geotiffy_core::Project::is_project(&file) {
+        geotiffy_core::Project::load(&file)?;
+    } else if geotiffy_core::Features::is_named_so(&file) {
+        // Its features are read whole, which the window does once and can be stopped at. Here only: is there such a file.
+        let found = std::fs::File::open(&file);
+        found.map_err(|error| format!("cannot open {}: {error}", file.display()))?;
+    } else {
+        Raster::open(&file)?;
     }
     app::run(Some(file))
 }

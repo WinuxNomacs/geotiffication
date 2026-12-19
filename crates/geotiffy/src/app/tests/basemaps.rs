@@ -52,7 +52,7 @@ fn a_basemap_lies_below_the_rasters_and_its_service_is_credited_while_it_shows()
     assert_eq!(layers(&mut window), ["map", "OpenStreetMap"]);
     assert!(is_complete(&mut window));
     assert_eq!(app(&mut window).view, view);
-    assert_eq!(app(&mut window).map.crs.as_ref().unwrap().epsg, Some(32631));
+    assert_eq!(app(&mut window).map.crs().unwrap().epsg, Some(32631));
     window.get_by_label(CREDIT);
     window.get_by_label_contains("Map tiles of 127.0.0.1");
     // Only what is in view, and each tile once.
@@ -86,7 +86,7 @@ fn a_map_of_only_a_basemap_shows_the_world_until_a_raster_sets_its_system() {
     add(&mut window, "OpenStreetMap");
     assert!(is_complete(&mut window));
     let state = app(&mut window);
-    assert_eq!(state.map.crs, None);
+    assert_eq!(state.map.crs(), None);
     assert_eq!(state.shown_crs(), mercator());
     let seen = state.view.unwrap().area(state.canvas);
     assert!(
@@ -109,7 +109,7 @@ fn a_map_of_only_a_basemap_shows_the_world_until_a_raster_sets_its_system() {
     app(&mut window).waiting.push_back(path);
     wait(&mut window, "the raster", is_quiet);
     let state = app(&mut window);
-    assert_eq!(state.map.crs.as_ref().unwrap().epsg, Some(32631));
+    assert_eq!(state.map.crs().unwrap().epsg, Some(32631));
     let seen = state.view.unwrap().area(state.canvas);
     let extent = state.everything().unwrap();
     assert!(extent.width() < 5000.0);
@@ -119,12 +119,12 @@ fn a_map_of_only_a_basemap_shows_the_world_until_a_raster_sets_its_system() {
 
     // Without the raster the same place stays in view, in the system of web maps again.
     let state = app(&mut window);
-    let (view, crs) = (state.view.unwrap(), state.map.crs.clone().unwrap());
+    let (view, crs) = (state.view.unwrap(), state.map.crs().cloned().unwrap());
     click(&mut window, "More for map");
     click(&mut window, "Remove from the map");
     wait(&mut window, "the basemap", is_quiet);
     let state = app(&mut window);
-    assert_eq!(state.map.crs, None);
+    assert_eq!(state.map.crs(), None);
     let expected = convert_points(&crs, mercator().unwrap(), &[view.centre]).unwrap()[0].unwrap();
     let centre = state.view.unwrap().centre;
     assert!((centre.0 - expected.0).hypot(centre.1 - expected.1) < 1.0);

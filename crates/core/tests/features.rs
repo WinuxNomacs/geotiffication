@@ -204,6 +204,27 @@ fn features_with_corners_that_are_not_numbers_have_no_place() {
     assert_eq!(info.extent.unwrap().east, 20.0);
 }
 
+/// One such corner would make all of them together endless, which no view and no picture can show.
+#[test]
+fn features_with_corners_farther_away_than_any_map_reaches_have_no_place() {
+    let far = feature(
+        r#"{"type": "LineString", "coordinates": [[3.0, 4.0], [1e300, -1e300]]}"#,
+        "{}",
+    );
+    let near = feature(
+        r#"{"type": "LineString", "coordinates": [[3.0, 4.0], [5.0, 6.0]]}"#,
+        "{}",
+    );
+    let features = read_text("far.geojson", &collection(&[&far, &near])).unwrap();
+    let info = features.info();
+    assert_eq!((info.features, info.without_place), (2, 1));
+    let extent = info.extent.unwrap();
+    assert_eq!(
+        (extent.west, extent.south, extent.east, extent.north),
+        (3.0, 4.0, 5.0, 6.0)
+    );
+}
+
 fn drawing(blocks: &[(&str, &[&str])], entities: &[&str]) -> String {
     let start = ["0 SECTION", "2 HEADER", "0 ENDSEC", "0 SECTION", "2 BLOCKS"];
     let mut pairs = start.map(String::from).to_vec();
@@ -331,4 +352,24 @@ fn reading_can_be_stopped_and_reports_how_far_it_is() {
         false => ControlFlow::Continue(()),
     });
     assert!(stopped.unwrap_err().is_cancelled());
+}
+
+/// GDAL lets such a file pass with a warning, and what fills an outline counts on its end.
+#[test]
+fn an_outline_that_does_not_end_where_it_begins_is_closed() {
+    let open = feature(
+        r#"{"type": "Polygon", "coordinates": [[[10, 10, 1], [20, 10, 2], [20, 20, 3]], [[14, 11], [18, 11], [18, 14], [14, 11]]]}"#,
+        "{}",
+    );
+    let features = read_text("open.geojson", &collection(&[&open])).unwrap();
+    assert_eq!(features.info().corners, 4 + 4);
+    let shape = features.shapes(0).next().unwrap();
+    assert_eq!(shape.kind, ShapeKind::Polygon);
+    let rings: Vec<_> = shape.rings().collect();
+    assert_eq!(
+        rings[0].0,
+        [(10.0, 10.0), (20.0, 10.0), (20.0, 20.0), (10.0, 10.0)]
+    );
+    assert_eq!(rings[0].1[3], 1.0);
+    assert_eq!(rings[1].0.len(), 4, "closed already");
 }

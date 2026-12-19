@@ -35,7 +35,7 @@ const FORMATS: [(&str, &str, &[&str]); 4] = [
 const MOST_BYTES: u64 = 1024 * 1024 * 1024;
 
 /// How much memory the features of a file may take.
-const MOST_MEMORY: usize = 1024 * 1024 * 1024;
+pub(crate) const MOST_MEMORY: usize = 1024 * 1024 * 1024;
 
 /// A table with more is a mistake, or meant to do harm.
 const MOST_COLUMNS: usize = 4096;
@@ -114,17 +114,19 @@ pub struct FeatureShape<'a> {
 #[derive(Debug)]
 pub struct Features {
     info: VectorInfo,
-    corners: Vec<(f64, f64)>,
+    pub(crate) corners: Vec<(f64, f64)>,
     /// One for each corner, or none at all. NaN for a corner without a height.
     heights: Vec<f64>,
     /// Where each run of corners ends.
-    rings: Vec<u32>,
+    pub(crate) rings: Vec<u32>,
     /// What each shape is, and where its rings end.
-    shapes: Vec<(ShapeKind, u32)>,
+    pub(crate) shapes: Vec<(ShapeKind, u32)>,
     /// Where the shapes of each feature end.
-    ends: Vec<u32>,
+    pub(crate) ends: Vec<u32>,
     /// In the order of the columns.
     entries: Vec<Entries>,
+    /// What all of it takes, in bytes, as it was counted while reading.
+    memory: usize,
 }
 
 #[derive(Debug)]
@@ -157,6 +159,11 @@ impl Features {
         &self.info
     }
 
+    /// What the features take in memory, in bytes.
+    pub(crate) fn memory(&self) -> usize {
+        self.memory
+    }
+
     /// The parts of a feature, which is counted from 0.
     pub fn shapes(&self, feature: usize) -> impl Iterator<Item = FeatureShape<'_>> {
         let (first, end) = between(&self.ends, feature, |&end| end);
@@ -178,7 +185,7 @@ impl Features {
 }
 
 /// From where to where the parts of one of them go, when each only says where its own end.
-fn between<T>(all: &[T], index: usize, end: impl Fn(&T) -> u32) -> (usize, usize) {
+pub(crate) fn between<T>(all: &[T], index: usize, end: impl Fn(&T) -> u32) -> (usize, usize) {
     let first = index.checked_sub(1).map_or(0, |before| end(&all[before]));
     (first as usize, end(&all[index]) as usize)
 }
@@ -237,7 +244,19 @@ fn size_with_others(file: &Path) -> u64 {
     size(file) + others.sum::<u64>()
 }
 
+/// Farther from the middle than any coordinate system reaches: numbers of this size no longer tell places a metre apart.
+const FARTHEST: f64 = 1e15;
+
+/// Whether a corner can be drawn. One that is endless, or so far away that the size of all corners together has no end,
+/// cannot.
+pub(crate) fn is_a_place((x, y): (f64, f64)) -> bool {
+    x.abs() <= FARTHEST && y.abs() <= FARTHEST
+}
+
 fn open(path: &Path, on_progress: OnProgress) -> Result<Features> {
+    // As a raster does: what is drawn later is this file, wherever the program is then.
+    let whole = std::path::absolute(path).map_err(|error| Error::new(error.to_string()))?;
+    let path = whole.as_path();
     let file_size = size_with_others(path);
     if file_size > MOST_BYTES {
         return Err(Error::new(format!(
@@ -299,6 +318,7 @@ fn open(path: &Path, on_progress: OnProgress) -> Result<Features> {
             rings: Vec::new(),
             shapes: Vec::new(),
             ends: Vec::new(),
+            memory: 0,
         },
     };
     let expected = layer.try_feature_count().unwrap_or(0) as usize;
@@ -313,6 +333,65 @@ fn open(path: &Path, on_progress: OnProgress) -> Result<Features> {
     }
     report(on_progress, 1, 1)?;
     Ok(reading.finish())
+}
+
+/// The shapes of one feature made in memory: the kind of each, and its rings.
+#[cfg(test)]
+pub(crate) type Shapes = Vec<(ShapeKind, Vec<Vec<(f64, f64)>>)>;
+
+#[cfg(test)]
+impl Features {
+    /// Features made in memory: for each one its shapes, and for each shape its rings.
+    pub(crate) fn from_shapes(crs: Option<Crs>, features: &[Shapes]) -> Features {
+        let mut reading = Reading {
+            found: Features {
+                info: VectorInfo {
+                    path: PathBuf::new(),
+                    format: "memory",
+                    file_size: 0,
+                    crs,
+                    extent: None,
+                    features: 0,
+                    points: 0,
+                    lines: 0,
+                    polygons: 0,
+                    without_place: 0,
+                    corners: 0,
+                    heights: None,
+                    columns: Vec::new(),
+                },
+                corners: Vec::new(),
+                heights: Vec::new(),
+                rings: Vec::new(),
+                shapes: Vec::new(),
+                ends: Vec::new(),
+                entries: Vec::new(),
+                memory: 0,
+            },
+            shared: Vec::new(),
+            memory: 0,
+            kinds: [0; 3],
+            without_place: 0,
+        };
+        for shapes in features {
+            for (kind, rings) in shapes {
+                for ring in rings {
+                    let found = &mut reading.found;
+                    found.corners.extend(ring);
+                    // As the reader of files closes outlines.
+                    if *kind == ShapeKind::Polygon && ring.first() != ring.last() {
+                        found.corners.push(ring[0]);
+                    }
+                    found.rings.push(found.corners.len() as u32);
+                }
+                reading.end_shape(*kind).unwrap();
+                reading.kinds[*kind as usize] += 1;
+            }
+            reading.without_place += usize::from(shapes.is_empty());
+            reading.found.ends.push(reading.found.shapes.len() as u32);
+        }
+        reading.finish()
+    }
 }
 
 /// Features as they come from the file.
@@ -410,7 +489,7 @@ impl Reading {
             OGRwkbGeometryType::wkbPolygon | OGRwkbGeometryType::wkbTriangle => ShapeKind::Polygon,
             OGRwkbGeometryType::wkbMultiPoint => {
                 for part in 0..geometry.geometry_count() {
-                    self.add_ring(&geometry.get_geometry(part))?;
+                    self.add_ring(&geometry.get_geometry(part), false)?;
                 }
                 return self.end_shape(ShapeKind::Points);
             }
@@ -426,7 +505,7 @@ impl Reading {
             ShapeKind::Polygon => {
                 for part in 0..geometry.geometry_count() {
                     let is_outline = part == 0;
-                    let is_added = self.add_ring(&geometry.get_geometry(part))?;
+                    let is_added = self.add_ring(&geometry.get_geometry(part), true)?;
                     // The holes of nothing are not a shape.
                     if is_outline && !is_added {
                         return Ok(());
@@ -434,7 +513,7 @@ impl Reading {
                 }
             }
             _ => {
-                self.add_ring(geometry)?;
+                self.add_ring(geometry, false)?;
             }
         }
         self.end_shape(kind)
@@ -451,9 +530,12 @@ impl Reading {
         Ok(())
     }
 
-    /// Adds a run of corners, unless it is empty or has some that are not numbers. Says whether it did.
-    fn add_ring(&mut self, geometry: &Geometry) -> Result<bool> {
-        let count = geometry.point_count();
+    /// Adds a run of corners, unless it is empty or has some that are not numbers. Says whether it did. An outline that does
+    /// not end where it begins, which GDAL lets pass with a warning, gets its first corner again when `closes`: what fills
+    /// it counts on that.
+    fn add_ring(&mut self, geometry: &Geometry, closes: bool) -> Result<bool> {
+        // With the corner that may be added.
+        let count = geometry.point_count() + usize::from(closes);
         let has_heights = geometry_type_has_z(geometry.geometry_type());
         let found = &mut self.found;
         let widens = has_heights && found.heights.is_empty();
@@ -468,7 +550,13 @@ impl Reading {
         self.use_memory(bytes)?;
         let mut points = Vec::with_capacity(count);
         geometry.get_points(&mut points);
-        let is_whole = (points.iter()).all(|point| point.0.is_finite() && point.1.is_finite());
+        if closes
+            && let (Some(&first), Some(&last)) = (points.first(), points.last())
+            && (first.0, first.1) != (last.0, last.1)
+        {
+            points.push(first);
+        }
+        let is_whole = points.iter().all(|point| is_a_place((point.0, point.1)));
         if points.is_empty() || !is_whole {
             return Ok(false);
         }
@@ -489,6 +577,7 @@ impl Reading {
 
     fn finish(self) -> Features {
         let mut found = self.found;
+        found.memory = self.memory;
         let heights = found.heights.iter().copied().filter(|it| it.is_finite());
         let info = &mut found.info;
         info.heights = heights.fold(None, |all: Option<(f64, f64)>, height| {

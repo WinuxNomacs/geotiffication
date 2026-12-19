@@ -14,14 +14,15 @@ import numpy.typing as npt
 from . import _engine
 from ._basics import Bounds, Path, to_bounds, to_path
 from ._crs import AnyCrs, Crs, definition, to_crs
-from ._looks import Basemap, Style, to_basemap, to_look, to_service, warn_of
+from ._looks import Basemap, Style, VectorStyle, to_basemap, to_look, to_service, warn_of
 from ._raster import Raster, to_pixels, to_sides
 
 
 class Layer:
-    """A raster or a basemap on a map.
+    """A raster, a file of points, lines and polygons, or a basemap on a map.
 
     geotiffy.Layer("dsm.tif", opacity=0.5)
+    geotiffy.Layer("fields.geojson", style=geotiffy.VectorStyle("#0082c8"))
     geotiffy.Layer(basemap="openstreetmap")
     """
 
@@ -32,26 +33,36 @@ class Layer:
         name: str | None = None,
         visible: bool = True,
         opacity: float = 1.0,
-        style: Style | None = None,
+        style: Style | VectorStyle | None = None,
         basemap: Basemap | str | None = None,
+        crs: AnyCrs | None = None,
     ) -> None:
         """
-        file: the raster file that it shows, as it is on the disk when a picture is drawn.
+        file: the file that it shows, as it is on the disk when a picture is drawn: a raster, or a GeoJSON, Shapefile or DXF
+            file, which is known by its name.
         name: without it, that of the file or the basemap.
         opacity: from 0, which is see-through, to 1.
-        style: without it, the one kept beside the file, or else the first look.
+        style: of a raster, without it the one kept beside the file, or else the first look. Points, lines and polygons take
+            a `VectorStyle`, and without it each such layer of a project has another colour.
         basemap: as for `Raster.picture`, in place of a file.
+        crs: what the numbers of a GeoJSON, Shapefile or DXF file are in when the file names no coordinate system. Without
+            it, they are taken to be in that of the map.
         """
         if (file is None) == (basemap is None):
             raise ValueError("a layer is either a file or a basemap")
         if basemap is not None and style is not None:
             raise ValueError("a style is for a file, and a basemap has none")
+        if basemap is not None and crs is not None:
+            raise ValueError(
+                "a coordinate system is for a file of points, lines and polygons, and a basemap has its own"
+            )
         self._file = None if file is None else to_file(file)
         self._basemap = None if basemap is None else to_basemap(basemap)
         self.name = name if name is not None else self._usual_name()
         self.visible = visible
         self.opacity = opacity
         self.style = style
+        self.crs = None if crs is None else to_crs(crs)
 
     @property
     def file(self) -> str | None:
@@ -74,13 +85,17 @@ class Layer:
         opacity = float(self.opacity)
         if not 0 <= opacity <= 1:
             raise ValueError(f"an opacity goes from 0 to 1, and is not {opacity}")
+        style = self.style
+        vector = style._given() if isinstance(style, VectorStyle) else None
         return {
             "name": str(self.name),
             "visible": bool(self.visible),
             "opacity": opacity,
             "file": self._file,
-            "style": to_look(self.style),
+            "style": to_look(None if isinstance(style, VectorStyle) else style),
             "basemap": to_service(self._basemap),
+            "vector": vector,
+            "assumed": None if self.crs is None else definition(to_crs(self.crs)),
         }
 
 
@@ -101,9 +116,10 @@ class Project:
     ) -> None:
         """
         layers: from the top down.
-        crs: the coordinate system of the map. Without it, that of the lowest raster that has one.
+        crs: the coordinate system of the map. Without it, that of the lowest raster that has one, or else of the lowest file
+            of points, lines and polygons.
         view: the west, south, east and north of the part that it shows, in the coordinates of the map. Without it, all that the
-            rasters cover.
+            rasters and the points, lines and polygons cover.
         """
         self.layers = list(layers)
         self._crs = None if crs is None else to_crs(crs)
@@ -173,14 +189,19 @@ def open_project(path: Path, *, other_computers: bool = False) -> Project:
 
 def to_layer(about: dict[str, Any]) -> Layer:
     basemap = about["basemap"]
-    return Layer(
+    style: Style | VectorStyle | None = None if about["style"] is None else json.loads(about["style"])
+    if about["vector"] is not None:
+        style = VectorStyle(*about["vector"])
+    layer = Layer(
         about["file"],
         name=about["name"],
         visible=about["visible"],
         opacity=about["opacity"],
-        style=None if about["style"] is None else json.loads(about["style"]),
+        style=style,
         basemap=None if basemap is None else Basemap._of(basemap),
     )
+    layer.crs = None if about["assumed"] is None else Crs(*about["assumed"])
+    return layer
 
 
 def to_file(file: Path | Raster) -> str:

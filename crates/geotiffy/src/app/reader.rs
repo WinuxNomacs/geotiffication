@@ -9,7 +9,9 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
-use geotiffy_core::{Area, Crs, LayerId, Picture, PlacedRaster, Style};
+use geotiffy_core::{
+    Area, Crs, LayerId, Picture, PlacedFeatures, PlacedRaster, Style, VectorStyle,
+};
 
 use super::files::LayerFile;
 
@@ -47,14 +49,35 @@ pub struct Version {
     pub style: u64,
 }
 
-/// How to read and draw a layer.
+/// How to draw a layer.
 pub struct Source {
     pub version: Version,
-    pub file: LayerFile,
-    pub style: Style,
-    pub map: Option<Crs>,
-    /// The file is stored in wide blocks, such as whole rows. Each is decoded whole, so neighbours are drawn together.
-    pub has_wide_blocks: bool,
+    pub what: What,
+}
+
+/// What a layer is drawn from.
+pub enum What {
+    /// A file, which each thread opens for itself.
+    Raster {
+        file: LayerFile,
+        /// In a box, since it is far larger than what a vector layer needs.
+        style: Box<Style>,
+        map: Option<Crs>,
+        /// The file is stored in wide blocks, such as whole rows. Each is decoded whole, so neighbours are drawn together.
+        has_wide_blocks: bool,
+    },
+    /// Points, lines and polygons that are in memory, with their place on the map. No file is open while they are drawn.
+    Vector {
+        features: Arc<PlacedFeatures>,
+        style: VectorStyle,
+    },
+}
+
+impl Source {
+    /// Lines and edges that were smoothed stay so when a tile is shown larger. The pixels of a raster stay sharp.
+    fn is_smooth(&self) -> bool {
+        matches!(self.what, What::Vector { .. })
+    }
 }
 
 pub struct Drawn {
@@ -62,6 +85,8 @@ pub struct Drawn {
     /// Of the [`Source`] it was drawn from.
     pub version: Version,
     pub result: Result<Picture, String>,
+    /// Whether it is shown smoothed when it is enlarged.
+    pub is_smooth: bool,
 }
 
 pub struct Reader {
@@ -294,6 +319,7 @@ fn work(shared: &Shared, sender: &Sender<Drawn>, context: &egui::Context, draw: 
                 key: tile.key,
                 version: source.version,
                 result,
+                is_smooth: source.is_smooth(),
             });
         }
         context.request_repaint();
@@ -313,7 +339,13 @@ impl State {
         let first = self.wanted[first];
         let source = self.sources.get(&first.key.layer)?.clone();
         let mut tiles = vec![first];
-        if source.has_wide_blocks {
+        if matches!(
+            source.what,
+            What::Raster {
+                has_wide_blocks: true,
+                ..
+            }
+        ) {
             let TileKey {
                 layer, level, y, ..
             } = first.key;
@@ -352,15 +384,24 @@ fn draw(
     tiles: &[Wanted],
 ) -> Result<Vec<Picture>, String> {
     let layer = tiles[0].key.layer;
+    let (file, style, map) = match &source.what {
+        What::Raster {
+            file, style, map, ..
+        } => (file, style, map),
+        // Never several at once, and nothing to open.
+        What::Vector { features, style } => {
+            let draw = |tile: &Wanted| features.draw(style, tile.area, TILE, TILE);
+            let pictures: Result<Vec<Picture>, _> = tiles.iter().map(draw).collect();
+            return pictures.map_err(|error| error.to_string());
+        }
+    };
     if let Entry::Vacant(place) = open.entry(layer) {
-        let raster = source.file.open_to_draw()?;
-        let raster =
-            PlacedRaster::new(raster, source.map.as_ref()).map_err(|error| error.to_string())?;
-        let file = source.version.file;
+        let raster = file.open_to_draw()?;
+        let raster = PlacedRaster::new(raster, map.as_ref()).map_err(|error| error.to_string())?;
         place.insert(Open {
-            file,
+            file: source.version.file,
             raster,
-            _opened: source.file.clone(),
+            _opened: file.clone(),
         });
     }
     let raster = &open[&layer].raster;
@@ -370,7 +411,7 @@ fn draw(
         .reduce(|all, area| all.with(&area))
         .expect("there is a tile");
     let drawing = raster
-        .draw(&source.style, area, TILE * tiles.len(), TILE)
+        .draw(style, area, TILE * tiles.len(), TILE)
         .map_err(|error| error.to_string())?;
     if tiles.len() == 1 {
         return Ok(vec![drawing.picture]);
@@ -419,10 +460,12 @@ mod tests {
         let layer = layer(&raster);
         let source = Source {
             version: Version { file: 1, style: 1 },
-            style: raster.first_style().unwrap(),
-            file: LayerFile::new(file),
-            map: None,
-            has_wide_blocks: false,
+            what: What::Raster {
+                style: Box::new(raster.first_style().unwrap()),
+                file: LayerFile::new(file),
+                map: None,
+                has_wide_blocks: false,
+            },
         };
         reader.set_source(layer, Some(source));
         let area = Area {
@@ -455,10 +498,12 @@ mod tests {
         let raster = Raster::open(&file).unwrap();
         let source = Arc::new(Source {
             version: Version { file: 1, style: 1 },
-            style: raster.first_style().unwrap(),
-            file: LayerFile::new(file),
-            map: None,
-            has_wide_blocks: true,
+            what: What::Raster {
+                style: Box::new(raster.first_style().unwrap()),
+                file: LayerFile::new(file),
+                map: None,
+                has_wide_blocks: true,
+            },
         });
         let layer = layer(&raster);
         let side = TILE as f64;

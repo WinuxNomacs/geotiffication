@@ -11,7 +11,8 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 The user's priorities of 2026-12-17: comparing surveys, seeing while changing, water and sight, and vector viewing, in the order that the design asks for
 ([why this order](#why-this-order)).
 
-1. Vector layers: viewing, with points from CSV files ([plan](#next-vector-layers-viewing))
+1. Vector layers: viewing, with points from CSV files ([plan](#next-vector-layers-viewing)). Parts 1 and 2 of 8 are done and merged; part 3 (clicks, style,
+   colour by column or height) is next, to be planned with the user.
 2. See it while you change it: histogram to drag, light from several sides, values between two limits, indices, live layers
 3. What changed between two surveys: change map, numbered areas of cut and fill, lining up
 4. Water and sight: fill with water, viewshed, watershed
@@ -198,8 +199,8 @@ Planned 2026-12-17 with the user, from reading the code and GDAL's source.
 
 ### Parts
 
-1. Measurements, reader, limits, `info`
-2. Drawing in one colour, coordinate system, window, projects, `picture`, `view`, Python
+1. Measurements, reader, limits, `info` (done)
+2. Drawing in one colour, coordinate system, window, projects, `picture`, `view`, Python (done, merged 2026-12-19)
 3. Clicks, style, colour by column or height
 4. Points from CSV
 5. Labels, the same in window, pictures and Python
@@ -229,9 +230,86 @@ Planned 2026-12-17 with the user, from reading the code and GDAL's source.
 
 ### What can draw them, checked 2026-12-17 from crates.io and GitHub
 
-Our own was chosen at the start of part 2, if its speed holds: in lines with corners close together, the cover of a pixel is best taken from its distance to the nearest
-piece, and fills need only a small pass over the rows. It is written (`ink.rs` on the branch `vector-map`), but not timed yet. Next: draw a placed `Features` into a tile, and time one with
-a million corners.
+Our own was chosen at the start of part 2, and its speed holds: in lines with corners close together, the cover of a pixel is best taken from its distance to the
+nearest piece, and fills need only a small pass over the rows (`ink.rs`).
+
+### Results of part 2
+
+On the branch `vector-map`, in the worktree `../geotiffy-vector` on the Mac. Not merged.
+
+- **Built and tested (2026-12-19):** features placed on a map and drawn into a tile (`PlacedFeatures` and `VectorStyle` in `crates/core/src/placed_features.rs`, tests beside
+  it). The corners are converted to the coordinate system of the map once. A tile finds its shapes in a tree of boxes, and of a ring with more than 256 corners it reads only
+  the runs of 16 that lie in it. For a fill, a run outside the tile counts as one side from its first corner to its last, which adds the same to every row. Runs smaller than
+  half a pixel are drawn as one piece. What lies far outside is cut off before the numbers are shortened, so that a field of a million kilometres is as exact as a small one.
+- **Measured on the Mac (Apple silicon), a tile of 256 pixels, 100 rings of 10,000 corners each:**
+
+  | What the tile shows | As lines | As filled polygons |
+  |---|---|---|
+  | All of them, a million corners | 10 ms | 27 ms |
+  | A tenth of the width | 1.3 ms | 8.9 ms |
+  | A hundredth of the width | 0.1 ms | 5.2 ms |
+
+  Placing them takes 5 to 8 ms. The measurement is the ignored test `time_a_million_corners`.
+- PROJ gives even the poles a place in Web Mercator. Only a point that no system holds, such as a latitude of 100 degrees, is counted as missing.
+- **Built and tested (2026-12-19): a vector layer in the map, in projects and in their pictures.** `LayerData::Vector` in `map.rs`, `Drawn::Vector` in `map_picture.rs`,
+  `LayerContent::Vector` in `project.rs`, tests beside them and in `crates/core/tests/projects.rs`.
+  - What a vector layer set as the coordinate system of the map, the first raster that has one replaces, until `Map::keep_crs` is called (for when the user chooses it).
+  - A layer can carry an assumed coordinate system for a file that names none. Without it, the numbers of the file are those of the map.
+  - A project with a vector layer is version 3, with the colour as `#rrggbb`, the width of lines, the size of points and how much a fill hides. Others stay 1 or 2.
+  - `Project::draw` reads the vector files whole first, draws all that rasters and features cover when there is no view, and gives a single point a size to be drawn in.
+- **A review by several agents (2026-12-19) found five faults in this, each traced by a second one, and they are repaired with a test each:**
+  - GDAL lets a GeoJSON polygon pass whose outline does not end where it begins, and its fill ran on to the east. Outlines are closed when read (`add_ring` in `features.rs`).
+  - A project could name one large vector file in a thousand layers, and each was read whole. Each file is read and placed once, and all vector layers of a picture together
+    may hold 1 GB.
+  - A project with a width of 150 or an opacity that is no number was written, and then could not be read. It is refused before anything is written.
+  - The window set the coordinate system of the map past the mark of "a vector layer set it", so a raster could replace what the user chose. The system is now private to the
+    map, with `crs()` and `set_crs()`, and `set_crs` takes the mark away, also when the user chooses the system the map has.
+  - Sorting tens of millions of shapes by their place copied all their boxes twice. Now only their numbers are sorted.
+- **Built and tested (2026-12-19): vector layers in the window.** `crates/geotiffy/src/app/vectors.rs`, with tests in `app/tests/vectors.rs`, each seen to fail once with
+  its code broken. A vector file opens from "File, Open", by dropping, from the list of files opened last, and with `geotiffy view`. Its features are read and placed by a job
+  that can be stopped, and drawn by the threads that draw rasters (`What::Vector` in `reader.rs`), smoothed when a tile is shown larger.
+  - Alone, vector layers give the map its view and its tiles (2048 units along their longer side). The first raster takes the tiles over, so its pixels show as they are.
+  - A raster that replaces the system a vector layer had set has every vector layer placed again, and the view, the measurement and the drawings follow. A system that the
+    user chose stays.
+  - The row of a layer says what the file holds, in its colour, and offers "Zoom to layer", moving, "Reload", "Rename" and "Remove". A file that cannot be read again leaves
+    what was shown, with the reason. "Style", "Export", "Edit", "Analyse" and "Compare" are not offered: the look is part 3.
+  - Projects keep vector layers, also one whose file is missing (`MissingLook` in `map.rs`), which "Find the file" brings back as it looked. This ends the loss that the review
+    had found. Saved pictures hold them, and neither a picture, nor a tool, nor "Save as" of edits writes over their files.
+  - The lines that "Contours" writes become a layer.
+- **The window, seen on macOS (2026-12-19).** With a GeoJSON alone: the polygon with its hole and its see-through fill, the line and the points, sharp on a Retina
+  screen, the layer's line under "Layers", WGS 84 at the bottom right, an empty log. With a project of the hills and the shapes: the shapes lie on the hills in the
+  raster's system (UTM 31N), in the colour and widths of the project, and under the raster they show through its hole. `check-macos.sh` looked for a window called
+  exactly "Geotiffy", and now finds that of a project too ("both - Geotiffy"); both were captured again after the third review's repairs. Not seen: zooming and the trackpad, which need a person.
+- **Linux (el9 container on the Mac, 2026-12-19):** after the third review's repairs, 797 of 798 tests pass, and Python's 166. The one that fails,
+  `a_desktop_without_a_file_dialog_is_not_taken_for_a_user_who_chose_nothing`, fails the same way on `main` there (the dialog answers with no files and no error), so it
+  is not of this branch: to look into on its own branch. Two checkouts must not share the container's cache without touching the sources: cargo took `main`'s newer
+  build of the core for the branch's.
+- **Built and tested (2026-12-19): `picture`, `view` and Python.** `geotiffy picture areas.geojson map.png` draws a vector file through the drawing of a project
+  (`crates/geotiffy/src/picture.rs`), and `view` opens one. In Python, `geotiffy.open_vector` says what a file holds and draws it (`crates/python/geotiffy/_vector.py`),
+  `geotiffy.Layer` takes a vector file with a `geotiffy.VectorStyle` and, for a file that names no coordinate system, a `crs`, and projects are read and written with
+  them. Tests in `crates/python/tests/test_vectors.py` and `crates/geotiffy/tests/command_line.rs`, each seen to fail once. The guides, README and CHANGELOG say so.
+  - A look that makes no sense is now refused when a picture is drawn too, not only when a project is written or read (`VectorStyle::is_possible`).
+  - Seen on the way, and left: where a layer above draws nothing, a see-through pixel of the picture gets black as its hidden colour instead of white. Nothing shows.
+- **A second review (2026-12-19, 8 agents: four read the window step, four tried to refute them) confirmed these faults. All are repaired, each with a test that
+  was seen to fail without the repair** (`app/tests/vectors.rs`, `app/tests/analysing.rs`, and beside `map.rs` and `placed.rs` in the core):
+  - A file that names a coordinate system only when read again left the map without one, and a raster that came later left the layer at its degrees. The map now
+    follows such a layer (`Map::follow`).
+  - Reading a file again and placing it lost each other: a change of the map's system ended a reload without a word, and a failed reload left a layer "being placed" for
+    ever. Jobs now say which of the two they are (`VectorJob`).
+  - Tiles drawn for the layout of vector layers alone were taken in after a raster changed the layout, and a raster that got its place late, or has no coordinate
+    system, never took the layout over. The layout is now given up in the frame a raster first has a place (`lay_tiles_anew`), with new numbers for all tiles.
+  - Contours written as DXF lay wrong on a map in another system than the lines. The layer now takes the system they were written in as its assumed one.
+  - A project that names no coordinate system counted as changed right after opening when a raster replaced what a vector layer below it had set.
+  - "Find the file" with a file of the wrong kind, and stopping it, replaced the name that a missing layer remembered. The layer now stays as it was, with a message.
+  - A map of vector layers could be zoomed in only to a millionth of all of them. Now to 20 levels of tiles below the one that shows all, a few millimetres of a country.
+  - Points that differ only in their last digits gave a view of no size. One rule in the core now gives such an extent a size (`Area::with_a_size`), for the window
+    and for pictures.
+  - Lines were between half as wide as asked and as wide, by the zoom, and half as wide again on a screen with two pixels to a point. Widths and sizes are points in
+    the window now, and a tile is drawn so that a line is as wide as asked in the middle of the sizes it is shown at: between 0.7 and 1.4 times. Saved pictures follow
+    the pixels of the screen too. If the rest shows in the real window, vector layers get levels in smaller steps.
+  - "No layers yet." in the panels that work on rasters reads "No raster layers yet.".
+  - Tests that could not fail were replaced (tiles are counted only when something was drawn in them; a tool is refused a vector layer's file by that reason), and
+    tests were added for a file that cannot be read, a stopped reading in a project, a raster without a system, and a system changed while a file is read.
 
 | | Upkeep | Comes with |
 |---|---|---|
@@ -240,6 +318,21 @@ a million corners.
 | `vello_cpu` 0.5.0 (2026-12-07), Apache-2.0 or MIT | Linebender, changes daily, a release that breaks things about every month | Version 0.4.0 is in the window already, through egui, so two versions could end up in the program |
 
 None has an advisory on GitHub.
+
+- **A third review (2026-12-19), of `picture`, Python and the repairs of the second.** Four reviewers, three verifiers: the fourth verifier, of the window, stopped at
+  the account's usage limit, so those findings were checked by hand. Repaired, each with a test seen to fail:
+  - A picture of everything has a margin for the lines and points at the edge of the vector layers (half their width and a pixel), so they are no longer cut.
+    A picture of a vector file is therefore not as its extent to the pixel: 300 x 203 where it was 300 x 200.
+  - A vector file that holds nothing with a place is named in the error, as is one that the map's system can show nothing of.
+  - `Area::with_a_size` took sides of metres for no size (a millionth of the coordinates): now only below a billionth.
+  - Corners farther than 1e15 from the middle have no place: one such corner made the extent endless, which the window's tiles cannot sort.
+  - A file is known as a vector file by its name everywhere: `open_vector` and a project's `vector` entry refuse another name, so what opens can be drawn.
+  - `Vector.path`, and the path of every `Features`, is whole, as that of a raster: a script that changes folder draws the same file.
+  - A `VectorStyle` comes back equal from a project: its colour is kept in small letters, and its numbers come back as the file writes them.
+  - A project's memory limit counts each further placement of a file (another assumed system), and a file that names its system is placed once.
+  - In the window: a system chosen while a project without one opens is a change; when the last raster goes and vector layers stay, the tiles follow them.
+  - Left as it is: the window remembers for the whole session in which system it wrote a drawing of contours, also after the layer is removed, since opening that
+    file again by hand then lands on its raster. Not tested: the memory of placements, which needs files of hundreds of megabytes.
 
 ### Decided by the user, 2026-12-17
 

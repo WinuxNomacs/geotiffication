@@ -80,7 +80,7 @@ fn a_project_opens_in_place_of_the_map_with_its_layers_styles_and_view() {
         .map(|layer| (layer.is_visible, layer.opacity))
         .collect();
     assert_eq!(shown, [(true, 0.5), (false, 1.0)]);
-    assert_eq!(state.map.crs, project.crs);
+    assert_eq!(state.map.crs(), project.crs.as_ref());
     // The whole of the view is seen, and no more than needed to fill the window.
     let (seen, wanted) = (
         state.view.unwrap().area(state.canvas),

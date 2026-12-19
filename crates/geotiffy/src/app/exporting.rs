@@ -81,7 +81,7 @@ impl Exporting {
     ) {
         if rasters.is_empty() {
             self.making.rest();
-            ui.weak("No layers yet.");
+            ui.weak("No raster layers yet.");
             self.making.show_progress(ui);
             return;
         }

@@ -1,18 +1,23 @@
 //! Projects: the layers of a map with their order and styles, its coordinate system and its view, as one file.
 
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{Read, Write};
+use std::ops::ControlFlow;
 use std::path::{Component, Path, PathBuf, Prefix};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
 use crate::basemap::{Basemap, Service, Tiles};
 use crate::crs::Crs;
 use crate::error::{Error, Result, printable};
+use crate::features::{Features, MOST_MEMORY};
 use crate::job::OnProgress;
 use crate::map_picture::{Drawn, draw_map};
 use crate::new_file::NewFile;
 use crate::placed::{Area, Drawing, PlacedRaster};
+use crate::placed_features::{PlacedFeatures, VectorStyle};
 use crate::raster::Raster;
 use crate::style::Style;
 use crate::style_file::Document;
@@ -24,9 +29,10 @@ pub const PROJECT_ENDING: &str = "geotiffy";
 /// The most layers in a project.
 pub const MOST_LAYERS: usize = 1000;
 
-/// Raised when an older program could not read the file any more. A project without basemaps is still written as version
-/// 1, which the versions before them read.
-const VERSION: u32 = 2;
+/// Raised when an older program could not read the file any more. A project is written as the lowest version that can
+/// hold it, which the programs before the later ones read: 1 without basemaps, and 2 without vector layers.
+const VERSION: u32 = 3;
+const VERSION_WITHOUT_VECTORS: u32 = 2;
 const VERSION_WITHOUT_BASEMAPS: u32 = 1;
 
 /// Far more than the largest project that can be made: a thousand layers with large styles.
@@ -66,6 +72,13 @@ pub enum LayerContent {
     /// A basemap. Of a service that a user added, a project keeps the address without what follows `?`, which can hold
     /// a key, so such a service is not drawn from a project alone.
     Basemap(Service),
+    /// Points, lines and polygons of a file, which is named as that of a raster is. `assumed` is the coordinate system its
+    /// numbers are taken to be in when the file names none, and `None` stands for that of the map.
+    Vector {
+        file: PathBuf,
+        style: VectorStyle,
+        assumed: Option<Crs>,
+    },
 }
 
 /// How many pixels a picture of a map has.
@@ -92,18 +105,19 @@ pub struct MapPicture {
 }
 
 impl ProjectLayer {
-    /// The raster file it shows, if it shows one.
+    /// The file it shows, if it shows one.
     pub fn file(&self) -> Option<&Path> {
         match &self.content {
-            LayerContent::File { file, .. } => Some(file),
+            LayerContent::File { file, .. } | LayerContent::Vector { file, .. } => Some(file),
             LayerContent::Basemap(_) => None,
         }
     }
 
+    /// The style of its raster, if it shows one.
     pub fn style(&self) -> Option<&Style> {
         match &self.content {
             LayerContent::File { style, .. } => Some(style),
-            LayerContent::Basemap(_) => None,
+            LayerContent::Basemap(_) | LayerContent::Vector { .. } => None,
         }
     }
 
@@ -180,7 +194,8 @@ impl Project {
     /// through `web`; tiles that cannot be are left out, and said so in the notes. A service that a user added is drawn only
     /// when it is among `own`, the services this computer knows by the same name and address: a project alone never makes
     /// the program connect to an address it names. Without a coordinate system, the map has that of its lowest raster that
-    /// has one. The progress is that of the tiles: for each basemap it goes from 0 to 1.
+    /// has one, or else of its lowest vector layer. The progress is that of the tiles: for each basemap it goes from 0 to 1.
+    /// Vector files are read whole before, which stops when the progress says so.
     pub fn draw(
         &self,
         size: impl Into<PictureSize>,
@@ -191,6 +206,7 @@ impl Project {
         enum Shown {
             Raster(Style, f32, Box<PlacedRaster>),
             Basemap(Basemap, f32),
+            Vector(VectorStyle, f32, Arc<PlacedFeatures>),
         }
         let mut notes = Vec::new();
         let layers = self.layers.iter().rev();
@@ -201,19 +217,76 @@ impl Project {
             error.context(format_args!("cannot draw {}", file.display()))
         };
         let mut rasters = Vec::new();
+        let mut vectors = Vec::new();
+        // Each file is read once, however many layers show it, and all of them together may hold as much as one alone:
+        // a project is a small file that only has to name large ones.
+        let mut read: HashMap<&Path, Arc<Features>> = HashMap::new();
+        let too_much = || {
+            Error::new(format!(
+                "the layers of points, lines and polygons hold too much together: more than {} MB of memory",
+                MOST_MEMORY / (1024 * 1024)
+            ))
+        };
+        let mut memory = 0;
         for layer in &layers {
-            if let LayerContent::File { file, style } = &layer.content {
-                let raster = Raster::open(file).and_then(|raster| {
-                    style.check(raster.info())?;
-                    Ok(raster)
-                });
-                rasters.push(raster.map_err(|error| cannot(file, error))?);
+            match &layer.content {
+                LayerContent::File { file, style } => {
+                    let raster = Raster::open(file).and_then(|raster| {
+                        style.check(raster.info())?;
+                        Ok(raster)
+                    });
+                    rasters.push(raster.map_err(|error| cannot(file, error))?);
+                }
+                LayerContent::Vector {
+                    file,
+                    assumed,
+                    style,
+                } => {
+                    if !style.is_possible() {
+                        return Err(Error::new(format!(
+                            "cannot draw {}: its lines, points or fill have a size that makes no sense",
+                            file.display()
+                        )));
+                    }
+                    // Only whether to stop is passed on: the progress is that of the tiles.
+                    let mut stop = |_| match on_progress(0.0) {
+                        ControlFlow::Continue(()) => ControlFlow::Continue(()),
+                        ControlFlow::Break(()) => ControlFlow::Break(()),
+                    };
+                    let features = match read.get(file.as_path()) {
+                        Some(features) => features.clone(),
+                        None => {
+                            let features = Arc::new(Features::open(file, &mut stop)?);
+                            memory += features.memory();
+                            if memory > MOST_MEMORY {
+                                return Err(too_much());
+                            }
+                            read.insert(file, features.clone());
+                            features
+                        }
+                    };
+                    // A file that names its coordinate system has no use for an assumed one.
+                    let assumed = match features.info().crs {
+                        Some(_) => None,
+                        None => assumed.as_ref(),
+                    };
+                    vectors.push((features, assumed));
+                }
+                LayerContent::Basemap(_) => {}
             }
         }
+        let of_vector = |(features, assumed): &(Arc<Features>, Option<&Crs>)| {
+            features.info().crs.as_ref().or(*assumed).cloned()
+        };
         let crs = (self.crs.clone())
-            .or_else(|| rasters.iter().find_map(|raster| raster.info().crs.clone()));
+            .or_else(|| rasters.iter().find_map(|raster| raster.info().crs.clone()))
+            .or_else(|| vectors.iter().find_map(of_vector));
         let mut rasters = rasters.into_iter();
+        let mut vectors = vectors.into_iter();
+        // Placed once too, when layers show the same file in the same way.
+        let mut placed_before: Vec<(Arc<Features>, Option<&Crs>, Arc<PlacedFeatures>)> = Vec::new();
         let mut shown = Vec::new();
+        let mut empty = None;
         for layer in layers {
             match &layer.content {
                 LayerContent::File { file, style } => {
@@ -221,6 +294,44 @@ impl Project {
                     let placed = PlacedRaster::new(raster, crs.as_ref())
                         .map_err(|error| cannot(file, error))?;
                     shown.push(Shown::Raster(style.clone(), layer.opacity, placed.into()));
+                }
+                LayerContent::Vector { file, style, .. } => {
+                    let (features, assumed) = vectors.next().expect("each has been opened above");
+                    let before = placed_before.iter().find(|(other, other_assumed, _)| {
+                        Arc::ptr_eq(other, &features) && *other_assumed == assumed
+                    });
+                    let placed = match before {
+                        Some((.., placed)) => placed.clone(),
+                        None => {
+                            // Each further placement of a file holds its corners once more.
+                            if placed_before
+                                .iter()
+                                .any(|(other, ..)| Arc::ptr_eq(other, &features))
+                            {
+                                memory += features.memory();
+                            }
+                            if memory > MOST_MEMORY {
+                                return Err(too_much());
+                            }
+                            let placed =
+                                PlacedFeatures::new(features.clone(), assumed, crs.as_ref())
+                                    .map_err(|error| cannot(file, error))?;
+                            let placed = Arc::new(placed);
+                            placed_before.push((features, assumed, placed.clone()));
+                            placed
+                        }
+                    };
+                    if placed.extent().is_none() {
+                        empty.get_or_insert((file, placed.missing()));
+                    }
+                    if placed.missing() > 0 {
+                        notes.push(format!(
+                            "{} features of {} are left out: the coordinate system of the map cannot show them",
+                            placed.missing(),
+                            file.display()
+                        ));
+                    }
+                    shown.push(Shown::Vector(*style, layer.opacity, placed));
                 }
                 LayerContent::Basemap(kept) => {
                     let known = own.iter().find(|known| known.is_same(kept));
@@ -253,8 +364,28 @@ impl Project {
             .map(|shown| match shown {
                 Shown::Raster(style, opacity, raster) => Placed::Raster(raster, style, *opacity),
                 Shown::Basemap(basemap, opacity) => Placed::Basemap(basemap, *opacity),
+                Shown::Vector(style, opacity, features) => {
+                    Placed::Vector(features, style, *opacity)
+                }
             })
             .collect();
+        // Without a view, the picture shows all that the layers cover: say which file covers nothing.
+        let covers = |placed: &Placed| match placed {
+            Placed::Raster(..) => true,
+            Placed::Vector(features, ..) => features.extent().is_some(),
+            Placed::Basemap(..) => false,
+        };
+        if let (None, Some((file, missing))) = (self.view, empty)
+            && !placed.iter().any(covers)
+        {
+            return Err(cannot(
+                file,
+                Error::new(match missing {
+                    0 => "it holds no points, lines or polygons",
+                    _ => "the coordinate system of the map can show none of its features",
+                }),
+            ));
+        }
         let mut drawn = draw_placed(&placed, self.view, size.into(), web, on_progress)?;
         notes.append(&mut drawn.notes);
         Ok(MapPicture { notes, ..drawn })
@@ -269,6 +400,19 @@ impl Project {
             && !([view.west, view.south, view.east, view.north].iter()).all(|it| it.is_finite())
         {
             return Err(Error::new("its view has no end"));
+        }
+        let is_impossible = |layer: &ProjectLayer| {
+            let is_look_possible = match &layer.content {
+                LayerContent::Vector { style, .. } => style.is_possible(),
+                _ => true,
+            };
+            !((0.0..=1.0).contains(&layer.opacity) && is_look_possible)
+        };
+        if let Some(place) = self.layers.iter().position(is_impossible) {
+            return Err(Error::new(format!(
+                "layer {} has an opacity, a width or a size that makes no sense",
+                place + 1
+            )));
         }
         let is_too_long = |layer: &ProjectLayer| layer.name.chars().count() > LONGEST_NAME;
         if let Some(place) = self.layers.iter().position(is_too_long) {
@@ -285,28 +429,46 @@ impl Project {
                 opacity: layer.opacity,
                 style: None,
                 basemap: None,
+                vector: None,
+            };
+            let name = |file: &Path| match relative(file, folder) {
+                Some(name) => Ok(name),
+                None => (file.to_str())
+                    .map(str::to_owned)
+                    .ok_or_else(|| Error::new(format!("the name {} is not text", file.display()))),
             };
             match &layer.content {
                 LayerContent::File { file, style } => {
-                    let name = match relative(file, folder) {
-                        Some(name) => name,
-                        None => (file.to_str())
-                            .ok_or_else(|| {
-                                Error::new(format!("the name {} is not text", file.display()))
-                            })?
-                            .to_owned(),
-                    };
-                    entry.file = Some(name);
+                    entry.file = Some(name(file)?);
                     entry.style = Some(Document::of(style));
+                }
+                LayerContent::Vector {
+                    file,
+                    style,
+                    assumed,
+                } => {
+                    entry.file = Some(name(file)?);
+                    entry.vector = Some(VectorEntry {
+                        colour: style.colour_text(),
+                        line_width: style.width,
+                        point_size: style.size,
+                        fill: style.fill,
+                        // One that cannot be written down whole is left out, as that of the map is.
+                        crs: assumed.as_ref().and_then(System::of),
+                    });
                 }
                 LayerContent::Basemap(service) => entry.basemap = Some(BasemapEntry::of(service)),
             }
             Ok(entry)
         });
-        let has_basemaps = (self.layers.iter()).any(|layer| layer.file().is_none());
+        let has = |is_one: fn(&LayerContent) -> bool| {
+            self.layers.iter().any(|layer| is_one(&layer.content))
+        };
         Ok(ProjectFile {
-            geotiffy_project: if has_basemaps {
+            geotiffy_project: if has(|content| matches!(content, LayerContent::Vector { .. })) {
                 VERSION
+            } else if has(|content| matches!(content, LayerContent::Basemap(_))) {
+                VERSION_WITHOUT_VECTORS
             } else {
                 VERSION_WITHOUT_BASEMAPS
             },
@@ -363,9 +525,10 @@ impl PlacedRaster {
 enum Placed<'a> {
     Raster(&'a PlacedRaster, &'a Style, f32),
     Basemap(&'a Basemap, f32),
+    Vector(&'a PlacedFeatures, &'a VectorStyle, f32),
 }
 
-/// Draws layers over each other, the first one at the bottom, over an area or else all that the rasters cover.
+/// Draws layers over each other, the first one at the bottom, over an area or else all that the rasters and features cover.
 fn draw_placed(
     layers: &[Placed],
     area: Option<Area>,
@@ -376,21 +539,66 @@ fn draw_placed(
     let rasters = || {
         layers.iter().filter_map(|layer| match layer {
             Placed::Raster(raster, ..) => Some(*raster),
-            Placed::Basemap(..) => None,
+            Placed::Basemap(..) | Placed::Vector(..) => None,
+        })
+    };
+    let of_features = || {
+        layers.iter().filter_map(|layer| match layer {
+            Placed::Vector(features, ..) => features.extent(),
+            _ => None,
         })
     };
     let everything = rasters()
-        .map(PlacedRaster::extent)
-        .reduce(|all, extent| all.with(&extent));
+        .map(|raster| raster.extent())
+        .chain(of_features())
+        .reduce(|all, extent| all.with(&extent))
+        .map(Area::with_a_size);
+    // Lines and points reach beyond their corners by half their width: a picture of everything has room for them, and
+    // for their soft edge. A look without lines and points needs none.
+    let reach = layers.iter().filter_map(|layer| match layer {
+        Placed::Vector(features, style, _) if features.extent().is_some() => {
+            let widest = f64::from(style.width.max(style.size));
+            Some(if widest > 0.0 {
+                widest / 2.0 + 1.0
+            } else {
+                0.0
+            })
+        }
+        _ => None,
+    });
+    let reach = reach.reduce(f64::max).unwrap_or(0.0);
+    let sides = match size {
+        PictureSize::Exactly(width, height) => width.min(height),
+        PictureSize::Longest(longest_side) => longest_side,
+    } as f64;
+    let everything = everything.map(|all| {
+        let inside = sides - 2.0 * reach;
+        let Some(features) = of_features().reduce(|all, extent| all.with(&extent)) else {
+            return all;
+        };
+        if reach == 0.0 || inside < sides / 2.0 {
+            return all;
+        }
+        // Only where the features are: rasters that reach farther keep the picture as it is.
+        let margin = all.width().max(all.height()) / inside * reach;
+        all.with(&Area {
+            west: features.west - margin,
+            south: features.south - margin,
+            east: features.east + margin,
+            north: features.north + margin,
+        })
+    });
     let Some(area) = area.or(everything) else {
         return Err(Error::new("the project shows nothing to draw"));
     };
     let (width, height) = match size {
         PictureSize::Exactly(width, height) => (width, height),
         PictureSize::Longest(longest_side) => {
+            // Without a raster, nothing is too fine.
             let finest = rasters()
                 .map(PlacedRaster::pixel_size)
-                .fold(f64::INFINITY, f64::min);
+                .reduce(f64::min)
+                .unwrap_or(0.0);
             let longest = area.width().max(area.height());
             let pixel = (longest / longest_side.max(1) as f64).max(finest);
             let side =
@@ -404,6 +612,7 @@ fn draw_placed(
         .iter()
         .map(|layer| match layer {
             Placed::Raster(raster, style, _) => Ok((Some(raster.find_ranges(style, area)?), None)),
+            Placed::Vector(..) => Ok((None, None)),
             Placed::Basemap(basemap, _) => {
                 let service = basemap.service();
                 let Some(level) = basemap.level(area, width, height) else {
@@ -438,6 +647,11 @@ fn draw_placed(
                 basemap,
                 level: *level,
                 tiles,
+                opacity,
+            }),
+            (&Placed::Vector(features, style, opacity), ..) => Some(Drawn::Vector {
+                features,
+                style,
                 opacity,
             }),
             _ => None,
@@ -517,8 +731,34 @@ fn parse(text: &[u8], folder: &Path) -> Result<Project> {
             if entry.name.chars().count() > LONGEST_NAME {
                 return Err(wrong("has too long a name"));
             }
-            let content = match (entry.file, entry.style, entry.basemap) {
-                (Some(file), Some(style), None) => {
+            let content = match (entry.file, entry.style, entry.basemap, entry.vector) {
+                (Some(file), None, None, Some(vector)) => {
+                    let colour = VectorStyle::colour_from(&vector.colour)
+                        .ok_or_else(|| wrong("has a colour that is not written as #rrggbb"))?;
+                    let style = VectorStyle {
+                        colour,
+                        width: vector.line_width,
+                        size: vector.point_size,
+                        fill: vector.fill,
+                    };
+                    if !style.is_possible() {
+                        return Err(nonsense());
+                    }
+                    let file = resolve(&file, folder)
+                        .ok_or_else(|| wrong("names its file in a way that is not allowed"))?;
+                    // The window, the commands and Python know such a file by its name, and so does a project.
+                    if !Features::is_named_so(&file) {
+                        return Err(wrong(
+                            "has the look of points, lines and polygons, but its file is not named as one of those",
+                        ));
+                    }
+                    LayerContent::Vector {
+                        file,
+                        style,
+                        assumed: vector.crs.map(System::crs).transpose()?,
+                    }
+                }
+                (Some(file), Some(style), None, None) => {
                     if !style.is_known() {
                         return Err(wrong("has a style made by a later version of Geotiffy"));
                     }
@@ -530,12 +770,12 @@ fn parse(text: &[u8], folder: &Path) -> Result<Project> {
                             .ok_or_else(|| wrong("names its file in a way that is not allowed"))?,
                     }
                 }
-                (None, None, Some(basemap)) => {
+                (None, None, Some(basemap), None) => {
                     LayerContent::Basemap(basemap.service().map_err(|error| {
                         wrong(&format!("shows a basemap that cannot be used: {error}"))
                     })?)
                 }
-                _ => return Err(wrong("is neither a file with its style nor a basemap")),
+                _ => return Err(wrong("is neither a raster with its style, nor a vector file with its look, nor a basemap")),
             };
             Ok(ProjectLayer {
                 name: printable(&entry.name),
@@ -684,7 +924,7 @@ struct View {
     north: f64,
 }
 
-/// A file with its style, or a basemap.
+/// A raster file with its style, a vector file with how it looks, or a basemap.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LayerEntry {
@@ -699,6 +939,23 @@ struct LayerEntry {
     style: Option<Document>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     basemap: Option<BasemapEntry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    vector: Option<VectorEntry>,
+}
+
+/// How the points, lines and polygons of a file look. Sizes are in pixels.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VectorEntry {
+    /// As `#rrggbb`.
+    colour: String,
+    line_width: f32,
+    point_size: f32,
+    /// How much of what lies below a fill hides, from 0 to 1.
+    fill: f32,
+    /// What the numbers of a file that names no coordinate system are taken to be in. Without it, that of the map.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    crs: Option<System>,
 }
 
 /// A listed service by its word, or one a user added by its address without what follows `?`.

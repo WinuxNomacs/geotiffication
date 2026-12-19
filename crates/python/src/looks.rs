@@ -18,6 +18,11 @@ impl Look {
         self.0.as_deref()
     }
 
+    /// Whether the script gave one.
+    pub fn is_given(&self) -> bool {
+        self.0.is_some() || self.1.is_some()
+    }
+
     /// For this raster, with its ranges found.
     pub fn style(&self, raster: &geotiffy_core::Raster) -> PyResult<Style> {
         let Some(text) = &self.1 else {

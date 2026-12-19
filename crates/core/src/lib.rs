@@ -24,6 +24,7 @@ mod finish;
 mod formula;
 mod gaps;
 mod identify;
+mod ink;
 mod job;
 mod licences;
 mod lines;
@@ -39,6 +40,7 @@ mod picture;
 mod pieces;
 mod pixels;
 mod placed;
+mod placed_features;
 mod profile;
 mod project;
 mod ramps;
@@ -92,7 +94,10 @@ pub use identify::{BandValue, Number, Pixel};
 pub use job::OnProgress;
 pub use licences::LICENCES;
 pub use lines::LineFile;
-pub use map::{BasemapLayer, Layer, LayerData, LayerId, Map, MissingLayer, RasterLayer};
+pub use map::{
+    BasemapLayer, Layer, LayerData, LayerId, Map, MissingLayer, MissingLook, RasterLayer,
+    VectorLayer,
+};
 pub use map_picture::{Drawn, draw_map};
 pub use numbers::Numbers;
 pub use overlay::EditedView;
@@ -101,6 +106,7 @@ pub use patches::Patches;
 pub use picture::Picture;
 pub use pixels::{Blank, NewRaster, Stored};
 pub use placed::{Area, Drawing, PlacedRaster};
+pub use placed_features::{PlacedFeatures, VectorStyle};
 pub use profile::{Profile, ProfilePoint, ProfileValues};
 pub use project::{
     LayerContent, MOST_LAYERS, MapPicture, PROJECT_ENDING, PictureSize, Project, ProjectLayer,

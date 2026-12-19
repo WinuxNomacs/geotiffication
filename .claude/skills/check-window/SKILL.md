@@ -94,6 +94,10 @@ bash .claude/skills/check-window/check-macos.sh "$out/view.png" "$out/hills.tif"
 bash .claude/skills/check-window/check-macos.sh "$out/empty.png"
 ```
 
+The file may also be a vector file (GeoJSON, Shapefile, DXF) or a project: after a change to vector layers, capture a GeoJSON alone (its
+shapes in one colour, its line under "Layers") and a project of a raster with a vector layer above it (the shapes on the raster, in the
+raster's coordinate system). The Python package writes such a project: `geotiffy.Project([geotiffy.Layer(shapes), geotiffy.Layer(raster)]).save(...)`.
+
 Expect "captured 2400 1664" on a Retina screen (twice the points), "still open: good" and an empty log, then the same pictures as on Windows,
 with sharp text. `window-macos.swift <pid>` lists the windows of a process for `screencapture -l`. The script ends the program with a signal,
 so it saves no settings, and the second picture lists nothing under "Opened last:". `$!` of a plain command started in the background is the

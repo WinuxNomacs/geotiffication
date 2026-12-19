@@ -29,7 +29,7 @@ impl App {
                 let reason = blocked.iter().find(|(other, _)| *other == layer);
                 reason.map(|(_, reason)| reason.as_str())
             },
-            self.map.crs.as_ref(),
+            self.map.crs(),
             actions,
         );
         if !was_drawing && self.editing.is_drawing() {
@@ -105,7 +105,7 @@ impl App {
         if ends && !self.editing.stroke.is_empty() {
             let line = std::mem::take(&mut self.editing.stroke);
             self.editing.painted.push(line.clone());
-            let edit = brush.edit(line, self.map.crs.clone());
+            let edit = brush.edit(line, self.map.crs().cloned());
             self.edit(brush.layer, Step::Change(edit), &context);
         }
     }
@@ -162,7 +162,7 @@ impl App {
         };
         let place = Place {
             file: shown.file.clone(),
-            map: self.map.crs.clone(),
+            map: self.map.crs().cloned(),
             style: self.style(layer).cloned(),
             layers: self.with_same_file(layer),
             closer: self.reader.closer(),
@@ -204,6 +204,8 @@ impl App {
             let shown = self.shown.get(&layer.id())?;
             Some((layer.name.clone(), shown.file.path().to_owned()))
         });
+        // Nor over the file of a vector layer.
+        let layers = layers.chain(self.vector_files());
         let step = Step::SaveAs {
             ask: Box::new(ask),
             layers: layers.collect(),

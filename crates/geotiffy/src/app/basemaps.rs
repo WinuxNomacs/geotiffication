@@ -581,7 +581,7 @@ pub fn show_row(
 impl App {
     /// The coordinate system that the map is shown in: its own, or that of web maps while it holds only basemaps.
     pub(super) fn shown_crs(&self) -> Option<&Crs> {
-        match &self.map.crs {
+        match self.map.crs() {
             Some(crs) => Some(crs),
             None if is_bare(&self.map) => mercator(),
             None => None,
@@ -632,7 +632,7 @@ impl App {
         let shown = project.layers.iter().filter(|layer| layer.is_visible);
         let keys = shown.filter_map(|layer| match &layer.content {
             LayerContent::Basemap(service) => service.key.clone(),
-            LayerContent::File { .. } => None,
+            LayerContent::File { .. } | LayerContent::Vector { .. } => None,
         });
         let agreed = &self.basemaps.agreed;
         self.basemaps.question = keys.filter(|key| !agreed.contains(key)).collect();

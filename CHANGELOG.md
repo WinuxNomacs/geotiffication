@@ -12,6 +12,11 @@ What changed in each version of Geotiffy. The numbers follow [Semantic Versionin
   shows one after the other, both can be given the same colours, and a click tells how much their values differ.
 - `geotiffy compare old.tif new.tif` says whether two files hold the same within a tolerance, and by how much their values differ. Its exit code
   is 3 when they differ. The same is "Compare" in the panel "Analyse", and `raster.compare` in Python.
+- **Points, lines and polygons on the map:** GeoJSON, Shapefile and DXF files open as layers in the window, in one colour each, with rasters
+  and basemaps. Projects keep them, which makes such a project one that Geotiffy 0.1.0 cannot open, and saved pictures show them.
+  `geotiffy picture areas.geojson map.png` draws such a file, and the lines that "Contours" writes become a layer.
+  In Python, `geotiffy.open_vector` says what such a file holds and draws it, and `geotiffy.Layer("areas.geojson")` puts it on the map of a
+  project, with a `geotiffy.VectorStyle` for its look.
 - `geotiffy info` describes GeoJSON, Shapefile and DXF files too: how many points, lines and polygons they hold, where they lie, and their columns.
 - Removing small patches from a raster with rows that are too long for it is refused at once, and no longer after the work has begun.
 - With `--compression lerc`, every value of the result is now compared with the one it comes from also when the values are worked out, such as

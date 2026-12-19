@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 
 use geotiffy_core::{
     Area, Basemap, Colours, Crs, Drawn, LayerContent, MOST_LAYERS, Picture, PictureSize,
-    PlacedRaster, Project, ProjectLayer, Ramp, Raster, Service, Style, Tiles, Web, draw_map,
+    PlacedRaster, Project, ProjectLayer, Ramp, Raster, Service, Style, Tiles, VectorStyle, Web,
+    convert_points, draw_map,
 };
 use tempfile::TempDir;
 use test_files::tile_server::{TileServer, tile_colour};
@@ -128,7 +129,7 @@ fn damaged_or_hostile_projects_are_refused_with_the_reason() {
             "it is not a project made by Geotiffy",
         ),
         (
-            changed(&|it| it["geotiffy_project"] = 3.into()),
+            changed(&|it| it["geotiffy_project"] = 4.into()),
             "it was made by a later version of Geotiffy",
         ),
         (
@@ -167,13 +168,13 @@ fn damaged_or_hostile_projects_are_refused_with_the_reason() {
             changed(&|it| {
                 it["layers"][0]["basemap"] = serde_json::json!({"service": "openstreetmap"})
             }),
-            "layer 1 is neither a file with its style nor a basemap",
+            "layer 1 is neither a raster with its style, nor a vector file with its look, nor a basemap",
         ),
         (
             changed(&|it| {
                 it["layers"][0] = serde_json::json!({"name": "", "shown": true, "opacity": 1.0})
             }),
-            "layer 1 is neither a file with its style nor a basemap",
+            "layer 1 is neither a raster with its style, nor a vector file with its look, nor a basemap",
         ),
         (
             changed(&|it| it["layers"][0] = basemap(serde_json::json!({"service": "esri"}))),
@@ -550,4 +551,301 @@ fn a_project_draws_a_basemap_under_its_rasters_only_from_a_service_this_computer
         missing.credits.is_empty(),
         "no tile shows, so none is credited"
     );
+}
+
+/// A layer of a GeoJSON file in degrees, with one polygon over these corners of the survey's map.
+fn field_layer(folder: &Path, corners: &[(f64, f64)]) -> ProjectLayer {
+    let (utm, degrees) = (Crs::from_epsg(UTM).unwrap(), Crs::from_epsg(4326).unwrap());
+    let mut ring = convert_points(&utm, &degrees, corners).unwrap();
+    ring.push(ring[0]);
+    let ring: Vec<String> = (ring.iter())
+        .map(|corner| {
+            let (x, y) = corner.unwrap();
+            format!("[{x}, {y}]")
+        })
+        .collect();
+    let file = folder.join("field.geojson");
+    let text = format!(
+        r#"{{"type": "Feature", "properties": {{}}, "geometry": {{"type": "Polygon", "coordinates": [[{}]]}}}}"#,
+        ring.join(", ")
+    );
+    fs::write(&file, text).unwrap();
+    ProjectLayer {
+        content: LayerContent::Vector {
+            file,
+            style: VectorStyle {
+                colour: [255, 0, 255],
+                width: 2.0,
+                size: 6.0,
+                fill: 1.0,
+            },
+            assumed: None,
+        },
+        name: "Field".into(),
+        is_visible: true,
+        opacity: 1.0,
+    }
+}
+
+/// The west half of what the survey's project has in view.
+const WEST_HALF: [(f64, f64); 4] = [
+    (500_050.0, 4_499_500.0),
+    (500_250.0, 4_499_500.0),
+    (500_250.0, 4_499_900.0),
+    (500_050.0, 4_499_900.0),
+];
+
+#[test]
+fn a_project_keeps_its_vector_layers_and_only_then_older_programs_refuse_it() {
+    let (folder, file, mut project) = survey();
+    project.save(&file, false).unwrap();
+    let version = |file: &Path| {
+        let text = fs::read_to_string(file).unwrap();
+        let document: serde_json::Value = serde_json::from_str(&text).unwrap();
+        document["geotiffy_project"].as_u64().unwrap()
+    };
+    assert_eq!(version(&file), 1);
+
+    project
+        .layers
+        .insert(0, field_layer(folder.path(), &WEST_HALF));
+    let LayerContent::Vector { assumed, .. } = &mut project.layers[0].content else {
+        panic!()
+    };
+    *assumed = Some(Crs::from_epsg(4326).unwrap());
+    project.save(&file, true).unwrap();
+    assert_eq!(version(&file), 3);
+    assert_eq!(Project::load(&file).unwrap(), project);
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(text.contains(r#""file": "field.geojson""#), "{text}");
+    assert!(text.contains("\"colour\": \"#ff00ff\""), "{text}");
+
+    let refused = |change: &dyn Fn(&mut serde_json::Value)| {
+        let mut document: serde_json::Value = serde_json::from_str(&text).unwrap();
+        change(&mut document["layers"][0]);
+        fs::write(&file, document.to_string()).unwrap();
+        Project::load(&file).unwrap_err().to_string()
+    };
+    let named = refused(&|layer| layer["file"] = "field.txt".into());
+    assert!(
+        named.contains(
+            "layer 1 has the look of points, lines and polygons, but its file is not named as one"
+        ),
+        "{named}"
+    );
+    let colour = refused(&|layer| layer["vector"]["colour"] = "magenta".into());
+    assert!(
+        colour.contains("layer 1 has a colour that is not written as #rrggbb"),
+        "{colour}"
+    );
+    for (name, value) in [
+        ("fill", 1.5),
+        ("line_width", -1.0),
+        ("point_size", 1e9),
+        ("fill", f64::NAN),
+    ] {
+        let numbers = refused(&|layer| layer["vector"][name] = value.into());
+        assert!(numbers.contains("damaged"), "{name}: {numbers}");
+    }
+    // What could not be opened again is not written either, and the project that was there stays.
+    fs::write(&file, &text).unwrap();
+    for change in [
+        (|style: &mut VectorStyle, _: &mut f32| style.width = 150.0)
+            as fn(&mut VectorStyle, &mut f32),
+        |style, _| style.size = f32::NAN,
+        |style, _| style.fill = -0.5,
+        |_, opacity| *opacity = f32::INFINITY,
+    ] {
+        let mut project = project.clone();
+        let layer = &mut project.layers[0];
+        let LayerContent::Vector { style, .. } = &mut layer.content else {
+            panic!()
+        };
+        change(style, &mut layer.opacity);
+        let error = project.save(&file, true).unwrap_err().to_string();
+        assert!(
+            error.contains("layer 1 has an opacity, a width or a size that makes no sense"),
+            "{error}"
+        );
+        assert_eq!(fs::read_to_string(&file).unwrap(), text);
+    }
+
+    let both = refused(&|layer| layer["style"] = serde_json::json!({}));
+    assert!(
+        both.contains("damaged") || both.contains("neither"),
+        "{both}"
+    );
+}
+
+#[test]
+fn a_project_draws_its_vector_layers_among_the_others_in_the_system_of_the_map() {
+    let (folder, _file, mut project) = survey();
+    project
+        .layers
+        .insert(0, field_layer(folder.path(), &WEST_HALF));
+    let draw = |project: &Project| {
+        let drawn = project.draw(100, &Web::new(None), &[], &mut go_on).unwrap();
+        assert_eq!(drawn.notes, [""; 0]);
+        drawn.drawing.picture
+    };
+    let pixel = |picture: &Picture, column: usize, row: usize| {
+        let at = (row * picture.width + column) * 4;
+        <[u8; 4]>::try_from(&picture.rgba[at..at + 4]).unwrap()
+    };
+    let field = [255, 0, 255, 255];
+    let picture = draw(&project);
+    assert_eq!((picture.width, picture.height), (100, 100));
+    assert_eq!(pixel(&picture, 25, 50), field);
+    assert_ne!(pixel(&picture, 75, 50), field);
+    // Its edge lies where the map says, although the file is in degrees: to a pixel, which is 4 m here.
+    assert_eq!(pixel(&picture, 48, 50), field);
+    assert_ne!(pixel(&picture, 52, 50), field);
+
+    // Below the hills, which hide half of it.
+    let below = {
+        let mut project = project.clone();
+        let layer = project.layers.remove(0);
+        project.layers.push(layer);
+        draw(&project)
+    };
+    let [red, green, blue, _] = pixel(&below, 25, 50);
+    assert!(red < 255 && green > 0 && blue < 255, "{red} {green} {blue}");
+
+    // Alone and without a view, it sets the system of the map, and all of it is drawn.
+    let alone = Project {
+        crs: None,
+        view: None,
+        layers: vec![project.layers[0].clone()],
+    };
+    let picture = draw(&alone);
+    assert_eq!(
+        pixel(&picture, picture.width / 2, picture.height / 2),
+        field
+    );
+
+    // Shown twice, the file is read and placed once, and both layers are drawn.
+    let twice = {
+        let mut project = alone.clone();
+        let mut again = project.layers[0].clone();
+        again.opacity = 0.5;
+        project.layers.push(again);
+        draw(&project)
+    };
+    // Where the field hides all below it: the soft edge of its outline, in the margin of the picture, is drawn twice.
+    let solid = |picture: &Picture| -> Vec<[u8; 4]> { picture.rgba.as_chunks::<4>().0.to_vec() };
+    let (once, twice) = (solid(&picture), solid(&twice));
+    assert!(once.iter().filter(|it| it[3] == 255).count() > 5000);
+    for (once, twice) in once.iter().zip(&twice).filter(|(once, _)| once[3] == 255) {
+        assert_eq!(once, twice);
+    }
+
+    // Stopped while a file is read, it ends.
+    let stopped = alone.draw(100, &Web::new(None), &[], &mut |_| ControlFlow::Break(()));
+    assert!(stopped.unwrap_err().is_cancelled());
+
+    fs::remove_file(folder.path().join("field.geojson")).unwrap();
+    let gone = project
+        .draw(100, &Web::new(None), &[], &mut go_on)
+        .unwrap_err();
+    assert!(gone.to_string().contains("field.geojson"), "{gone}");
+}
+
+/// A single point has neither width nor height, and a project that shows nothing else is still drawn.
+#[test]
+fn a_project_of_a_single_point_is_drawn_around_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("point.geojson");
+    fs::write(&file, r#"{"type": "Point", "coordinates": [3.5, 45.25]}"#).unwrap();
+    let project = Project {
+        crs: None,
+        view: None,
+        layers: vec![ProjectLayer {
+            content: LayerContent::Vector {
+                file,
+                style: VectorStyle::nth(0),
+                assumed: None,
+            },
+            name: "Point".into(),
+            is_visible: true,
+            opacity: 1.0,
+        }],
+    };
+    let drawn = project.draw(64, &Web::new(None), &[], &mut go_on).unwrap();
+    let picture = drawn.drawing.picture;
+    assert_eq!((picture.width, picture.height), (64, 64));
+    assert_eq!(picture.rgba[(32 * 64 + 32) * 4 + 3], 255);
+    assert_eq!(picture.rgba[3], 0);
+}
+
+fn one_vector_layer(file: PathBuf) -> Project {
+    Project {
+        crs: None,
+        view: None,
+        layers: vec![ProjectLayer {
+            content: LayerContent::Vector {
+                file,
+                style: VectorStyle::nth(0),
+                assumed: None,
+            },
+            name: "Features".into(),
+            is_visible: true,
+            opacity: 1.0,
+        }],
+    }
+}
+
+#[test]
+fn a_file_without_anything_that_has_a_place_is_named_when_nothing_else_is_drawn() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("empty.geojson");
+    fs::write(
+        &file,
+        r#"{"type": "Feature", "properties": {"name": "nowhere"}, "geometry": null}"#,
+    )
+    .unwrap();
+    let project = one_vector_layer(file);
+    let error = project
+        .draw(64, &Web::new(None), &[], &mut go_on)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("empty.geojson") && error.contains("it holds no points, lines or polygons"),
+        "{error}"
+    );
+}
+
+/// Points lie on the very edge of all that a file covers, and are as wide as any other.
+#[test]
+fn a_picture_of_everything_has_room_for_the_points_on_its_edge() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("corners.geojson");
+    fs::write(
+        &file,
+        r#"{"type": "MultiPoint", "coordinates": [[3.0, 45.0], [4.0, 46.0]]}"#,
+    )
+    .unwrap();
+    let drawn = one_vector_layer(file)
+        .draw(100, &Web::new(None), &[], &mut go_on)
+        .unwrap();
+    let picture = drawn.drawing.picture;
+    assert_eq!((picture.width, picture.height), (100, 100));
+    let is_drawn = |x: usize, y: usize| picture.rgba[(y * 100 + x) * 4 + 3] > 127;
+    let covered = |columns: std::ops::Range<usize>, rows: std::ops::Range<usize>| {
+        (rows.clone())
+            .flat_map(|y| columns.clone().map(move |x| (x, y)))
+            .filter(|&(x, y)| is_drawn(x, y))
+            .count()
+    };
+    // A disc 6 pixels across covers about 28 of them: each point is whole, in its corner.
+    let (south_west, north_east) = (covered(0..50, 50..100), covered(50..100, 0..50));
+    assert!(
+        (24..=34).contains(&south_west) && (24..=34).contains(&north_east),
+        "{south_west} {north_east}"
+    );
+    // And nothing of them touches the edge.
+    let on_edge = covered(0..100, 0..1)
+        + covered(0..100, 99..100)
+        + covered(0..1, 0..100)
+        + covered(99..100, 0..100);
+    assert_eq!(on_edge, 0);
 }

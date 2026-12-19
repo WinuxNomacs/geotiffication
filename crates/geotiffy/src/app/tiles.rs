@@ -125,6 +125,15 @@ impl Tiles {
         self.kept.len()
     }
 
+    /// How many tiles of a layer hold something that was drawn.
+    #[cfg(test)]
+    pub fn pictures(&self, layer: LayerId) -> usize {
+        let of_layer = self.kept.iter().filter(|(key, _)| key.layer == layer);
+        of_layer
+            .filter(|(_, tile)| matches!(tile.picture, Content::Picture(_)))
+            .count()
+    }
+
     pub fn clear(&mut self) {
         self.kept.clear();
     }
@@ -168,10 +177,13 @@ impl Tiles {
                 Ok(picture) => {
                     let size = [picture.width, picture.height];
                     let image = egui::ColorImage::from_rgba_unmultiplied(size, &picture.rgba);
-                    // Enlarged pixels stay sharp: each one is a measurement.
-                    let options = egui::TextureOptions {
-                        magnification: egui::TextureFilter::Nearest,
-                        ..egui::TextureOptions::LINEAR
+                    // Enlarged pixels stay sharp: each one is a measurement. Lines stay smooth.
+                    let options = match drawn.is_smooth {
+                        true => egui::TextureOptions::LINEAR,
+                        false => egui::TextureOptions {
+                            magnification: egui::TextureFilter::Nearest,
+                            ..egui::TextureOptions::LINEAR
+                        },
                     };
                     Content::Picture(context.load_texture("tile", image, options))
                 }
@@ -414,6 +426,7 @@ mod tests {
                 key,
                 version: Version { file, style },
                 result: Ok(picture),
+                is_smooth: false,
             });
             tiles.take(&context, || drawn.take(), |_| Some(now));
             tiles.kept.get(&key).map(|tile| tile.version.style)

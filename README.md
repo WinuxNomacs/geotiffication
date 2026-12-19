@@ -62,6 +62,7 @@ gh attestation verify geotiffy-0.1.0-windows-x64.msi --repo WinuxNomacs/geotiffy
 
 ```
 geotiffy elevation.tif                 # shows it in a window
+geotiffy fields.geojson                # also the points, lines and polygons of a GeoJSON, Shapefile or DXF file
 geotiffy info elevation.tif            # size, bands, coordinate system and position
 geotiffy info points.geojson           # points, lines, polygons and their columns, also of a Shapefile or DXF
 geotiffy stats elevation.tif           # lowest, highest and mean value of each band
@@ -84,6 +85,7 @@ geotiffy contours ground.tif contours.dxf --interval 1   # or .geojson, .shp
 geotiffy colours ground.tif picture.tif               # as it looks on the map
 geotiffy picture elevation.tif elevation.png
 geotiffy picture survey.geotiffy survey.png           # a project: its layers in their styles
+geotiffy picture fields.geojson fields.png            # points, lines and polygons
 geotiffy picture elevation.tif town.png --basemap openstreetmap   # over map tiles downloaded for its area
 ```
 
@@ -106,6 +108,9 @@ Windows, `~/.local/share/geotiffy` on Linux and `~/Library/Application Support/g
 along with the program, for example on a USB stick, make a folder `geotiffy-settings` beside it: everything that Geotiffy keeps
 then goes there. The variable `GEOTIFFY_SETTINGS` can name any other file for them.
 
+- GeoJSON, Shapefile and DXF files open as layers of points, lines and polygons, each in a colour of its own, over and under rasters
+  and basemaps. They are placed in the coordinate system of the map, which the first raster sets. A file that names no coordinate
+  system is taken to be in that of the map. Projects and saved pictures keep them. The lines that "Contours" writes become such a layer.
 - Drag to move, turn the wheel to zoom. The arrow keys, `+`, `-` and Home (show everything) work too.
 - Click to see the values of every layer at that place. "Measure length" and "Measure area" measure on the curved earth, not on
   the flat map. "Save picture" in the menu "File" writes what the map shows to a PNG file.

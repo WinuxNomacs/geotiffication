@@ -13,6 +13,7 @@ option.
 - [Tools that return numbers](#tools-that-return-numbers)
 - [Edit](#edit)
 - [Pictures, styles and basemaps](#pictures-styles-and-basemaps)
+- [Points, lines and polygons](#points-lines-and-polygons)
 - [Projects](#projects)
 - [Long work](#long-work)
 - [Errors and warnings](#errors-and-warnings)
@@ -242,12 +243,30 @@ for basemap in geotiffy.basemaps():
 Show the credit of a service wherever you show a picture with its tiles, and keep to its terms. Downloaded tiles are kept on the disk for
 as long as the service allows, in the same place as those of the window.
 
+## Points, lines and polygons
+
+`open_vector` reads a GeoJSON, Shapefile or DXF file whole and says what it holds. It knows the file by the ending of its name.
+`picture` and `save_picture` draw all of it, with a margin of a few pixels for the points and outlines at its edge:
+
+```python
+fields = geotiffy.open_vector("fields.geojson")
+print(fields.format, fields.feature_count, fields.crs, fields.bounds)
+print([(column.name, column.kind) for column in fields.columns])
+fields.save_picture("fields.png", 1000, style=geotiffy.VectorStyle("#0082c8", line_width=3, fill=0.5))
+```
+
+- A `VectorStyle` is one colour, as `#rrggbb`, the width of lines and outlines and the size of points in pixels, and how much of what
+  lies below a polygon its fill hides, from 0 to 1.
+- The file is read again for each picture, as it is on the disk then. One that would take more than 1 GB of memory is an error.
+- On a map with rasters, such a file is a layer of a project, as below.
+
 ## Projects
 
 A project is a map of several layers, from the top down. The window saves and opens the same files:
 
 ```python
 project = geotiffy.Project([
+    geotiffy.Layer("fields.geojson", style=geotiffy.VectorStyle("#0082c8", fill=0)),
     geotiffy.Layer("classes.tif", opacity=0.5),
     geotiffy.Layer("surface.tif", style=style),
     geotiffy.Layer(basemap="openstreetmap"),
@@ -256,13 +275,17 @@ project.save_picture("site.png", 2000)
 project.save("site.geotiffy")
 
 again = geotiffy.open_project("site.geotiffy")
-again.layers[0].visible = False
+again.layers[1].visible = False
 again.view = (391000, 5818000, 392000, 5819000)                      # in the coordinates of the map
 picture = again.picture((1000, 1000))
 ```
 
-- `crs` is the coordinate system of the map. Without it, the map has that of the lowest raster.
-- A project file names its rasters and holds their styles, not their pixels.
+- `crs` is the coordinate system of the map. Without it, the map has that of the lowest raster, or else of the lowest file of points,
+  lines and polygons.
+- A GeoJSON, Shapefile or DXF file is known by its name. Without a `VectorStyle`, each such layer has another colour. For a file that
+  names no coordinate system, `Layer("plan.dxf", crs=25833)` says what its numbers are in; without it they are taken to be in the system
+  of the map.
+- A project file names its files and holds their styles, not their pixels or shapes.
 - A project that someone gives you can name any address and any computer. A basemap that Geotiffy does not know is left out, with a
   warning, until your script puts its own `Basemap` into the layers. Files on other computers are refused unless you open the project with
   `other_computers=True`.

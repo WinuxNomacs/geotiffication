@@ -1,6 +1,7 @@
 #!/bin/bash
 # Opens the real program on macOS, captures its window only, and closes it. Run from the repository root.
-# Usage: check-macos.sh <picture.png> [file.tif]
+# Usage: check-macos.sh <picture.png> [file]
+# The file is a raster, a vector file or a project, whose window is called "<name> - Geotiffy".
 # Needs the permission to record the screen for the program that runs this (System Settings > Privacy & Security).
 set -u
 picture=$1
@@ -18,13 +19,13 @@ fi
 pid=$!
 window=
 for _ in $(seq 1 60); do
-    window=$(swift "$here/window-macos.swift" "$pid" 2>/dev/null | awk '$3 == "Geotiffy" { print $1; exit }')
+    window=$(swift "$here/window-macos.swift" "$pid" 2>/dev/null | awk '$NF == "Geotiffy" { print $1; exit }')
     [ -n "$window" ] && break
     kill -0 "$pid" 2>/dev/null || break
     sleep 0.25
 done
 if [ -z "$window" ]; then
-    echo "no window with the title Geotiffy (without the permission to record the screen, titles are hidden)"
+    echo "no window whose title ends in Geotiffy (without the permission to record the screen, titles are hidden)"
 else
     sleep 3
     screencapture -x -o -l "$window" "$picture" && echo "captured $(sips -g pixelWidth -g pixelHeight "$picture" | awk '/pixel/ { printf "%s ", $2 }')"

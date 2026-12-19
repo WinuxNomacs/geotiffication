@@ -86,7 +86,7 @@ impl Styling {
         let rasters: Vec<(LayerId, &str, &RasterLayer)> = rasters.flatten().collect();
         let chosen = rasters.iter().find(|(id, ..)| Some(*id) == self.layer);
         let Some(&(id, name, raster)) = chosen.or(rasters.first()) else {
-            ui.weak("No layers yet.");
+            ui.weak("No raster layers yet.");
             return;
         };
         self.layer = Some(id);

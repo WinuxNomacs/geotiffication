@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use eframe::egui::{self, Id, Ui, ViewportCommand};
 use geotiffy_core::{
-    BasemapLayer, Layer, LayerContent, LayerData, LayerId, MissingLayer, PROJECT_ENDING, Project,
-    ProjectLayer, Style,
+    BasemapLayer, Layer, LayerContent, LayerData, LayerId, MissingLayer, MissingLook,
+    PROJECT_ENDING, Project, ProjectLayer, Style,
 };
 
 use super::jobs::{self, Job};
@@ -30,6 +30,8 @@ pub struct Current {
     pub file: PathBuf,
     /// As it was saved, or as its file says, with the styles that the layers really opened in.
     pub saved: Project,
+    /// Its file names no coordinate system, so the map takes that of its layers while they open.
+    pub follows_layers: bool,
 }
 
 /// A layer of a project that waits to be opened.
@@ -99,7 +101,13 @@ impl App {
                     let is_same = saving.map_number == self.map_number;
                     if is_same {
                         let saved = project;
-                        self.set_project(Some(Current { file, saved }), context);
+                        let follows_layers = false;
+                        let current = Current {
+                            file,
+                            saved,
+                            follows_layers,
+                        };
+                        self.set_project(Some(current), context);
                     }
                     match saving.then {
                         Some(leaving) if is_same => self.leave_at_once(leaving, context),
@@ -156,8 +164,18 @@ impl App {
                 let id = self.map.add(queued.layer.name.clone(), data);
                 return self.opened_queued(queued, Some(id));
             }
+            LayerContent::Vector {
+                file,
+                style,
+                assumed,
+            } => {
+                let look = Some((*style, assumed.clone()));
+                self.open_vector(file.clone(), look, context);
+                self.opening_layer = Some(queued);
+                return;
+            }
         };
-        let map = self.map.crs.clone();
+        let map = self.crs_for_a_raster();
         let opened = path.clone();
         let job = Job::start(context, move || {
             jobs::open(&super::LayerFile::new(opened), map.as_ref(), Some(&style))
@@ -196,7 +214,20 @@ impl App {
         {
             layer.content = content;
             let crs = &mut current.saved.crs;
-            *crs = crs.take().or_else(|| self.map.crs.clone());
+            // A project that names no coordinate system has that of its layers, which is settled once all are open: a
+            // raster replaces what a vector layer below it set.
+            if current.follows_layers {
+                *crs = self.map.crs().cloned();
+            }
+        }
+    }
+
+    /// A layer of a project whose file could not be opened stays in its place as a missing one. A file that was chosen
+    /// for a missing layer and is not what the layer shows leaves that layer as it was, with the name it had.
+    pub(super) fn not_opened(&mut self, queued: Queued, reason: String) {
+        match queued.replaces {
+            Some(_) => self.messages.push(reason),
+            None => self.add_missing(queued, reason),
         }
     }
 
@@ -205,7 +236,19 @@ impl App {
         let data = match &queued.layer.content {
             LayerContent::File { file, style } => LayerData::Missing(Box::new(MissingLayer {
                 file: file.clone(),
-                style: style.clone(),
+                look: MissingLook::Raster(style.clone()),
+                reason,
+            })),
+            LayerContent::Vector {
+                file,
+                style,
+                assumed,
+            } => LayerData::Missing(Box::new(MissingLayer {
+                file: file.clone(),
+                look: MissingLook::Vector {
+                    style: *style,
+                    assumed: assumed.clone(),
+                },
                 reason,
             })),
             LayerContent::Basemap(service) => LayerData::Basemap(Box::new(BasemapLayer {
@@ -223,8 +266,16 @@ impl App {
         context: &egui::Context,
         frame: Option<&eframe::Frame>,
     ) {
+        let is_vector = |layer: &Layer| match &layer.data {
+            LayerData::Missing(missing) => matches!(missing.look, MissingLook::Vector { .. }),
+            _ => false,
+        };
+        let (kind, endings) = match self.map.layer(layer).is_some_and(is_vector) {
+            true => ("Vector files", vector_endings()),
+            false => ("Rasters", raster_endings()),
+        };
         let mut dialog = rfd::FileDialog::new()
-            .add_filter("Rasters", &raster_endings())
+            .add_filter(kind, &endings)
             .add_filter("All files", &["*"]);
         if let Some(frame) = frame {
             dialog = dialog.set_parent(frame);
@@ -273,9 +324,16 @@ impl App {
                 name: found.name.clone(),
                 is_visible: found.is_visible,
                 opacity: found.opacity,
-                content: LayerContent::File {
-                    file,
-                    style: missing.style.clone(),
+                content: match &missing.look {
+                    MissingLook::Raster(style) => LayerContent::File {
+                        file,
+                        style: style.clone(),
+                    },
+                    MissingLook::Vector { style, assumed } => LayerContent::Vector {
+                        file,
+                        style: *style,
+                        assumed: assumed.clone(),
+                    },
                 },
             },
             left_out: None,
@@ -300,7 +358,7 @@ impl App {
         let coming = coming.filter(|queued| queued.replaces.is_none());
         let layers = coming.map(|queued| queued.layer.clone()).chain(layers);
         Project {
-            crs: self.map.crs.clone(),
+            crs: self.map.crs().cloned(),
             view: self.view.map(|view| view.area(self.canvas)),
             layers: layers.collect(),
         }
@@ -324,6 +382,9 @@ impl App {
                 ) => file == other_file && looks_alike(style, other_style),
                 // With another key it is still the same service.
                 (LayerContent::Basemap(one), LayerContent::Basemap(other)) => one.is_same(other),
+                (LayerContent::Vector { .. }, LayerContent::Vector { .. }) => {
+                    one.content == other.content
+                }
                 _ => false,
             };
             is_same_content
@@ -430,6 +491,7 @@ impl App {
         self.project_layers.clear();
         self.basemaps.forget_question();
         self.opening = None;
+        self.give_up_vector();
         self.opening_layer = None;
         self.moving = None;
         self.map_number += 1;
@@ -443,7 +505,7 @@ impl App {
     /// Opens the project in place of the map. Files on other computers are left out unless `may_connect`.
     pub(super) fn replace_map(&mut self, next: Next, may_connect: bool, context: &egui::Context) {
         self.new_map(context);
-        self.map.crs = next.project.crs.clone();
+        self.map.set_crs(next.project.crs.clone());
         self.ask_about_basemaps_of(&next.project);
         let size = self.canvas.size();
         self.view = (next.project.view).map(|area| {
@@ -476,7 +538,13 @@ impl App {
             });
         }
         let file = next.file;
-        self.set_project(Some(Current { file, saved }), context);
+        let follows_layers = saved.crs.is_none();
+        let current = Current {
+            file,
+            saved,
+            follows_layers,
+        };
+        self.set_project(Some(current), context);
     }
 
     fn set_project(&mut self, project: Option<Current>, context: &egui::Context) {
@@ -611,8 +679,20 @@ fn content(layer: &Layer) -> Option<LayerContent> {
     };
     Some(match &layer.data {
         LayerData::Raster(raster) => file(&raster.info.path, &raster.style),
-        LayerData::Missing(missing) => file(&missing.file, &missing.style),
+        LayerData::Missing(missing) => match &missing.look {
+            MissingLook::Raster(style) => file(&missing.file, style),
+            MissingLook::Vector { style, assumed } => LayerContent::Vector {
+                file: missing.file.clone(),
+                style: *style,
+                assumed: assumed.clone(),
+            },
+        },
         LayerData::Basemap(basemap) => LayerContent::Basemap(basemap.service.clone()),
+        LayerData::Vector(vector) => LayerContent::Vector {
+            file: vector.info.path.clone(),
+            style: vector.style,
+            assumed: vector.assumed.clone(),
+        },
         _ => return None,
     })
 }
@@ -625,6 +705,13 @@ fn looks_alike(one: &Style, other: &Style) -> bool {
 }
 
 /// The endings of rasters, in both cases, since Linux tells them apart.
+/// What the names of files with points, lines and polygons end in, in small and in capital letters.
+pub fn vector_endings() -> Vec<String> {
+    (geotiffy_core::Features::endings())
+        .flat_map(|ending| [ending.to_owned(), ending.to_uppercase()])
+        .collect()
+}
+
 pub fn raster_endings() -> Vec<String> {
     (geotiffy_core::Raster::endings())
         .flat_map(|ending| [ending.to_owned(), ending.to_uppercase()])

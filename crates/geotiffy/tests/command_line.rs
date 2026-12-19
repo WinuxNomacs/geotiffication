@@ -676,6 +676,62 @@ fn picture_draws_a_file_in_the_style_it_is_given_or_that_is_kept_beside_it() {
 }
 
 #[test]
+fn picture_draws_a_vector_file_whole_in_its_own_coordinate_system() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = |name: &str| folder.path().join(name);
+    let square = r#"{"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {}, "geometry":
+        {"type": "Polygon", "coordinates": [[[3.0, 45.0], [3.03, 45.0], [3.03, 45.02], [3.0, 45.02], [3.0, 45.0]]]}}]}"#;
+    fs::write(at("square.geojson"), square).unwrap();
+    let outline = [(500.0, 100.0), (700.0, 100.0), (700.0, 200.0)];
+    test_files::write_shapefile(&at("nowhere.shp"), &[&outline], None);
+    let draw = |arguments: &[&str]| {
+        let mut command = geotiffy();
+        command
+            .arg("picture")
+            .args(arguments)
+            .current_dir(folder.path());
+        let output = command.output().unwrap();
+        let errors = String::from_utf8_lossy(&output.stderr).into_owned();
+        (output.status.code(), errors)
+    };
+    assert_eq!(
+        draw(&["square.geojson", "square.png", "--size", "300"]),
+        (Some(0), String::new())
+    );
+    // Three to two, in a margin of 4 pixels that holds the outer half of the outline, and would hold that of points.
+    assert_eq!(size_of_png(&at("square.png")), (300, 203));
+    // A fill that lets what is below show through, inside an outline that hides more.
+    let (width, _, rgba) = pixels(&at("square.png"));
+    let opacity = |x: usize, y: usize| rgba[(y * width + x) * 4 + 3];
+    let outline = (0..width).map(|x| opacity(x, 100)).max().unwrap();
+    assert!(opacity(150, 100) > 0 && outline > opacity(150, 100));
+    // The outline is whole: nothing of it lies on the edge of the picture, and it is as strong at the left as anywhere.
+    assert_eq!((opacity(0, 100), opacity(299, 100)), (0, 0));
+    assert_eq!((2..7).map(|x| opacity(x, 100)).max(), Some(outline));
+    assert!(outline > 190, "{outline}");
+    // A file that names no coordinate system is drawn by its numbers.
+    assert_eq!(
+        draw(&["nowhere.shp", "nowhere.png", "--size", "100"]).0,
+        Some(0)
+    );
+    assert_eq!(size_of_png(&at("nowhere.png")), (100, 54));
+
+    let (code, errors) = draw(&["square.geojson", "no.png", "--style", "look.json"]);
+    assert_eq!(code, Some(1));
+    assert!(errors.contains("--style is for a raster only"), "{errors}");
+    let (code, errors) = draw(&["square.geojson", "square.geojson", "--overwrite"]);
+    assert_eq!(code, Some(1), "{errors}");
+    assert!(fs::read_to_string(at("square.geojson")).unwrap() == square);
+    let (code, errors) = draw(&["gone.geojson", "no.png"]);
+    assert_eq!(code, Some(1));
+    assert!(errors.contains("gone.geojson"), "{errors}");
+    let (code, errors) = draw(&["nowhere.shp", "no.png", "--basemap", "openstreetmap"]);
+    assert_eq!(code, Some(1));
+    assert!(errors.contains("coordinate system"), "{errors}");
+    assert!(!at("no.png").exists());
+}
+
+#[test]
 fn picture_of_a_large_file_names_the_command_that_makes_it_sharp() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("survey.tif");

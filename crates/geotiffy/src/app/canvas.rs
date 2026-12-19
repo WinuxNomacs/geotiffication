@@ -5,13 +5,16 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use eframe::egui::{self, Id, Key, KeyboardShortcut, Modifiers, Rect, RichText, Ui, vec2};
-use geotiffy_core::{FINEST_LEVEL, LayerData, LayerId};
+use geotiffy_core::{Area, FINEST_LEVEL, LayerData, LayerId};
 
 use super::about::About;
 use super::measuring::{Kind, Measuring};
 use super::tiles::{Division, Seen};
 use super::view::View;
 use super::{ANALYSE, App, EDIT, EXPORT, Leaving, background, measuring};
+
+/// Without a raster, all vector layers together are so many pixels of level 0 along their longer side: a few tiles.
+const VECTOR_UNITS: f64 = 2048.0;
 
 impl App {
     pub(super) fn show_map(&mut self, ui: &mut Ui, frame: Option<&eframe::Frame>) {
@@ -34,7 +37,15 @@ impl App {
         if self.view.is_none() {
             self.view = (self.everything()).map(|area| View::of(&area, window.size()));
         }
+        let has_raster = |app: &Self| {
+            let mut layers = app.map.layers().iter();
+            layers.any(|layer| app.position(layer.id()).is_some())
+        };
+        if self.division_is_of_vectors && has_raster(self) {
+            self.lay_tiles_anew();
+        }
         if self.division.is_none() {
+            self.division_is_of_vectors = false;
             // Tiles that begin where the lowest layer does show its pixels, and its overviews, as they are.
             let mut layers = self.map.layers().iter().rev();
             let lowest = layers.find_map(|layer| self.position(layer.id()));
@@ -42,6 +53,14 @@ impl App {
                 corner: (position.extent.west, position.extent.north),
                 unit: position.pixel_size,
             });
+            // Without a raster there are no pixels to follow: all vector layers together take a few tiles of level 0.
+            if let (None, Some(all)) = (self.division, self.everything_of_vectors()) {
+                self.division = Some(Division {
+                    corner: (all.west, all.north),
+                    unit: all.width().max(all.height()) / VECTOR_UNITS,
+                });
+                self.division_is_of_vectors = true;
+            }
         }
         // Also when the last layer has gone, and the view with it.
         self.check_comparing();
@@ -62,6 +81,7 @@ impl App {
             self.basemaps.want(&[], &context);
         }
         let is_opening = self.opening.is_some()
+            || self.opening_vector.is_some()
             || !self.waiting.is_empty()
             || !self.project_layers.is_empty()
             || self.loading_project.is_some();
@@ -214,6 +234,25 @@ impl App {
                     under: std::mem::take(&mut under),
                     part: (self.comparing.as_ref()).and_then(|it| it.part(id, window)),
                 });
+            } else if let (LayerData::Vector(vector), Some(extent), Some(shown)) =
+                (&layer.data, self.vector_extent(id), self.vectors.get(&id))
+            {
+                // Half a line, or half a point, lies beyond the extent. A tile has pixels no larger than two of the window.
+                let beyond = f64::from(vector.style.width.max(vector.style.size)) + 4.0;
+                let beyond = beyond * view.scale;
+                seen.push(Seen {
+                    layer: id,
+                    extent: Area {
+                        west: extent.west - beyond,
+                        south: extent.south - beyond,
+                        east: extent.east + beyond,
+                        north: extent.north + beyond,
+                    },
+                    opacity,
+                    version: shown.version,
+                    under: std::mem::take(&mut under),
+                    part: None,
+                });
             }
         }
         // Without a division no layer has a place, so there is none to draw.
@@ -251,24 +290,9 @@ impl App {
         view: &mut View,
         is_held: bool,
     ) {
-        let Some(all) = self.everything() else {
+        let Some(scales) = self.scales(window) else {
             return;
         };
-        let smallest = (self.map.layers().iter())
-            .filter_map(|layer| self.position(layer.id()))
-            .map(|position| position.pixel_size)
-            .fold(f64::INFINITY, f64::min);
-        // From a pixel that is 200 points wide, to all layers together in 20 points.
-        let mut largest = all.width().max(all.height()) / 20.0;
-        let mut smallest = smallest / 200.0;
-        if let Some(world) = self.world() {
-            let side = world.width().max(world.height());
-            // Until everything that the coordinate system is made for is seen.
-            largest = largest.max(side / f64::from(window.width().min(window.height()).max(1.0)));
-            // Without a raster, as far as the finest tiles that a service can have.
-            smallest = smallest.min(side / 256.0 / f64::from(1 << FINEST_LEVEL));
-        }
-        let scales = (smallest, largest.max(smallest));
         // The left button paints while the brush is chosen.
         let is_painting = map.dragged_by(egui::PointerButton::Primary) && self.brush().is_some();
         if map.dragged() && !is_painting && !is_held {
@@ -303,9 +327,37 @@ impl App {
         if pressed(Key::Minus) {
             view.zoom(window, window.center(), 0.5, scales);
         }
-        if pressed(Key::Home) {
+        if pressed(Key::Home)
+            && let Some(all) = self.everything()
+        {
             *view = View::of(&all, window.size());
         }
+    }
+
+    /// How far the map can be zoomed in and out: the least and the most of the map in a point of the window.
+    pub(super) fn scales(&self, window: Rect) -> Option<(f64, f64)> {
+        let all = self.everything()?;
+        let smallest = (self.map.layers().iter())
+            .filter_map(|layer| self.position(layer.id()))
+            .map(|position| position.pixel_size)
+            .fold(f64::INFINITY, f64::min);
+        // Vector layers have no pixels. Their tiles go 20 levels below the one that shows all of them, which is a few
+        // millimetres of a country, and a small layer beside a far one can still be seen large.
+        let finest = (self.everything_of_vectors()).map_or(f64::INFINITY, |all| {
+            all.width().max(all.height()) / VECTOR_UNITS / f64::from(1 << 20) * 200.0
+        });
+        let smallest = smallest.min(finest);
+        // From a pixel that is 200 points wide, to all layers together in 20 points.
+        let mut largest = all.width().max(all.height()) / 20.0;
+        let mut smallest = smallest / 200.0;
+        if let Some(world) = self.world() {
+            let side = world.width().max(world.height());
+            // Until everything that the coordinate system is made for is seen.
+            largest = largest.max(side / f64::from(window.width().min(window.height()).max(1.0)));
+            // Without a raster, as far as the finest tiles that a service can have.
+            smallest = smallest.min(side / 256.0 / f64::from(1 << FINEST_LEVEL));
+        }
+        Some((smallest, largest.max(smallest)))
     }
 
     /// One pixel of the layer for each pixel of the screen.
@@ -525,8 +577,9 @@ fn show_hint(context: &egui::Context, window: Rect, recent: &[PathBuf]) -> Optio
         .pivot(egui::Align2::CENTER_CENTER)
         .interactable(!recent.is_empty())
         .show(context, |ui| {
-            let text = RichText::new("Drop raster files or a project here, or choose File, Open")
-                .size(16.0);
+            let text =
+                RichText::new("Drop rasters, vector files or a project here, or choose File, Open")
+                    .size(16.0);
             egui::Frame::popup(ui.style())
                 .inner_margin(16.0)
                 .show(ui, |ui| {
