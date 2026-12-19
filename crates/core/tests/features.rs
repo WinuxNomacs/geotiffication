@@ -332,3 +332,23 @@ fn reading_can_be_stopped_and_reports_how_far_it_is() {
     });
     assert!(stopped.unwrap_err().is_cancelled());
 }
+
+/// GDAL lets such a file pass with a warning, and what fills an outline counts on its end.
+#[test]
+fn an_outline_that_does_not_end_where_it_begins_is_closed() {
+    let open = feature(
+        r#"{"type": "Polygon", "coordinates": [[[10, 10, 1], [20, 10, 2], [20, 20, 3]], [[14, 11], [18, 11], [18, 14], [14, 11]]]}"#,
+        "{}",
+    );
+    let features = read_text("open.geojson", &collection(&[&open])).unwrap();
+    assert_eq!(features.info().corners, 4 + 4);
+    let shape = features.shapes(0).next().unwrap();
+    assert_eq!(shape.kind, ShapeKind::Polygon);
+    let rings: Vec<_> = shape.rings().collect();
+    assert_eq!(
+        rings[0].0,
+        [(10.0, 10.0), (20.0, 10.0), (20.0, 20.0), (10.0, 10.0)]
+    );
+    assert_eq!(rings[0].1[3], 1.0);
+    assert_eq!(rings[1].0.len(), 4, "closed already");
+}

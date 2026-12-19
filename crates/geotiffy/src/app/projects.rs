@@ -166,7 +166,7 @@ impl App {
                 return;
             }
         };
-        let map = self.map.crs.clone();
+        let map = self.map.crs().cloned();
         let opened = path.clone();
         let job = Job::start(context, move || {
             jobs::open(&super::LayerFile::new(opened), map.as_ref(), Some(&style))
@@ -205,7 +205,7 @@ impl App {
         {
             layer.content = content;
             let crs = &mut current.saved.crs;
-            *crs = crs.take().or_else(|| self.map.crs.clone());
+            *crs = crs.take().or_else(|| self.map.crs().cloned());
         }
     }
 
@@ -310,7 +310,7 @@ impl App {
         let coming = coming.filter(|queued| queued.replaces.is_none());
         let layers = coming.map(|queued| queued.layer.clone()).chain(layers);
         Project {
-            crs: self.map.crs.clone(),
+            crs: self.map.crs().cloned(),
             view: self.view.map(|view| view.area(self.canvas)),
             layers: layers.collect(),
         }
@@ -453,7 +453,7 @@ impl App {
     /// Opens the project in place of the map. Files on other computers are left out unless `may_connect`.
     pub(super) fn replace_map(&mut self, next: Next, may_connect: bool, context: &egui::Context) {
         self.new_map(context);
-        self.map.crs = next.project.crs.clone();
+        self.map.set_crs(next.project.crs.clone());
         self.ask_about_basemaps_of(&next.project);
         let size = self.canvas.size();
         self.view = (next.project.view).map(|area| {

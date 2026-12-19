@@ -38,7 +38,7 @@ fn every_dropped_file_becomes_a_layer_on_top() {
     assert_eq!(layers(&mut window), ["world", "heights"]);
     window.get_by_label_contains("missing.tif");
     let app = app(&mut window);
-    assert_eq!(app.map.crs.as_ref().unwrap().epsg, Some(32631));
+    assert_eq!(app.map.crs().unwrap().epsg, Some(32631));
     assert_eq!(app.view, view);
     click(&mut window, "Close");
     assert!(window.query_by_label_contains("missing.tif").is_none());
@@ -174,7 +174,7 @@ fn the_map_can_take_another_coordinate_system() {
     click(&mut window, "Use");
     wait(&mut window, "the new system", is_quiet);
     let app = app(&mut window);
-    assert_eq!(app.map.crs.as_ref().unwrap().epsg, Some(3857));
+    assert_eq!(app.map.crs().unwrap().epsg, Some(3857));
     let after = app.view.unwrap();
     assert!((after.centre.0 - 333_958.0).abs() < 5000.0, "{after:?}");
     // Mercator stretches by 1 / cos(45 degrees) there.
@@ -523,12 +523,12 @@ fn a_layer_opened_for_another_coordinate_system_still_gets_its_right_place() {
     }
     let mut window = open(&[&at("one.tif")]);
     let context = window.ctx.clone();
-    let old = app(&mut window).map.crs.clone().unwrap();
+    let old = app(&mut window).map.crs().cloned().unwrap();
     let new = Crs::from_epsg(4326).unwrap();
     let opened = |name: &str| jobs::open(&LayerFile::new(at(name)), Some(&old), None).unwrap();
     let right = |window: &mut Window| {
         let state = app(window);
-        assert_eq!(state.map.crs.as_ref(), Some(&new));
+        assert_eq!(state.map.crs(), Some(&new));
         state.shown.values().all(|shown| {
             shown.position == jobs::place(&shown.file, Some(&new)) && shown.position.is_ok()
         })
@@ -548,7 +548,7 @@ fn a_layer_opened_for_another_coordinate_system_still_gets_its_right_place() {
     app(&mut window).new_map(&context);
     thread::sleep(Duration::from_millis(200));
     wait(&mut window, "nothing", is_quiet);
-    assert!(app(&mut window).map.crs.is_none());
+    assert!(app(&mut window).map.crs().is_none());
 }
 
 #[test]

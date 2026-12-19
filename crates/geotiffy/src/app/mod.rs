@@ -468,7 +468,7 @@ impl App {
             EXPORT => {
                 let rasters = candidates(&self.map, &self.shown);
                 let around = Around {
-                    map: self.map.crs.as_ref(),
+                    map: self.map.crs(),
                     view: self.view.map(|view| view.area(self.canvas)),
                 };
                 let was_drawing = self.exporting.making.is_drawing();
@@ -481,7 +481,7 @@ impl App {
             ANALYSE => {
                 let rasters = candidates(&self.map, &self.shown);
                 let around = Around {
-                    map: self.map.crs.as_ref(),
+                    map: self.map.crs(),
                     view: self.view.map(|view| view.area(self.canvas)),
                 };
                 let was_drawing = self.analysing.computing.making.is_drawing();
@@ -623,7 +623,7 @@ impl App {
         self.analysing.summing.receive(context);
         if self.is_analysing() {
             let rasters = candidates(&self.map, &self.shown);
-            (self.analysing).ask(context, &rasters, self.map.crs.as_ref());
+            (self.analysing).ask(context, &rasters, self.map.crs());
         }
         if let Some(identified) = &mut self.identified {
             identified.receive();
@@ -691,7 +691,7 @@ impl App {
             if Project::is_project(&file) {
                 return self.load_project(file, context);
             }
-            let (path, map) = (file.clone(), self.map.crs.clone());
+            let (path, map) = (file.clone(), self.map.crs().cloned());
             let job = Job::start(context, move || {
                 jobs::open(&LayerFile::new(path), map.as_ref(), None)
             });
@@ -746,7 +746,7 @@ impl App {
             && let Some((layer, replace)) = self.to_build.pop_front()
         {
             if let Some(shown) = self.shown.get(&layer) {
-                let (file, map) = (shown.file.clone(), self.map.crs.clone());
+                let (file, map) = (shown.file.clone(), self.map.crs().cloned());
                 let style = self.style(layer).cloned();
                 let closer = self.reader.closer();
                 let build = Build::start(context, layer, file, replace, map, style, closer);
@@ -774,7 +774,7 @@ impl App {
                 .push("Changing the coordinate system stopped unexpectedly".into()),
             Some(Some(positions)) => {
                 let old = self.shown_crs().cloned();
-                self.map.crs = Some(crs.clone());
+                self.map.set_crs(Some(crs.clone()));
                 self.tiles.clear();
                 self.division = None;
                 let mut others: Vec<LayerId> = self.shown.keys().copied().collect();
@@ -832,7 +832,8 @@ impl App {
         let name = name.to_string_lossy().into_owned();
         // The raster sets the system of a map that held only basemaps, so what was seen before has no meaning in it. A
         // project brings its own view.
-        if self.map.crs.is_none() && basemaps::is_bare(&self.map) && self.opening_layer.is_none() {
+        if self.map.crs().is_none() && basemaps::is_bare(&self.map) && self.opening_layer.is_none()
+        {
             self.start_over();
         }
         let data = LayerData::Raster(Box::new(RasterLayer { info, style }));
@@ -887,8 +888,8 @@ impl App {
         };
         shown.file = opened.file;
         // As with a first layer. The others have no system either, so they stay where they are.
-        if self.map.crs.is_none() {
-            self.map.crs.clone_from(&opened.info.crs);
+        if self.map.crs().is_none() {
+            self.map.set_crs(opened.info.crs.clone());
         }
         if let Some(LayerData::Raster(raster)) = self.map.layer_mut(layer).map(|it| &mut it.data) {
             raster.info = opened.info;
@@ -901,7 +902,7 @@ impl App {
                 self.to_find.push_back((layer, None));
             }
         }
-        if opened.map != self.map.crs {
+        if opened.map.as_ref() != self.map.crs() {
             // The map has got another system while the file was being opened.
             if let Some(shown) = self.shown.get_mut(&layer) {
                 shown.position = Err(PLACING.into());
@@ -946,7 +947,7 @@ impl App {
             version: shown.version,
             file: shown.file.clone(),
             style,
-            map: self.map.crs.clone(),
+            map: self.map.crs().cloned(),
             has_wide_blocks: shown.has_wide_blocks,
         });
         // While the file is being replaced it stays closed. Then the layer is read anew.
@@ -1047,7 +1048,7 @@ impl App {
             return;
         };
         let file = shown.file.clone();
-        let (map, style) = (self.map.crs.clone(), self.style(layer).cloned());
+        let (map, style) = (self.map.crs().cloned(), self.style(layer).cloned());
         let job = Job::start(context, move || {
             jobs::open(&file, map.as_ref(), style.as_ref())
         });
@@ -1104,7 +1105,9 @@ impl App {
 
     /// Gives the map another coordinate system, once every layer has found its place in it.
     fn change_crs(&mut self, crs: Crs, context: &egui::Context) {
-        if self.map.crs.as_ref() == Some(&crs) {
+        if self.map.crs() == Some(&crs) {
+            // Chosen all the same: no raster replaces it now.
+            self.map.set_crs(Some(crs));
             return;
         }
         let layers: Vec<_> = (self.shown.iter())
@@ -1356,7 +1359,7 @@ impl App {
             else {
                 continue;
             };
-            let (file, map) = (shown.file.clone(), self.map.crs.clone());
+            let (file, map) = (shown.file.clone(), self.map.crs().cloned());
             // Without its place on the map, which not every layer has, when that does not matter.
             let is_seen = |channel: &Channel| channel.within == Within::View;
             let view = view.filter(|_| style.channels().iter().any(is_seen));
@@ -1406,7 +1409,7 @@ impl App {
         let layers = layers.collect();
         let degrees = (self.ruler.as_ref()).and_then(|(_, ruler)| ruler.longitude_latitude(place));
         let text = status::place_text(place, view.scale);
-        let map = self.map.crs.clone();
+        let map = self.map.crs().cloned();
         self.identified = Some(Identified::start(
             context, place, text, degrees, layers, map,
         ));

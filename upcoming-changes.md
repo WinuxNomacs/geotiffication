@@ -256,7 +256,22 @@ On the branch `vector-map`, in the worktree `../geotiffy-vector` on the Mac. Not
   - A layer can carry an assumed coordinate system for a file that names none. Without it, the numbers of the file are those of the map.
   - A project with a vector layer is version 3, with the colour as `#rrggbb`, the width of lines, the size of points and how much a fill hides. Others stay 1 or 2.
   - `Project::draw` reads the vector files whole first, draws all that rasters and features cover when there is no view, and gives a single point a size to be drawn in.
-- **For now, until the next steps:** the window leaves a vector layer of a project out with a message, and the Python package refuses such a project by name.
+- **A review by several agents (2026-12-19) found five faults in this, each traced by a second one, and they are repaired with a test each:**
+  - GDAL lets a GeoJSON polygon pass whose outline does not end where it begins, and its fill ran on to the east. Outlines are closed when read (`add_ring` in `features.rs`).
+  - A project could name one large vector file in a thousand layers, and each was read whole. Each file is read and placed once, and all vector layers of a picture together
+    may hold 1 GB.
+  - A project with a width of 150 or an opacity that is no number was written, and then could not be read. It is refused before anything is written.
+  - The window set the coordinate system of the map past the mark of "a vector layer set it", so a raster could replace what the user chose. The system is now private to the
+    map, with `crs()` and `set_crs()`, and `set_crs` takes the mark away, also when the user chooses the system the map has.
+  - Sorting tens of millions of shapes by their place copied all their boxes twice. Now only their numbers are sorted.
+- **For now, until the next step: the window leaves a vector layer of a project out with a message, and saving that project then loses the layer** (the fifth finding of the
+  review). The Python package refuses such a project by name. The window step replaces both.
+- **The window step has a list** of 165 places that tell kinds of layers apart, of which the compiler flags only three, made by three agents that read every file of the
+  window. The ones that decide whether anything shows: a vector file is opened as a raster (`receive` in `app/mod.rs`), `everything()` has no extent and so there is no view,
+  no division of tiles without a raster (`show_map` in `canvas.rs`), drawn tiles are dropped without a version (`tiles.take`), zooming with only vector layers sets the scale
+  to infinity (`follow_input`), an extent of one point has no size (`View::of`, `Division::seen`), what lies beyond the extent by half a line's width is cut off, a raster
+  that comes while a vector layer's system is still that of the map is placed in the wrong one, tiles are enlarged without smoothing, and a file written by a tool could
+  replace the file of a vector layer (`order_for`, `save_edits_as`). Clicks on features, and the look in the panel "Style", are part 3.
 - **Next:** the window: opening vector files (GeoJSON, Shapefile, DXF) from the menu, by dropping and from the Finder, drawing them on the threads that draw (a source that
   is either a raster or placed features), the list of layers, "Zoom to", the change of the map's coordinate system, projects, a missing file, and saved pictures. Then `view`
   and `picture` of a vector file, and Python.

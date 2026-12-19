@@ -319,10 +319,10 @@ fn a_map_without_a_coordinate_system_takes_the_one_that_its_file_gets() {
     let (_folder, path) =
         file(|path| test_files::write_half_hidden(path, test_files::Hiding::Mask));
     let mut window = open_to_edit(&path);
-    assert_eq!(app(&mut window).map.crs, None);
+    assert_eq!(app(&mut window).map.crs(), None);
     write_in(&mut window, "Correct it:", "32631");
     press(&mut window, "Change what it says");
-    let crs = app(&mut window).map.crs.clone();
+    let crs = app(&mut window).map.crs().cloned();
     assert_eq!(crs.unwrap().epsg, Some(32631));
     assert_eq!(layer_problem(&mut window, 0), None);
 }

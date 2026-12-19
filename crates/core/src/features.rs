@@ -35,7 +35,7 @@ const FORMATS: [(&str, &str, &[&str]); 4] = [
 const MOST_BYTES: u64 = 1024 * 1024 * 1024;
 
 /// How much memory the features of a file may take.
-const MOST_MEMORY: usize = 1024 * 1024 * 1024;
+pub(crate) const MOST_MEMORY: usize = 1024 * 1024 * 1024;
 
 /// A table with more is a mistake, or meant to do harm.
 const MOST_COLUMNS: usize = 4096;
@@ -125,6 +125,8 @@ pub struct Features {
     pub(crate) ends: Vec<u32>,
     /// In the order of the columns.
     entries: Vec<Entries>,
+    /// What all of it takes, in bytes, as it was counted while reading.
+    memory: usize,
 }
 
 #[derive(Debug)]
@@ -155,6 +157,11 @@ impl Features {
 
     pub fn info(&self) -> &VectorInfo {
         &self.info
+    }
+
+    /// What the features take in memory, in bytes.
+    pub(crate) fn memory(&self) -> usize {
+        self.memory
     }
 
     /// The parts of a feature, which is counted from 0.
@@ -299,6 +306,7 @@ fn open(path: &Path, on_progress: OnProgress) -> Result<Features> {
             rings: Vec::new(),
             shapes: Vec::new(),
             ends: Vec::new(),
+            memory: 0,
         },
     };
     let expected = layer.try_feature_count().unwrap_or(0) as usize;
@@ -346,6 +354,7 @@ impl Features {
                 shapes: Vec::new(),
                 ends: Vec::new(),
                 entries: Vec::new(),
+                memory: 0,
             },
             shared: Vec::new(),
             memory: 0,
@@ -357,6 +366,10 @@ impl Features {
                 for ring in rings {
                     let found = &mut reading.found;
                     found.corners.extend(ring);
+                    // As the reader of files closes outlines.
+                    if *kind == ShapeKind::Polygon && ring.first() != ring.last() {
+                        found.corners.push(ring[0]);
+                    }
                     found.rings.push(found.corners.len() as u32);
                 }
                 reading.end_shape(*kind).unwrap();
@@ -464,7 +477,7 @@ impl Reading {
             OGRwkbGeometryType::wkbPolygon | OGRwkbGeometryType::wkbTriangle => ShapeKind::Polygon,
             OGRwkbGeometryType::wkbMultiPoint => {
                 for part in 0..geometry.geometry_count() {
-                    self.add_ring(&geometry.get_geometry(part))?;
+                    self.add_ring(&geometry.get_geometry(part), false)?;
                 }
                 return self.end_shape(ShapeKind::Points);
             }
@@ -480,7 +493,7 @@ impl Reading {
             ShapeKind::Polygon => {
                 for part in 0..geometry.geometry_count() {
                     let is_outline = part == 0;
-                    let is_added = self.add_ring(&geometry.get_geometry(part))?;
+                    let is_added = self.add_ring(&geometry.get_geometry(part), true)?;
                     // The holes of nothing are not a shape.
                     if is_outline && !is_added {
                         return Ok(());
@@ -488,7 +501,7 @@ impl Reading {
                 }
             }
             _ => {
-                self.add_ring(geometry)?;
+                self.add_ring(geometry, false)?;
             }
         }
         self.end_shape(kind)
@@ -505,9 +518,12 @@ impl Reading {
         Ok(())
     }
 
-    /// Adds a run of corners, unless it is empty or has some that are not numbers. Says whether it did.
-    fn add_ring(&mut self, geometry: &Geometry) -> Result<bool> {
-        let count = geometry.point_count();
+    /// Adds a run of corners, unless it is empty or has some that are not numbers. Says whether it did. An outline that does
+    /// not end where it begins, which GDAL lets pass with a warning, gets its first corner again when `closes`: what fills
+    /// it counts on that.
+    fn add_ring(&mut self, geometry: &Geometry, closes: bool) -> Result<bool> {
+        // With the corner that may be added.
+        let count = geometry.point_count() + usize::from(closes);
         let has_heights = geometry_type_has_z(geometry.geometry_type());
         let found = &mut self.found;
         let widens = has_heights && found.heights.is_empty();
@@ -522,6 +538,12 @@ impl Reading {
         self.use_memory(bytes)?;
         let mut points = Vec::with_capacity(count);
         geometry.get_points(&mut points);
+        if closes
+            && let (Some(&first), Some(&last)) = (points.first(), points.last())
+            && (first.0, first.1) != (last.0, last.1)
+        {
+            points.push(first);
+        }
         let is_whole = (points.iter()).all(|point| point.0.is_finite() && point.1.is_finite());
         if points.is_empty() || !is_whole {
             return Ok(false);
@@ -543,6 +565,7 @@ impl Reading {
 
     fn finish(self) -> Features {
         let mut found = self.found;
+        found.memory = self.memory;
         let heights = found.heights.iter().copied().filter(|it| it.is_finite());
         let info = &mut found.info;
         info.heights = heights.fold(None, |all: Option<(f64, f64)>, height| {

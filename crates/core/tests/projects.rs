@@ -640,6 +640,29 @@ fn a_project_keeps_its_vector_layers_and_only_then_older_programs_refuse_it() {
         let numbers = refused(&|layer| layer["vector"][name] = value.into());
         assert!(numbers.contains("damaged"), "{name}: {numbers}");
     }
+    // What could not be opened again is not written either, and the project that was there stays.
+    fs::write(&file, &text).unwrap();
+    for change in [
+        (|style: &mut VectorStyle, _: &mut f32| style.width = 150.0)
+            as fn(&mut VectorStyle, &mut f32),
+        |style, _| style.size = f32::NAN,
+        |style, _| style.fill = -0.5,
+        |_, opacity| *opacity = f32::INFINITY,
+    ] {
+        let mut project = project.clone();
+        let layer = &mut project.layers[0];
+        let LayerContent::Vector { style, .. } = &mut layer.content else {
+            panic!()
+        };
+        change(style, &mut layer.opacity);
+        let error = project.save(&file, true).unwrap_err().to_string();
+        assert!(
+            error.contains("layer 1 has an opacity, a width or a size that makes no sense"),
+            "{error}"
+        );
+        assert_eq!(fs::read_to_string(&file).unwrap(), text);
+    }
+
     let both = refused(&|layer| layer["style"] = serde_json::json!({}));
     assert!(
         both.contains("damaged") || both.contains("neither"),
@@ -692,6 +715,16 @@ fn a_project_draws_its_vector_layers_among_the_others_in_the_system_of_the_map()
         pixel(&picture, picture.width / 2, picture.height / 2),
         field
     );
+
+    // Shown twice, the file is read and placed once, and both layers are drawn.
+    let twice = {
+        let mut project = alone.clone();
+        let mut again = project.layers[0].clone();
+        again.opacity = 0.5;
+        project.layers.push(again);
+        draw(&project)
+    };
+    assert_eq!(twice.rgba, picture.rgba);
 
     // Stopped while a file is read, it ends.
     let stopped = alone.draw(100, &Web::new(None), &[], &mut |_| ControlFlow::Break(()));

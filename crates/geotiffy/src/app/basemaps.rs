@@ -581,7 +581,7 @@ pub fn show_row(
 impl App {
     /// The coordinate system that the map is shown in: its own, or that of web maps while it holds only basemaps.
     pub(super) fn shown_crs(&self) -> Option<&Crs> {
-        match &self.map.crs {
+        match self.map.crs() {
             Some(crs) => Some(crs),
             None if is_bare(&self.map) => mercator(),
             None => None,

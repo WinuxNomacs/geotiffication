@@ -1,5 +1,6 @@
 //! Projects: the layers of a map with their order and styles, its coordinate system and its view, as one file.
 
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::ops::ControlFlow;
@@ -11,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::basemap::{Basemap, Service, Tiles};
 use crate::crs::Crs;
 use crate::error::{Error, Result, printable};
-use crate::features::Features;
+use crate::features::{Features, MOST_MEMORY};
 use crate::job::OnProgress;
 use crate::map_picture::{Drawn, draw_map};
 use crate::new_file::NewFile;
@@ -208,7 +209,7 @@ impl Project {
         enum Shown {
             Raster(Style, f32, Box<PlacedRaster>),
             Basemap(Basemap, f32),
-            Vector(VectorStyle, f32, Box<PlacedFeatures>),
+            Vector(VectorStyle, f32, Arc<PlacedFeatures>),
         }
         let mut notes = Vec::new();
         let layers = self.layers.iter().rev();
@@ -220,6 +221,10 @@ impl Project {
         };
         let mut rasters = Vec::new();
         let mut vectors = Vec::new();
+        // Each file is read once, however many layers show it, and all of them together may hold as much as one alone:
+        // a project is a small file that only has to name large ones.
+        let mut read: HashMap<&Path, Arc<Features>> = HashMap::new();
+        let mut memory = 0;
         for layer in &layers {
             match &layer.content {
                 LayerContent::File { file, style } => {
@@ -235,8 +240,23 @@ impl Project {
                         ControlFlow::Continue(()) => ControlFlow::Continue(()),
                         ControlFlow::Break(()) => ControlFlow::Break(()),
                     };
-                    let features = Features::open(file, &mut stop)?;
-                    vectors.push((Arc::new(features), assumed.as_ref()));
+                    let features = match read.get(file.as_path()) {
+                        Some(features) => features.clone(),
+                        None => {
+                            let features = Arc::new(Features::open(file, &mut stop)?);
+                            memory += features.memory();
+                            if memory > MOST_MEMORY {
+                                return Err(Error::new(format!(
+                                    "the layers of points, lines and polygons hold too much together: more than {} MB \
+                                     of memory",
+                                    MOST_MEMORY / (1024 * 1024)
+                                )));
+                            }
+                            read.insert(file, features.clone());
+                            features
+                        }
+                    };
+                    vectors.push((features, assumed.as_ref()));
                 }
                 LayerContent::Basemap(_) => {}
             }
@@ -249,6 +269,8 @@ impl Project {
             .or_else(|| vectors.iter().find_map(of_vector));
         let mut rasters = rasters.into_iter();
         let mut vectors = vectors.into_iter();
+        // Placed once too, when layers show the same file in the same way.
+        let mut placed_before: Vec<(Arc<Features>, Option<&Crs>, Arc<PlacedFeatures>)> = Vec::new();
         let mut shown = Vec::new();
         for layer in layers {
             match &layer.content {
@@ -260,8 +282,20 @@ impl Project {
                 }
                 LayerContent::Vector { file, style, .. } => {
                     let (features, assumed) = vectors.next().expect("each has been opened above");
-                    let placed = PlacedFeatures::new(features, assumed, crs.as_ref())
-                        .map_err(|error| cannot(file, error))?;
+                    let before = placed_before.iter().find(|(other, other_assumed, _)| {
+                        Arc::ptr_eq(other, &features) && *other_assumed == assumed
+                    });
+                    let placed = match before {
+                        Some((.., placed)) => placed.clone(),
+                        None => {
+                            let placed =
+                                PlacedFeatures::new(features.clone(), assumed, crs.as_ref())
+                                    .map_err(|error| cannot(file, error))?;
+                            let placed = Arc::new(placed);
+                            placed_before.push((features, assumed, placed.clone()));
+                            placed
+                        }
+                    };
                     if placed.missing() > 0 {
                         notes.push(format!(
                             "{} features of {} are left out: the coordinate system of the map cannot show them",
@@ -269,7 +303,7 @@ impl Project {
                             file.display()
                         ));
                     }
-                    shown.push(Shown::Vector(*style, layer.opacity, placed.into()));
+                    shown.push(Shown::Vector(*style, layer.opacity, placed));
                 }
                 LayerContent::Basemap(kept) => {
                     let known = own.iter().find(|known| known.is_same(kept));
@@ -321,6 +355,19 @@ impl Project {
             && !([view.west, view.south, view.east, view.north].iter()).all(|it| it.is_finite())
         {
             return Err(Error::new("its view has no end"));
+        }
+        let is_impossible = |layer: &ProjectLayer| {
+            let is_look_possible = match &layer.content {
+                LayerContent::Vector { style, .. } => is_possible(style),
+                _ => true,
+            };
+            !((0.0..=1.0).contains(&layer.opacity) && is_look_possible)
+        };
+        if let Some(place) = self.layers.iter().position(is_impossible) {
+            return Err(Error::new(format!(
+                "layer {} has an opacity, a width or a size that makes no sense",
+                place + 1
+            )));
         }
         let is_too_long = |layer: &ProjectLayer| layer.name.chars().count() > LONGEST_NAME;
         if let Some(place) = self.layers.iter().position(is_too_long) {
@@ -636,24 +683,21 @@ fn parse(text: &[u8], folder: &Path) -> Result<Project> {
             }
             let content = match (entry.file, entry.style, entry.basemap, entry.vector) {
                 (Some(file), None, None, Some(vector)) => {
-                    let [width, size, fill] = [vector.line_width, vector.point_size, vector.fill];
                     let colour = colour(&vector.colour)
                         .ok_or_else(|| wrong("has a colour that is not written as #rrggbb"))?;
-                    let is_possible = (0.0..=WIDEST).contains(&width)
-                        && (0.0..=WIDEST).contains(&size)
-                        && (0.0..=1.0).contains(&fill);
-                    if !is_possible {
+                    let style = VectorStyle {
+                        colour,
+                        width: vector.line_width,
+                        size: vector.point_size,
+                        fill: vector.fill,
+                    };
+                    if !is_possible(&style) {
                         return Err(nonsense());
                     }
                     LayerContent::Vector {
                         file: resolve(&file, folder)
                             .ok_or_else(|| wrong("names its file in a way that is not allowed"))?,
-                        style: VectorStyle {
-                            colour,
-                            width,
-                            size,
-                            fill,
-                        },
+                        style,
                         assumed: vector.crs.map(System::crs).transpose()?,
                     }
                 }
@@ -688,6 +732,13 @@ fn parse(text: &[u8], folder: &Path) -> Result<Project> {
         view,
         layers: layers.collect::<Result<_>>()?,
     })
+}
+
+/// Whether a look can be written to a project and read again. Numbers that are none do not pass.
+fn is_possible(style: &VectorStyle) -> bool {
+    (0.0..=WIDEST).contains(&style.width)
+        && (0.0..=WIDEST).contains(&style.size)
+        && (0.0..=1.0).contains(&style.fill)
 }
 
 /// A colour written as `#rrggbb`.

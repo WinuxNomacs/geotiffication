@@ -138,8 +138,8 @@ impl Panel<'_> {
     fn row(&mut self, ui: &mut Ui, place: usize, id: LayerId) {
         let is_last = place + 1 == self.map.layers().len();
         let crs = match basemaps::is_bare(self.map) {
-            true => self.map.crs.as_ref().or(basemaps::mercator()).cloned(),
-            false => self.map.crs.clone(),
+            true => self.map.crs().or(basemaps::mercator()).cloned(),
+            false => self.map.crs().cloned(),
         };
         let others = self.map.layers().iter().filter(|layer| layer.id() != id);
         let others = others.filter(|layer| matches!(layer.data, LayerData::Raster(_)));
@@ -477,7 +477,7 @@ impl CrsChoice {
                         Some(code) => format!("{} (EPSG:{code})", crs.name),
                         None => crs.name.clone(),
                     };
-                    if ui.radio(map.crs.as_ref() == Some(crs), text).clicked() {
+                    if ui.radio(map.crs() == Some(crs), text).clicked() {
                         chosen = Some(crs.clone());
                     }
                 }

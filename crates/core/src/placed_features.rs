@@ -345,16 +345,21 @@ fn runs(corners: &[(f64, f64)]) -> Vec<Area> {
 }
 
 /// Sorts boxes so that those that lie near each other come together: in strips from west to east, each from south to north.
+/// Only their numbers are moved while sorting, since there can be tens of millions.
 fn sorted_by_place(boxes: Vec<Area>, order: Vec<u32>) -> (Vec<Area>, Vec<u32>) {
-    let mut both: Vec<_> = boxes.into_iter().zip(order).collect();
-    let centre = |it: &(Area, u32)| it.0.centre();
-    both.sort_unstable_by(|one, other| centre(one).0.total_cmp(&centre(other).0));
-    let nodes = both.len().div_ceil(NODE);
+    let mut places: Vec<u32> = (0..boxes.len() as u32).collect();
+    let centre = |place: &u32| boxes[*place as usize].centre();
+    places.sort_unstable_by(|one, other| centre(one).0.total_cmp(&centre(other).0));
+    let nodes = places.len().div_ceil(NODE);
     let strip = (nodes as f64).sqrt().ceil().max(1.0) as usize * NODE;
-    for strip in both.chunks_mut(strip) {
+    for strip in places.chunks_mut(strip) {
         strip.sort_unstable_by(|one, other| centre(one).1.total_cmp(&centre(other).1));
     }
-    both.into_iter().unzip()
+    let sorted = places.iter().map(|&place| boxes[place as usize]).collect();
+    for place in &mut places {
+        *place = order[*place as usize];
+    }
+    (sorted, places)
 }
 
 /// Part of a map that is drawn.
@@ -640,6 +645,36 @@ mod tests {
         assert_eq!((alpha(10, 10), alpha(90, 10)), (0, 0));
         // The side passes through the middle of this pixel.
         assert!(alpha(50, 49).abs_diff(128) <= 2, "{}", alpha(50, 49));
+    }
+
+    /// An outline left open would be filled to the right edge of every tile that its box reaches.
+    #[test]
+    fn an_outline_given_open_is_filled_as_a_closed_one() {
+        let triangle = vec![(10.0, 10.0), (20.0, 10.0), (20.0, 20.0)];
+        let wide = vec![(ShapeKind::Line, vec![vec![(0.0, 50.0), (100.0, 50.0)]])];
+        let features = placed(&[vec![(ShapeKind::Polygon, vec![triangle])], wide]);
+        let fill_only = VectorStyle {
+            width: 0.0,
+            ..style()
+        };
+        let picture = features
+            .draw(&fill_only, area(0.0, 0.0, 100.0, 100.0), 100, 100)
+            .unwrap();
+        let alpha = |column: usize, row: usize| picture.rgba[(row * 100 + column) * 4 + 3];
+        assert_eq!((alpha(17, 87), alpha(13, 83), alpha(60, 85)), (255, 0, 0));
+    }
+
+    #[test]
+    fn features_of_a_file_without_a_system_are_placed_by_the_assumed_one() {
+        let points = [vec![(ShapeKind::Points, vec![vec![(3.0, 45.0)]])]];
+        let (degrees, mercator) = (Crs::from_epsg(4326).unwrap(), Crs::from_epsg(3857).unwrap());
+        let place = |assumed: Option<&Crs>| {
+            let features = Arc::new(Features::from_shapes(None, &points));
+            let placed = PlacedFeatures::new(features, assumed, Some(&mercator)).unwrap();
+            placed.extent().unwrap().west
+        };
+        assert_eq!(place(None), 3.0);
+        assert!((place(Some(&degrees)) - 333_958.47).abs() < 1.0);
     }
 
     #[test]
