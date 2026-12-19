@@ -70,6 +70,37 @@ class Basemap:
             object.__setattr__(self, name, value)
 
 
+@dataclass(frozen=True)
+class VectorStyle:
+    """How the points, lines and polygons of a layer look. Sizes are in pixels of the picture.
+
+    geotiffy.Layer("fields.geojson", style=geotiffy.VectorStyle("#0082c8", line_width=3, fill=0))
+    """
+
+    colour: str = "#e6194b"
+    """As "#rrggbb"."""
+    line_width: float = 1.5
+    """Of lines and outlines, from 0 to 100."""
+    point_size: float = 6.0
+    """Across a point, from 0 to 100."""
+    fill: float = 0.25
+    """How much of what lies below a polygon hides, from 0 to 1."""
+
+    def __post_init__(self) -> None:
+        colour = self.colour
+        digits = colour[1:] if isinstance(colour, str) else ""
+        if len(digits) != 6 or colour[0] != "#" or any(digit not in "0123456789abcdefABCDEF" for digit in digits):
+            raise ValueError(f"a colour is written as #rrggbb, and not {colour!r}")
+        for name, most in [("line_width", 100.0), ("point_size", 100.0), ("fill", 1.0)]:
+            number = float(getattr(self, name))
+            if not 0 <= number <= most:
+                raise ValueError(f"{name} goes from 0 to {most:g}, and is not {number}")
+            object.__setattr__(self, name, number)
+
+    def _given(self) -> tuple[str, float, float, float]:
+        return self.colour, self.line_width, self.point_size, self.fill
+
+
 def basemaps() -> list[Basemap]:
     """The services that Geotiffy knows, with their credits and terms."""
     return [Basemap._of(about) for about in _engine.basemaps()]

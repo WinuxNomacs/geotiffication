@@ -277,9 +277,18 @@ On the branch `vector-map`, in the worktree `../geotiffy-vector` on the Mac. Not
   - The lines that "Contours" writes become a layer.
 - **Still open of the window: nobody has seen it.** On 2026-12-19 the screen of the Mac was locked, so every capture of `check-window` was blank, of the program from
   `main` as well. To do with the screen on: `check-macos.sh` with a GeoJSON alone and with a project of a raster and a vector layer, then the next point.
-- **The Python package still refuses a project with a vector layer** by name.
-- **Next:** `picture` of a vector file, `docs/command-line.md` (`view`, `picture`, vector layers in projects), Python (`open_vector`, vector layers of projects), README and
-  CHANGELOG.
+- **Built and tested (2026-12-19): `picture`, `view` and Python.** `geotiffy picture areas.geojson map.png` draws a vector file through the drawing of a project
+  (`crates/geotiffy/src/picture.rs`), and `view` opens one. In Python, `geotiffy.open_vector` says what a file holds and draws it (`crates/python/geotiffy/_vector.py`),
+  `geotiffy.Layer` takes a vector file with a `geotiffy.VectorStyle` and, for a file that names no coordinate system, a `crs`, and projects are read and written with
+  them. Tests in `crates/python/tests/test_vectors.py` and `crates/geotiffy/tests/command_line.rs`, each seen to fail once. The guides, README and CHANGELOG say so.
+  - A look that makes no sense is now refused when a picture is drawn too, not only when a project is written or read (`VectorStyle::is_possible`).
+  - Seen on the way, and left: where a layer above draws nothing, a see-through pixel of the picture gets black as its hidden colour instead of white. Nothing shows.
+- **A second review (2026-12-19, 8 agents) of the window step confirmed faults that are being repaired next,** listed in the file
+  `review2.json` of the session only, so here in short: a reload that gives a file a coordinate system leaves the map without one; a failed reload can leave a layer
+  "being placed" for ever; a change of the map's system drops a running reload; tiles of the old layout are taken in after the first raster changes it, and a raster
+  that is placed late or has no system never takes the layout over; contours written as DXF lie wrong when the map has another system than the lines; a project without
+  a system counts as changed right after opening; "Find the file" with a file of the wrong kind forgets the old name; the limit of zooming of a map of vector layers; an
+  extent of almost no size; widths of lines that change with the zoom and the screen; weak assertions and four missing tests; "No layers yet." in panels for rasters.
 - **To look at in the real window:** tiles are drawn for a level of zoom and stretched in between, so a line of 1.5 pixels is between 0.75 and 1.5 wide on the screen. If that
   shows, vector layers get levels in smaller steps.
 

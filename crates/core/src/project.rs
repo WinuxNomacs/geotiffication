@@ -35,9 +35,6 @@ const VERSION: u32 = 3;
 const VERSION_WITHOUT_VECTORS: u32 = 2;
 const VERSION_WITHOUT_BASEMAPS: u32 = 1;
 
-/// The widest line and the largest point, in pixels.
-const WIDEST: f32 = 100.0;
-
 /// Far more than the largest project that can be made: a thousand layers with large styles.
 const MOST_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -234,7 +231,17 @@ impl Project {
                     });
                     rasters.push(raster.map_err(|error| cannot(file, error))?);
                 }
-                LayerContent::Vector { file, assumed, .. } => {
+                LayerContent::Vector {
+                    file,
+                    assumed,
+                    style,
+                } => {
+                    if !style.is_possible() {
+                        return Err(Error::new(format!(
+                            "cannot draw {}: its lines, points or fill have a size that makes no sense",
+                            file.display()
+                        )));
+                    }
                     // Only whether to stop is passed on: the progress is that of the tiles.
                     let mut stop = |_| match on_progress(0.0) {
                         ControlFlow::Continue(()) => ControlFlow::Continue(()),
@@ -358,7 +365,7 @@ impl Project {
         }
         let is_impossible = |layer: &ProjectLayer| {
             let is_look_possible = match &layer.content {
-                LayerContent::Vector { style, .. } => is_possible(style),
+                LayerContent::Vector { style, .. } => style.is_possible(),
                 _ => true,
             };
             !((0.0..=1.0).contains(&layer.opacity) && is_look_possible)
@@ -403,9 +410,8 @@ impl Project {
                     assumed,
                 } => {
                     entry.file = Some(name(file)?);
-                    let [red, green, blue] = style.colour;
                     entry.vector = Some(VectorEntry {
-                        colour: format!("#{red:02x}{green:02x}{blue:02x}"),
+                        colour: style.colour_text(),
                         line_width: style.width,
                         point_size: style.size,
                         fill: style.fill,
@@ -683,7 +689,7 @@ fn parse(text: &[u8], folder: &Path) -> Result<Project> {
             }
             let content = match (entry.file, entry.style, entry.basemap, entry.vector) {
                 (Some(file), None, None, Some(vector)) => {
-                    let colour = colour(&vector.colour)
+                    let colour = VectorStyle::colour_from(&vector.colour)
                         .ok_or_else(|| wrong("has a colour that is not written as #rrggbb"))?;
                     let style = VectorStyle {
                         colour,
@@ -691,7 +697,7 @@ fn parse(text: &[u8], folder: &Path) -> Result<Project> {
                         size: vector.point_size,
                         fill: vector.fill,
                     };
-                    if !is_possible(&style) {
+                    if !style.is_possible() {
                         return Err(nonsense());
                     }
                     LayerContent::Vector {
@@ -732,23 +738,6 @@ fn parse(text: &[u8], folder: &Path) -> Result<Project> {
         view,
         layers: layers.collect::<Result<_>>()?,
     })
-}
-
-/// Whether a look can be written to a project and read again. Numbers that are none do not pass.
-fn is_possible(style: &VectorStyle) -> bool {
-    (0.0..=WIDEST).contains(&style.width)
-        && (0.0..=WIDEST).contains(&style.size)
-        && (0.0..=1.0).contains(&style.fill)
-}
-
-/// A colour written as `#rrggbb`.
-fn colour(text: &str) -> Option<[u8; 3]> {
-    let digits = text.strip_prefix('#')?;
-    if digits.len() != 6 || !digits.bytes().all(|digit| digit.is_ascii_hexdigit()) {
-        return None;
-    }
-    let part = |index: usize| u8::from_str_radix(&digits[index * 2..index * 2 + 2], 16).ok();
-    Some([part(0)?, part(1)?, part(2)?])
 }
 
 /// The name of a file, from the folder of the project.

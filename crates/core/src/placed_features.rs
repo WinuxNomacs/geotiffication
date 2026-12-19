@@ -41,6 +41,33 @@ impl VectorStyle {
             fill: 0.25,
         }
     }
+
+    /// The widest line and the largest point, in pixels.
+    pub const WIDEST: f32 = 100.0;
+
+    /// Whether it can be drawn, and kept in a project: sizes from 0 to [`Self::WIDEST`] and a fill from 0 to 1. Numbers
+    /// that are none do not pass.
+    pub fn is_possible(&self) -> bool {
+        (0.0..=Self::WIDEST).contains(&self.width)
+            && (0.0..=Self::WIDEST).contains(&self.size)
+            && (0.0..=1.0).contains(&self.fill)
+    }
+
+    /// A colour written as `#rrggbb`.
+    pub fn colour_from(text: &str) -> Option<[u8; 3]> {
+        let digits = text.strip_prefix('#')?;
+        if digits.len() != 6 || !digits.bytes().all(|digit| digit.is_ascii_hexdigit()) {
+            return None;
+        }
+        let part = |index: usize| u8::from_str_radix(&digits[index * 2..index * 2 + 2], 16).ok();
+        Some([part(0)?, part(1)?, part(2)?])
+    }
+
+    /// Its colour as `#rrggbb`.
+    pub fn colour_text(&self) -> String {
+        let [red, green, blue] = self.colour;
+        format!("#{red:02x}{green:02x}{blue:02x}")
+    }
 }
 
 /// Of each box, as many below it.

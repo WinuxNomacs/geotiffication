@@ -21,7 +21,7 @@ from ._basics import Bounds, InexactConversion, Window
 from ._crs import Crs
 from ._editing import Edited, Editing, LossySave, UnsavedEdits, Where
 from ._engine import Error, engine_version, licences
-from ._looks import Basemap, IncompletePicture, RoughPicture, basemaps
+from ._looks import Basemap, IncompletePicture, RoughPicture, VectorStyle, basemaps
 from ._options import Changes, Place
 from ._projects import Layer, Project, open_project
 from ._raster import Band, Pixel, Raster, open
@@ -40,6 +40,7 @@ from ._results import (
     Zone,
 )
 from ._tools import calculate, merge, stack
+from ._vector import Column, Vector, open_vector
 from ._writing import NewRaster, create, write
 
 __all__ = [
@@ -49,6 +50,7 @@ __all__ = [
     "Bounds",
     "Changes",
     "Check",
+    "Column",
     "Comparison",
     "Contours",
     "Crs",
@@ -72,6 +74,8 @@ __all__ = [
     "Stats",
     "UnsavedEdits",
     "ValueCounts",
+    "Vector",
+    "VectorStyle",
     "Volume",
     "Where",
     "Window",
@@ -84,6 +88,7 @@ __all__ = [
     "merge",
     "open",
     "open_project",
+    "open_vector",
     "stack",
     "write",
 ]
