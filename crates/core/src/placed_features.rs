@@ -130,9 +130,11 @@ fn overlaps(one: &Area, other: &Area) -> bool {
 const CONVERTED_AT_ONCE: usize = 65_536;
 
 impl PlacedFeatures {
-    /// Places features on a map. Without a coordinate system on either side, they lie at the coordinates of their file.
-    pub fn new(features: Arc<Features>, map: Option<&Crs>) -> Result<Self> {
-        let conversion = match (&features.info().crs, map) {
+    /// Places features on a map. Those of a file that names no coordinate system are taken to be in the `assumed` one. Without
+    /// a system on either side, they lie at the coordinates of their file.
+    pub fn new(features: Arc<Features>, assumed: Option<&Crs>, map: Option<&Crs>) -> Result<Self> {
+        let own = features.info().crs.as_ref().or(assumed);
+        let conversion = match (own, map) {
             (Some(own), Some(map)) => Conversion::between(own, map)?,
             _ => None,
         };
@@ -506,7 +508,7 @@ mod tests {
     use super::*;
 
     fn placed(features: &[crate::features::Shapes]) -> PlacedFeatures {
-        PlacedFeatures::new(Arc::new(Features::from_shapes(None, features)), None).unwrap()
+        PlacedFeatures::new(Arc::new(Features::from_shapes(None, features)), None, None).unwrap()
     }
 
     fn style() -> VectorStyle {
@@ -669,7 +671,7 @@ mod tests {
             ],
         );
         let map = Crs::from_epsg(3857).unwrap();
-        let placed = PlacedFeatures::new(Arc::new(features), Some(&map)).unwrap();
+        let placed = PlacedFeatures::new(Arc::new(features), None, Some(&map)).unwrap();
         assert_eq!(placed.missing(), 1);
         let extent = placed.extent().unwrap();
         assert!(

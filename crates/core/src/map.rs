@@ -2,14 +2,20 @@ use std::path::PathBuf;
 
 use crate::basemap::Service;
 use crate::crs::Crs;
+use crate::features::VectorInfo;
+use crate::placed_features::VectorStyle;
 use crate::raster::RasterInfo;
 use crate::style::Style;
 
 /// Layers drawn over each other, in one coordinate system.
 #[derive(Debug, Clone, Default)]
 pub struct Map {
-    /// The first layer that has one sets it. `None` until then: every layer lies at its own coordinates.
+    /// The first layer that has one sets it. `None` until then: every layer lies at its own coordinates. What a vector
+    /// layer set, the first raster that has one replaces, unless [`Map::keep_crs`] was called: files of points, lines and
+    /// polygons are nearly always in degrees, which is seldom what a map is wanted in.
     pub crs: Option<Crs>,
+    /// What a vector layer set.
+    from_vector: Option<Crs>,
     /// From the top down.
     layers: Vec<Layer>,
     last_id: u64,
@@ -38,6 +44,23 @@ pub enum LayerData {
     Missing(Box<MissingLayer>),
     /// Tiles of a web service, drawn in the coordinate system of the map. It does not set that system.
     Basemap(Box<BasemapLayer>),
+    /// Points, lines and polygons of a file.
+    Vector(Box<VectorLayer>),
+}
+
+#[derive(Debug, Clone)]
+pub struct VectorLayer {
+    pub info: VectorInfo,
+    pub style: VectorStyle,
+    /// The coordinate system its numbers are taken to be in, when the file names none. `None` for that of the map.
+    pub assumed: Option<Crs>,
+}
+
+impl VectorLayer {
+    /// The coordinate system of its numbers: what the file says, or else what was assumed.
+    pub fn crs(&self) -> Option<&Crs> {
+        self.info.crs.as_ref().or(self.assumed.as_ref())
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -69,6 +92,7 @@ impl LayerData {
     pub fn crs(&self) -> Option<&Crs> {
         match self {
             LayerData::Raster(raster) => raster.info.crs.as_ref(),
+            LayerData::Vector(vector) => vector.crs(),
             LayerData::Missing(_) | LayerData::Basemap(_) => None,
         }
     }
@@ -90,8 +114,13 @@ impl Map {
 
     /// Adds a layer on top of the others.
     pub fn add(&mut self, name: impl Into<String>, data: LayerData) -> LayerId {
-        if self.crs.is_none() {
-            self.crs = data.crs().cloned();
+        let is_vector = matches!(data, LayerData::Vector(_));
+        let is_replaced = self.crs.is_some() && self.crs == self.from_vector && !is_vector;
+        if let Some(crs) = data.crs()
+            && (self.crs.is_none() || is_replaced)
+        {
+            self.crs = Some(crs.clone());
+            self.from_vector = is_vector.then(|| crs.clone());
         }
         self.last_id += 1;
         let id = LayerId(self.last_id);
@@ -106,13 +135,24 @@ impl Map {
         id
     }
 
-    /// A map that is empty, or shows only basemaps, starts over: its next raster sets the coordinate system.
+    /// A map that is empty, or shows only basemaps, starts over: its next layer sets the coordinate system.
     pub fn remove(&mut self, id: LayerId) {
         self.layers.retain(|layer| layer.id != id);
         let is_bare = (self.layers.iter()).all(|layer| matches!(layer.data, LayerData::Basemap(_)));
         if is_bare {
             self.crs = None;
+            self.from_vector = None;
         }
+    }
+
+    /// Keeps the coordinate system as it is when a raster comes, as after the user chose it.
+    pub fn keep_crs(&mut self) {
+        self.from_vector = None;
+    }
+
+    /// Whether the first raster with a coordinate system will replace that of the map, which a vector layer set.
+    pub fn will_follow_a_raster(&self) -> bool {
+        self.crs.is_some() && self.crs == self.from_vector
     }
 
     /// Moves a layer to a place counted from the top, as it will be when the layer is there.
@@ -182,6 +222,53 @@ mod tests {
         map.remove(photo);
         assert_eq!(map.crs, None, "only basemaps are left");
         assert_eq!(names(&map), "streets againstreets");
+    }
+
+    fn vector(epsg: Option<u32>) -> LayerData {
+        let features = crate::features::Features::from_shapes(
+            epsg.map(|code| Crs::from_epsg(code).unwrap()),
+            &[],
+        );
+        LayerData::Vector(Box::new(VectorLayer {
+            info: features.info().clone(),
+            style: VectorStyle::nth(0),
+            assumed: None,
+        }))
+    }
+
+    #[test]
+    fn what_a_vector_layer_set_the_first_raster_replaces_unless_it_is_kept() {
+        let epsg = |map: &Map| map.crs.as_ref().and_then(|crs| crs.epsg);
+        let mut map = Map::default();
+        let roads = map.add("roads", vector(Some(4326)));
+        assert_eq!(epsg(&map), Some(4326));
+        map.add("more roads", vector(Some(3857)));
+        map.add("scan", data(None));
+        assert_eq!(
+            epsg(&map),
+            Some(4326),
+            "neither has anything to replace it with"
+        );
+        assert!(map.will_follow_a_raster());
+        map.add("photo", data(Some(32631)));
+        assert_eq!(epsg(&map), Some(32631));
+        map.add("heights", data(Some(32632)));
+        assert_eq!(epsg(&map), Some(32631), "a raster set it");
+
+        let mut map = Map::default();
+        map.add("roads", vector(Some(4326)));
+        map.keep_crs();
+        map.add("photo", data(Some(32631)));
+        assert_eq!(epsg(&map), Some(4326), "the user chose it");
+
+        // One that names no system leaves the map as it is, and lies at its own numbers.
+        let mut map = Map::default();
+        map.add("points", vector(None));
+        assert_eq!(epsg(&map), None);
+        map.add("photo", data(Some(32631)));
+        map.add("roads", vector(Some(4326)));
+        assert_eq!(epsg(&map), Some(32631));
+        let _ = roads;
     }
 
     #[test]

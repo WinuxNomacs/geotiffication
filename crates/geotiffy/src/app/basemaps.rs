@@ -632,7 +632,7 @@ impl App {
         let shown = project.layers.iter().filter(|layer| layer.is_visible);
         let keys = shown.filter_map(|layer| match &layer.content {
             LayerContent::Basemap(service) => service.key.clone(),
-            LayerContent::File { .. } => None,
+            LayerContent::File { .. } | LayerContent::Vector { .. } => None,
         });
         let agreed = &self.basemaps.agreed;
         self.basemaps.question = keys.filter(|key| !agreed.contains(key)).collect();

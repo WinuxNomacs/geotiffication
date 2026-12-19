@@ -250,7 +250,18 @@ On the branch `vector-map`, in the worktree `../geotiffy-vector` on the Mac. Not
 
   Placing them takes 5 to 8 ms. The measurement is the ignored test `time_a_million_corners`.
 - PROJ gives even the poles a place in Web Mercator. Only a point that no system holds, such as a latitude of 100 degrees, is counted as missing.
-- **Next:** a vector layer as a kind of layer of the map (`LayerData` in `map.rs`, `Drawn` in `map_picture.rs`), then projects and `picture`, then the window, `view` and Python.
+- **Built and tested (2026-12-19): a vector layer in the map, in projects and in their pictures.** `LayerData::Vector` in `map.rs`, `Drawn::Vector` in `map_picture.rs`,
+  `LayerContent::Vector` in `project.rs`, tests beside them and in `crates/core/tests/projects.rs`.
+  - What a vector layer set as the coordinate system of the map, the first raster that has one replaces, until `Map::keep_crs` is called (for when the user chooses it).
+  - A layer can carry an assumed coordinate system for a file that names none. Without it, the numbers of the file are those of the map.
+  - A project with a vector layer is version 3, with the colour as `#rrggbb`, the width of lines, the size of points and how much a fill hides. Others stay 1 or 2.
+  - `Project::draw` reads the vector files whole first, draws all that rasters and features cover when there is no view, and gives a single point a size to be drawn in.
+- **For now, until the next steps:** the window leaves a vector layer of a project out with a message, and the Python package refuses such a project by name.
+- **Next:** the window: opening vector files (GeoJSON, Shapefile, DXF) from the menu, by dropping and from the Finder, drawing them on the threads that draw (a source that
+  is either a raster or placed features), the list of layers, "Zoom to", the change of the map's coordinate system, projects, a missing file, and saved pictures. Then `view`
+  and `picture` of a vector file, and Python.
+- **To look at in the real window:** tiles are drawn for a level of zoom and stretched in between, so a line of 1.5 pixels is between 0.75 and 1.5 wide on the screen. If that
+  shows, vector layers get levels in smaller steps.
 
 | | Upkeep | Comes with |
 |---|---|---|

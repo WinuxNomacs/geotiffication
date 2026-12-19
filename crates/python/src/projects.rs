@@ -106,6 +106,13 @@ pub fn load_project(py: Python, file: PathBuf) -> PyResult<(Loaded, Vec<String>)
                 (Some(file), Some(style.to_json().map_err(failed)?), None)
             }
             LayerContent::Basemap(service) => (None, None, Some(Service::of(service, true))),
+            // Until this package knows them, so that saving the project again does not lose them.
+            LayerContent::Vector { file, .. } => {
+                return Err(Error::new_err(format!(
+                    "the layer {} shows points, lines or polygons, which this package cannot hold yet",
+                    file.display()
+                )));
+            }
         };
         Ok(LoadedLayer {
             name: layer.name,

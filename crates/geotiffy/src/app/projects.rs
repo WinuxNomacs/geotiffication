@@ -156,6 +156,15 @@ impl App {
                 let id = self.map.add(queued.layer.name.clone(), data);
                 return self.opened_queued(queued, Some(id));
             }
+            // Until the window can show them: the next step on this branch.
+            LayerContent::Vector { file, .. } => {
+                let name = file.display();
+                let text = format!(
+                    "{name} is left out: the window cannot show points, lines and polygons yet."
+                );
+                self.messages.push(text);
+                return;
+            }
         };
         let map = self.map.crs.clone();
         let opened = path.clone();
@@ -211,6 +220,7 @@ impl App {
             LayerContent::Basemap(service) => LayerData::Basemap(Box::new(BasemapLayer {
                 service: service.clone(),
             })),
+            LayerContent::Vector { .. } => return,
         };
         let id = self.map.add(queued.layer.name.clone(), data);
         self.opened_queued(queued, Some(id));
