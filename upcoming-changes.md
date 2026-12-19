@@ -277,8 +277,8 @@ On the branch `vector-map`, in the worktree `../geotiffy-vector` on the Mac. Not
   - The lines that "Contours" writes become a layer.
 - **The window, seen on macOS (2026-12-19).** With a GeoJSON alone: the polygon with its hole and its see-through fill, the line and the points, sharp on a Retina
   screen, the layer's line under "Layers", WGS 84 at the bottom right, an empty log. With a project of the hills and the shapes: the shapes lie on the hills in the
-  raster's system (UTM 31N), in the colour and widths of the project, and under the raster they show through its hole. `check-macos.sh` looks for a window called
-  exactly "Geotiffy", so a project, whose window is "both - Geotiffy", was captured by hand: to repair in the skill. Not seen: zooming and the trackpad, which need a person.
+  raster's system (UTM 31N), in the colour and widths of the project, and under the raster they show through its hole. `check-macos.sh` looked for a window called
+  exactly "Geotiffy", and now finds that of a project too ("both - Geotiffy"); both were captured again after the third review's repairs. Not seen: zooming and the trackpad, which need a person.
 - **Linux (el9 container on the Mac, 2026-12-19):** 792 of 793 tests pass, and Python's 163. The one that fails,
   `a_desktop_without_a_file_dialog_is_not_taken_for_a_user_who_chose_nothing`, fails the same way on `main` there (the dialog answers with no files and no error), so it
   is not of this branch: to look into on its own branch. Two checkouts must not share the container's cache without touching the sources: cargo took `main`'s newer
