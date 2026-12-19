@@ -18,7 +18,6 @@ The user's priorities of 2026-12-17: comparing surveys, seeing while changing, w
 
 **Before the next release** (the user, 2026-12-17)
 
-- macOS: full support, built, tested and searched for faults with the user on their Mac, in a session there ([what is known](#macos-for-the-session-on-the-users-mac))
 - Signed programs for Windows: the user applies to the SignPath Foundation, which takes only projects that have been released. Starts once they accept.
 
 **Later**
@@ -32,13 +31,15 @@ The user's priorities of 2026-12-17: comparing surveys, seeing while changing, w
 
 2 to 6 come from research into ArcGIS: [docs/arcgis-features.md](docs/arcgis-features.md).
 
-**Where to go on** (2026-12-18): **macOS is in progress on the branch `macos`**. Done there: the Python package links, the crash on closing a
-warped file, LERC's rounding, the check after writing rounded values, three faults in forked processes, the window opens, hints say Cmd.
-Next: Cmd+Q, file dialogs and menus, which need Accessibility.
-[Details](#macos-for-the-session-on-the-users-mac).
+**Where to go on** (2026-12-19): macOS is merged into `main`, not released yet. Next: vector layers (1 above). Still to try on the Mac by a
+person: the trackpad and light mode.
 
 **Done**
 
+- macOS (2026-12-19): Geotiffy builds, passes its tests and runs on Apple silicon, as `Geotiffy.app` in a signed and notarized disk image made by
+  the release workflow, or by hand with the skill `macos-release-by-hand`. Cmd+Q and logging out ask before edits are lost, files open from the
+  Finder, the menu bar has the usual items. Not released yet. Code in `crates/geotiffy/src/app/macos` and `app/shutdown`, packaging in
+  `crates/xtask/src/package.rs` and `installer/macos`, checks in the skill `check-window`, results [below](#macos-for-the-session-on-the-users-mac).
 - Compare two layers (2026-12-17): a line between two layers on the map, the space bar, "Same colours", the command `compare`, "Compare" in the panel
   "Analyse" and `compare` in Python. Not released yet. Code in `comparing.rs` of `crates/core/src` and of `crates/geotiffy/src/app`, and
   `crates/geotiffy/src/compare.rs`, tests in the files named `comparing.rs`, plan and results [below](#done-compare-two-layers).
@@ -2325,8 +2326,7 @@ Nothing else has to come along: the tests make their own data. Not in the reposi
     `assets/icon.icns` from `make_icons.py`, with macOS's margin), a link to Applications and `installer/macos/README.txt`. A release is signed
     with the hardened runtime and notarized (`GEOTIFFY_SIGN_IDENTITY`, and `GEOTIFFY_NOTARY_PROFILE` or a key of App Store Connect), and the
     answer of the notary service is read, not only its exit; a trial is signed ad hoc. Tried: the trial image mounts, its signature is
-    valid, and the application opens a file and shows "Geotiffy" in the menu bar. **Not yet tried: signing and notarizing for real**, which
-    needs the user's Developer ID.
+    valid, and the application opens a file and shows "Geotiffy" in the menu bar. Signed and notarized for real in item 19.
 17. Done, **never run**: the job `macos` in `release.yml` again (taken out in `b0fa2f7`), with `.github/get-tools.sh` as it was, signing from
     secrets (named in `CLAUDE.md`), `spctl` and `stapler validate` on the result, and the counts in `release.yml` and `pypi.yml`. The variable
     `RELEASE_WITHOUT_MACOS`, or the input `macos`, leaves it out; then the skill `macos-release-by-hand` makes the image on a Mac. A build
@@ -2335,7 +2335,10 @@ Nothing else has to come along: the tests make their own data. Not in the reposi
 18. Run by hand on this branch without macOS (run 50372037360, 2026-12-18): Windows, Linux, the installer and the checksums pass, so the
     quit code compiles and passes on Windows, and a release without macOS goes through. The first run had failed on the test of the
     application's contents, which cannot run on Windows (now only on Unix).
-19. Next: the user makes the secrets for signing; a run by hand with macOS; then merge.
+19. Done: the secrets are in GitHub (the Developer ID Application certificate had to be made on developer.apple.com: Xcode refused it as
+    "only the Account Holder", though the user is the only member; the notary key is a Team key). Run by hand with macOS (run 50465299953,
+    2026-12-19): every job passes. The image is notarized and stapled, and on this Mac `spctl` accepts the downloaded image as
+    "Notarized Developer ID". Merged into `main`.
 
 **Written for macOS, and never tried**
 
