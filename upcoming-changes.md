@@ -275,8 +275,14 @@ On the branch `vector-map`, in the worktree `../geotiffy-vector` on the Mac. Not
   - Projects keep vector layers, also one whose file is missing (`MissingLook` in `map.rs`), which "Find the file" brings back as it looked. This ends the loss that the review
     had found. Saved pictures hold them, and neither a picture, nor a tool, nor "Save as" of edits writes over their files.
   - The lines that "Contours" writes become a layer.
-- **Still open of the window: nobody has seen it.** On 2026-12-19 the screen of the Mac was locked, so every capture of `check-window` was blank, of the program from
-  `main` as well. To do with the screen on: `check-macos.sh` with a GeoJSON alone and with a project of a raster and a vector layer, then the next point.
+- **The window, seen on macOS (2026-12-19).** With a GeoJSON alone: the polygon with its hole and its see-through fill, the line and the points, sharp on a Retina
+  screen, the layer's line under "Layers", WGS 84 at the bottom right, an empty log. With a project of the hills and the shapes: the shapes lie on the hills in the
+  raster's system (UTM 31N), in the colour and widths of the project, and under the raster they show through its hole. `check-macos.sh` looks for a window called
+  exactly "Geotiffy", so a project, whose window is "both - Geotiffy", was captured by hand: to repair in the skill. Not seen: zooming and the trackpad, which need a person.
+- **Linux (el9 container on the Mac, 2026-12-19):** 792 of 793 tests pass, and Python's 163. The one that fails,
+  `a_desktop_without_a_file_dialog_is_not_taken_for_a_user_who_chose_nothing`, fails the same way on `main` there (the dialog answers with no files and no error), so it
+  is not of this branch: to look into on its own branch. Two checkouts must not share the container's cache without touching the sources: cargo took `main`'s newer
+  build of the core for the branch's.
 - **Built and tested (2026-12-19): `picture`, `view` and Python.** `geotiffy picture areas.geojson map.png` draws a vector file through the drawing of a project
   (`crates/geotiffy/src/picture.rs`), and `view` opens one. In Python, `geotiffy.open_vector` says what a file holds and draws it (`crates/python/geotiffy/_vector.py`),
   `geotiffy.Layer` takes a vector file with a `geotiffy.VectorStyle` and, for a file that names no coordinate system, a `crs`, and projects are read and written with
