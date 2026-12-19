@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use eframe::egui::{self, Id, Key, Rect, RichText, Ui, vec2};
+use eframe::egui::{self, Id, Key, KeyboardShortcut, Modifiers, Rect, RichText, Ui, vec2};
 use geotiffy_core::{FINEST_LEVEL, LayerData, LayerId};
 
 use super::about::About;
@@ -354,12 +354,9 @@ impl App {
             }
             clicked
         };
-        if item(
-            ui,
-            "Open",
-            self.asking.is_none(),
-            "Add files as layers, or open a project in place of the map (Ctrl+O)",
-        ) {
+        let keys = shortcut(&context, Modifiers::COMMAND, Key::O);
+        let hint = format!("Add files as layers, or open a project in place of the map ({keys})");
+        if item(ui, "Open", self.asking.is_none(), &hint) {
             self.ask_for_files(&context, frame);
         }
         let recent = self.recent.clone();
@@ -561,4 +558,27 @@ fn show_recent(ui: &mut Ui, recent: &[PathBuf]) -> Option<PathBuf> {
         }
     }
     chosen
+}
+
+/// Keys as the system names them: Ctrl+O on Windows and Linux, and with the symbol of the Command key on macOS.
+pub(super) fn shortcut(context: &egui::Context, modifiers: Modifiers, key: Key) -> String {
+    context.format_shortcut(&KeyboardShortcut::new(modifiers, key))
+}
+
+#[cfg(test)]
+mod tests {
+    use eframe::egui::os::OperatingSystem;
+
+    use super::*;
+
+    #[test]
+    fn shortcuts_name_the_keys_of_each_system() {
+        let context = egui::Context::default();
+        context.set_os(OperatingSystem::Windows);
+        assert_eq!(shortcut(&context, Modifiers::COMMAND, Key::O), "Ctrl+O");
+        context.set_os(OperatingSystem::Mac);
+        let mac = shortcut(&context, Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
+        assert!(!mac.contains("Ctrl"), "{mac}");
+        assert!(mac.contains('⌘') || mac.contains("Cmd"), "{mac}");
+    }
 }

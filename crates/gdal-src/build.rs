@@ -45,6 +45,7 @@ fn main() {
     repair_readers(&gdal);
     refuse_named_files(&gdal);
     repair_threads(&gdal);
+    repair_lerc(&gdal);
 
     let system = required_env("CARGO_CFG_TARGET_OS");
     let msvc = required_env("CARGO_CFG_TARGET_ENV") == "msvc";
@@ -369,6 +370,94 @@ CPLWorkerThreadPool *GDALGetGlobalThreadPool(int nThreads)
     );
 }
 
+/// LERC stores the lowest value of each block of 8 x 8 pixels in the smallest type that holds it, and tested that by casting
+/// to the type and back. A cast to a type that cannot hold the value is undefined in C++, and Apple's clang on ARM took
+/// 258 for a byte: it stored 2, and those 64 pixels came back 256 too low. Now each type is asked whether the value fits
+/// before the cast.
+fn repair_lerc(gdal: &Path) {
+    change(
+        &gdal.join("third_party/LercLib/Lerc2.h"),
+        &[
+            (
+                "template<class T>
+int Lerc2::TypeCode(T z, DataType& dtUsed) const
+{
+  Byte b = (Byte)z;",
+                "template<class I, class T>
+static inline I NarrowOrZero(T z)
+{
+  const double d = (double)z;
+  return d >= (double)std::numeric_limits<I>::lowest() && d <= (double)std::numeric_limits<I>::max() ? (I)z : (I)0;
+}
+
+template<class T>
+int Lerc2::TypeCode(T z, DataType& dtUsed) const
+{
+  Byte b = NarrowOrZero<Byte>(z);",
+            ),
+            (
+                "      signed char c = (signed char)z;
+      int tc = (T)c == z",
+                "      signed char c = NarrowOrZero<signed char>(z);
+      int tc = (T)c == z",
+            ),
+            (
+                "      short s = (short)z;
+      unsigned short us = (unsigned short)z;
+      int tc = (T)b == z ? 3",
+                "      short s = NarrowOrZero<short>(z);
+      unsigned short us = NarrowOrZero<unsigned short>(z);
+      int tc = (T)b == z ? 3",
+            ),
+            (
+                "      unsigned short us = (unsigned short)z;
+      int tc = (T)b == z ? 2",
+                "      unsigned short us = NarrowOrZero<unsigned short>(z);
+      int tc = (T)b == z ? 2",
+            ),
+            (
+                "      short s = (short)z;
+      int tc = (T)b == z ? 2 : (T)s == z ? 1 : 0;",
+                "      short s = NarrowOrZero<short>(z);
+      int tc = (T)b == z ? 2 : (T)s == z ? 1 : 0;",
+            ),
+            (
+                "      short s = (short)z;
+      int l = (int)z;
+      float f = (float)z;",
+                "      short s = NarrowOrZero<short>(z);
+      int l = NarrowOrZero<int>(z);
+      float f = NarrowOrZero<float>(z);",
+            ),
+        ],
+    );
+}
+
+/// After a fork, PROJ opens its database again in the new process. It did so by the name the open database has, which for the
+/// database inside the program names a part of memory that was closed just before: the open failed, and the next question to
+/// the database read through a null pointer. A process forked by Python's `multiprocessing` crashed when it calculated.
+/// GDAL asks only one thread to close its database after a fork, so the others take this way. Now PROJ opens again by the
+/// name it was given.
+fn reopen_after_fork(proj: &Path) {
+    change(
+        &proj.join("src/iso19111/factory.cpp"),
+        &[
+            (
+                "    std::string databasePath_{};\n",
+                "    std::string databasePath_{};\n    std::string openedPath_{};\n",
+            ),
+            (
+                "        closeDB();\n        open(databasePath_, pjCtxt_);",
+                "        closeDB();\n        open(openedPath_, pjCtxt_);",
+            ),
+            (
+                "    sqlite_handle_ = SQLiteHandleCache::get().getHandle(path, ctx);\n",
+                "    sqlite_handle_ = SQLiteHandleCache::get().getHandle(path, ctx);\n    openedPath_ = path;\n",
+            ),
+        ],
+    );
+}
+
 /// Replaces text in a file of GDAL or PROJ, which must hold each of the old ones once.
 fn change(file: &Path, changes: &[(&str, &str)]) {
     let name = file.display();
@@ -459,6 +548,7 @@ fn build_proj(workspace: &Path, out: &Path, gdal: &Path, msvc: bool) -> PathBuf 
             "set(docfiles COPYING)",
         )],
     );
+    reopen_after_fork(&source);
     let database = source.join("data/sql");
     let changes = database.join("customizations.sql");
     let mut sql = fs::read_to_string(&changes).expect("cannot read the changes to PROJ's database");

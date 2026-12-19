@@ -18,7 +18,6 @@ The user's priorities of 2026-12-17: comparing surveys, seeing while changing, w
 
 **Before the next release** (the user, 2026-12-17)
 
-- macOS: full support, built, tested and searched for faults with the user on their Mac, in a session there ([what is known](#macos-for-the-session-on-the-users-mac))
 - Signed programs for Windows: the user applies to the SignPath Foundation, which takes only projects that have been released. Starts once they accept.
 
 **Later**
@@ -29,13 +28,19 @@ The user's priorities of 2026-12-17: comparing surveys, seeing while changing, w
 8. Remote files (cloud-optimized GeoTIFF over HTTP), and a folder of tiles as one layer
 9. The raster features marked "Later"
 10. Background themes
+11. Python SDK, concurrent and async: threads that never wait for each other, no extra copies, stopping, `geotiffy.aio` ([plan](#planned-python-sdk-concurrent-and-async))
 
 2 to 6 come from research into ArcGIS: [docs/arcgis-features.md](docs/arcgis-features.md).
 
-**Where to go on** (2026-12-17): vector viewing is planned [below](#next-vector-layers-viewing), and decided. Part 1 is built. Part 2 is next: first the choice of what draws, by timing.
+**Where to go on** (2026-12-19): macOS is merged into `main`, not released yet. Next: vector layers (1 above). Still to try on the Mac by a
+person: the trackpad and light mode.
 
 **Done**
 
+- macOS (2026-12-19): Geotiffy builds, passes its tests and runs on Apple silicon, as `Geotiffy.app` in a signed and notarized disk image made by
+  the release workflow, or by hand with the skill `macos-release-by-hand`. Cmd+Q and logging out ask before edits are lost, files open from the
+  Finder, the menu bar has the usual items. Not released yet. Code in `crates/geotiffy/src/app/macos` and `app/shutdown`, packaging in
+  `crates/xtask/src/package.rs` and `installer/macos`, checks in the skill `check-window`, results [below](#macos-for-the-session-on-the-users-mac).
 - Compare two layers (2026-12-17): a line between two layers on the map, the space bar, "Same colours", the command `compare`, "Compare" in the panel
   "Analyse" and `compare` in Python. Not released yet. Code in `comparing.rs` of `crates/core/src` and of `crates/geotiffy/src/app`, and
   `crates/geotiffy/src/compare.rs`, tests in the files named `comparing.rs`, plan and results [below](#done-compare-two-layers).
@@ -224,7 +229,9 @@ Planned 2026-12-17 with the user, from reading the code and GDAL's source.
 
 ### What can draw them, checked 2026-12-17 from crates.io and GitHub
 
-To be chosen in part 2, after timing a tile with a million corners:
+Our own was chosen at the start of part 2, if its speed holds: in lines with corners close together, the cover of a pixel is best taken from its distance to the nearest
+piece, and fills need only a small pass over the rows. It is written (`ink.rs` on the branch `vector-map`), but not timed yet. Next: draw a placed `Features` into a tile, and time one with
+a million corners.
 
 | | Upkeep | Comes with |
 |---|---|---|
@@ -255,6 +262,90 @@ None has an advisory on GitHub.
 | Saving a project, or a picture, with a vector layer | The layer is in it. Three places in the window would leave it out without a warning from the compiler |
 | Opening a GeoPackage | Its folder and checksum are as before |
 | `zones` and `volume`, which read polygons today | They give the same results and accept the same files |
+
+## Planned: Python SDK, concurrent and async
+
+Planned 2026-12-18 with the user. Not begun. The aim: the Python package gets the full speed of the engine, with threads that never wait for each
+other's work and an API for asyncio.
+
+### What the code does today
+
+- Long work already lets other Python threads run: `Open::with` in `crates/python/src/lib.rs` uses `py.detach`, and so do `join`, `calculate`,
+  `finish` and drawing projects.
+- **One raster is one GDAL handle behind a `Mutex`.** Threads that share a `Raster` take turns (`docs/python.md`, "Threads, processes and other
+  libraries"). This is what makes them wait.
+- **Reading copies twice and crosses into Rust once per block.** `Raster.read` in `_raster.py` calls `read_data` or `read_stored` for each band and
+  block of rows. `raster.rs` copies the pixels into a new `bytearray`, and `np.frombuffer` copies them into the result.
+- **Writing copies twice too:** `_writing.py` passes `step.tobytes()`, which `PyBackedBytes` receives.
+- `job::run` (`crates/python/src/job.rs`) takes the GIL at every step of progress, even with no callback, to check for Ctrl+C.
+- Work stops only when the callback raises, or on Ctrl+C. There is no asyncio API.
+
+A GDAL handle is not safe to use from several threads at once, so there is no strict lock-free version. The goal is that **no thread waits for
+another's work**: locks stay only for the moment a handle is taken or given back.
+
+### Decided by the user, 2026-12-18
+
+- **Async comes as a module `geotiffy.aio`**, with the same names, all awaitable. The API without async stays as it is.
+- **Free-threaded Python:** the module is marked safe without the GIL and tested on a free-threaded Python now. The package for it waits until
+  PyO3 and maturin can build abi3t. CPython 3.15 has it ([PEP 803](https://peps.python.org/pep-0803/)); PyO3's support was not confirmed on
+  2026-12-18 (web search). No extra packages until then.
+- **Our own pool of read handles** for each raster, not GDAL's thread-safe dataset, so that edited views and the rules for forked processes
+  stay in one place.
+
+### Parts
+
+1. **Measure first.** A script `crates/python/bench/concurrency.py`, not a test, on a synthetic file of about 8000 x 8000 float32 in tiles:
+   - reading it whole with 1, 2, 4 and 8 threads, on one shared `Raster` and on one `Raster` for each thread;
+   - `stats` of 4 rasters at once;
+   - writing the same size.
+
+   It reports the time and the peak memory. The numbers go here, and every later part is judged against them.
+2. **Handles for each thread.**
+   - A raster keeps its main handle for work that changes state, and a pool of read handles behind a `Mutex<Vec<_>>` that is held only to
+     take or give back one. A read takes an idle handle, or opens a new one with `Source::open`, and never waits. At most about one idle handle
+     per CPU is kept.
+   - It covers `read_data`, `read_stored`, `at`, `stats`, `histogram`, `count_values`, `profile` and the other measurements that only read.
+     Editing and `NewRaster` keep one handle, since their order matters. What `Opened` remembers (`placed`) stays with the main handle.
+   - Pooled handles carry the id of the process that opened them, and a forked process refuses them and forgets them, as `Open::drop` does.
+   - A progress callback that reads its own raster now gets a pooled handle.
+3. **No extra copies, fewer crossings.**
+   - `read_data` and `read_stored` write into the numpy array that `_raster.py` makes: a writable buffer, checked for size and layout, with all
+     bands and blocks in one call while other threads run. If the core cannot read into a given slice, it gets that ("One engine").
+   - `NewRaster.write` takes the array's buffer instead of `tobytes()`.
+   - `job::run` takes the GIL at most about every 50 ms.
+   - The `limit` of `read` and the checks of sizes stay.
+4. **Stopping work from outside.** A token `geotiffy._engine.Cancel`, checked in `job::run` without the GIL. Every function that takes
+   `progress` takes `cancel` too. A stopped call raises `geotiffy.Cancelled`, a kind of `geotiffy.Error`, and leaves no file behind
+   (`new_file.rs`).
+5. **`geotiffy.aio`**, written in Python with no new dependency (pyo3-async-runtimes would bring tokio for work that waits in GDAL anyway).
+   - Each call runs the engine in a thread of a `ThreadPoolExecutor` the size of the CPU count, which scripts can replace.
+   - Progress reaches the script on the event loop through `call_soon_threadsafe`.
+   - A cancelled task stops the engine through the token, and waits for it to stop before it raises `CancelledError`.
+   - `async with geotiffy.aio.open(...)` closes the raster in a thread.
+6. **Ready for free-threaded Python.**
+   - `#[pymodule(gil_used = false)]`, after checking that every `#[pyclass]` is `Sync`.
+   - A test run on a free-threaded CPython (`uv python install 3.14t`), here only, without abi3.
+   - Check PyO3 for abi3t again. The package for it is a change of its own, and needs the user's yes for the release workflow.
+
+### Files
+
+- `crates/python/src`: `lib.rs`, `raster.rs`, `measuring.rs`, `writing.rs`, `job.rs`.
+- `crates/python/geotiffy`: `_raster.py`, `_writing.py`, `__init__.py`, `_engine.pyi`, and a new `aio.py`.
+- Perhaps `crates/core/src/raster.rs`, to read into a slice.
+- `docs/python.md`, with a new section on asyncio and stopping, `CHANGELOG.md`, and `README.md` if it speaks of threads.
+
+### Tests
+
+- 8 threads reading one shared `Raster` get what one thread gets, at the same time (seen in timestamps, not in the total time).
+- A progress callback that reads its own raster works.
+- A stopped `calculate` leaves no file and raises `Cancelled`.
+- A cancelled asyncio task stops `convert`.
+- `aio` gives what the API without async gives.
+- A buffer of the wrong size or layout is refused, without a crash.
+- A forked process refuses pooled handles (`test_forked.py`).
+
+Each new test is seen to fail once. Then: the whole suite, ruff, mypy, nextest, clippy, and the Python tests in the el9 container. Last, the
+script of part 1 again, with the numbers before and after here. A part that brings no gain is dropped.
 
 ## Done: compare two layers
 
@@ -2238,24 +2329,139 @@ On 2026-12-13, with rasterio 1.5.2 on 20 threads, on a generated 40,000 x 40,000
 
 ## macOS: for the session on the user's Mac
 
-After the first release (the user's decision, 2026-12-16): full support for macOS, with testing and a search for faults, in a session on
-the user's Mac. Geotiffy has never been built or run on macOS.
+Full support for macOS, with testing and a search for faults, in a session on the user's Mac (the user's decisions of 2026-12-16 and 2026-12-17), before the next
+release. Geotiffy has never been built or run on macOS. As in every phase: plan it with the user first, and work on a branch.
 
-**To begin:** check the repository out, install Xcode's command line tools, CMake and Rust, and follow "Environment" in `CLAUDE.md`. Ask first
-whether the Mac has Apple silicon or an Intel processor: an Intel one needs its own build.
+**To begin**
 
-**Written for macOS, and never tried:**
+1. Ask whether the Mac has Apple silicon or an Intel processor (`uname -m`), and which macOS. Everything so far is meant for Apple silicon. An Intel one needs its own build.
+2. Check the tools, and ask the user before installing any: Xcode's command line tools (`xcode-select --install`), Rust 1.100.1 as in the release, CMake 3.22.1 or later,
+   `cargo-nextest` 0.9.152, `uv`, and for later `cargo-deny`. macOS brings `sqlite3`.
+3. `cargo xtask fetch`, then `cargo nextest run --release --locked --workspace`. The first build compiles GDAL and PROJ and takes minutes: run it without a time limit. On
+   Windows 753 tests pass and on Linux 749, since a few are for one system only. Then the Python tests.
+4. Then the window, with pictures of it (`screencapture`). The skill `check-window` knows only Windows and WSL: it needs a part for macOS.
+
+Nothing else has to come along: the tests make their own data. Not in the repository are the large samples of the user's Windows computer (`ignored/`, `data/`), requests in
+`new.md`, and Claude's memory, whose rules for this repository are now in `CLAUDE.md`.
+
+**First results on the Mac** (2026-12-17, Apple silicon, macOS 26.7.3, Rust 1.100.1, CMake 4.5.1, cargo-nextest 0.9.152)
+
+- The tools are in. GDAL and PROJ build with CMake 4. `cargo fmt --check` and `cargo deny check` pass.
+- **`geotiffy-python` does not link** in `cargo build --workspace`: Python's symbols are left unresolved, which macOS refuses unless an extension
+  module is linked with `-undefined dynamic_lookup`. All the other crates build.
+- **Tests, without `geotiffy-python`: 734 of 746 pass.** Nine crash with SIGSEGV, and two tests of the command line fail because the program dies
+  without an exit code, probably of the same crash. All of them convert to another coordinate system or other pixels (warping):
+  `comparing`, `computing` (2), `contours`, `exporting::new_grids_are_those_of_gdal`, `joining` (2), `terrain`, `volumes`, and in
+  `command_line.rs` `compared_files_that_differ_have_an_exit_code_of_their_own` and `terrain_colours_and_contours_make_what_they_say`.
+- `exporting::jpeg_changes_colours_a_little_and_rounding_no_more_than_allowed` fails with 2.4 where 258.4 was expected: 256 apart, as if a value
+  out of the range of a byte were clamped on ARM and wrapped on Intel.
+- Not run yet: the Python tests, clippy, the window.
+
+**Progress on the branch `macos`** (2026-12-17)
+
+1. Done: `crates/python/build.rs` links the Python package with `-undefined dynamic_lookup`, through PyO3's own helper.
+2. Done: the crash. `Warping::natural` in `crates/core/src/sheets.rs` bound the warped VRT and its source as `let (natural, _chosen)`, which Rust drops in
+   reverse: the source was closed first, and closing the VRT released it again (`VRTWarpedDataset::CloseDependentDatasets`, seen in a crash report).
+   `run` now returns `Warped`, whose fields drop in a fixed order. Windows and Linux had the same fault, without a crash.
+3. Done: LERC. Its `TypeCode` cast a block's lowest value to smaller types and back to see whether it fits, undefined in C++ when it does not; Apple's clang
+   took 258 for a byte. `repair_lerc` in `crates/gdal-src/build.rs`. rasterio's GDAL, with LERC of its own, wrote the same data right.
+4. Done: all 746 Rust tests pass, `cargo clippy --all-targets -D warnings`, `fmt` and `deny` pass.
+5. Done: **the check after writing missed a wrong block.** When values are worked out (here because the nodata value changes), `Computed::check`
+   only read the blocks back. Rounded results now go the way of cloud-optimized ones: written beside the result without loss, then copied with
+   LERC, which compares every value (`Plan::write` in `convert.rs`). Shown with the build before `repair_lerc`: it wrote the bad file with exit 0,
+   and with this change refuses it.
+6. Done: **forked processes** (Python's `multiprocessing`, `test_forked.py`). Three faults, each seen as a crash on the Mac:
+   - Waiting for tiles with a channel, and the end of `thread::scope`, park the thread on a libdispatch semaphore that it makes once. A child
+     forked after the parent waited is stopped with SIGTRAP when it waits on its copy. Now a `Condvar` in `web.rs`, and `join_all` in
+     `compute.rs` and `gaps.rs`. Linux parks on futexes, so only macOS.
+   - GDAL asks only the first thread that uses PROJ after a fork to close its database (`ogr_proj_p.cpp`), so the thread that forked keeps its
+     own, and PROJ opens it again by itself. For the database inside the program it did so by a name that points at memory closed just before,
+     and read through a null pointer (SIGSEGV): `reopen_after_fork` in `crates/gdal-src/build.rs`. Probably on Linux too, being checked in the
+     container. Test: `test_a_fork_calculates_after_its_parent_did`, which failed before.
+   Rust tests: 746 pass. Python: 157 pass, 1 skipped (Windows only). Lints pass.
+   On Linux (the container, amd64 under emulation) the new fork test passes also without `reopen_after_fork`: the crash is not seen there, and why
+   is not known. The repair stays, since macOS needs it.
+7. Done: **the window** opens on macOS, stays open and draws as on Windows, sharp on Retina (`check-macos.sh` in the skill `check-window`, with
+   `window-macos.swift`). It needs the permission to record the screen.
+8. Done: **hints** name Cmd on macOS (`shortcut` in `crates/geotiffy/src/app/canvas.rs`), Redo there is Cmd+Shift+Z.
+9. Left as it is: **small and capital letters** in `relative` of `project.rs`. On macOS a file typed in other letters than its project's folder is
+   kept by its full name, and still found; ignoring the difference would be wrong on volumes that tell letters apart.
+10. Done: **quitting lost edits.** macOS sends Cmd+Q, Quit in the Dock and logging out to the program, as `terminate:`, and winit lets AppKit end
+    it at once: no question, settings not written, GDAL's and PROJ's global data taken away by `exit()`. `shutdown/macos.rs` adds
+    `applicationShouldTerminate:` to winit's delegate: with work at risk it refuses and asks as when closing the window; otherwise it refuses
+    and closes the window, so the program ends in its own way; only when the system ends the session (the event's `kAEQuitReason`) with
+    nothing at risk does it let AppKit end it, since a refusal stops the logging out. Answering "later" was tried: AppKit then waits in a loop
+    of its own and the program never ends. `shutdown/mod.rs` now holds what Windows and macOS share; the Windows part is unchanged in what it
+    does, and **not yet compiled on Windows**. Checked with `keys-macos.sh` in the skill `check-window` (through Accessibility).
+    The CHANGELOG's entry for macOS should say that quitting asks before edits are lost.
+11. Seen on Linux in the container under emulation (amd64 on this Mac), on `main` too: `a_desktop_without_a_file_dialog_is_not_taken_for_a_user_who_chose_nothing`
+    in `open_dialog.rs` gets "nothing chosen" with no error logged by `rfd`. Not on the branch's account; check on a native Linux machine.
+12. Done: **the file dialogs** open over the window, open and save as they should, and start in the folder used last.
+13. Done: **the menu bar** (`mac_menu.rs`). winit's named the program "geotiffy" in its items and had no Window menu: Cmd+M, Cmd+W and
+    Ctrl+Cmd+F did nothing. Ours has Hide, Quit, Minimize, Zoom, Full Screen and Close; `keys-macos.sh` checks the keys. Full screen draws right.
+    The name in bold, first in the bar, stays "geotiffy": macOS takes it from the file, or from the bundle (`CFBundleName`), when the program
+    starts, and setting the process name later shows nothing. An application bundle would fix it.
+14. Not tried: light mode (the system is in dark mode, and switching it is the user's setting; egui follows it), the trackpad (pinch and
+    two-finger scrolling need a person).
+15. Done: **files from the Finder** (`app/macos/files.rs`): `application:openURLs:` taken like files dropped on the window. A file that starts
+    the program comes before eframe hands over, so the delegate learns its answers at `NSApplicationWillFinishLaunchingNotification`
+    (`macos::prepare`, before `run_native`). Paths are read back from the disk: an NSURL decomposes accented letters. Tried with a bundle:
+    at launch, and while running.
+16. Done: **packaging** (`cargo xtask package` on macOS): `geotiffy-VERSION-macos-arm64.dmg` with `Geotiffy.app` (`installer/macos/Info.plist`,
+    `assets/icon.icns` from `make_icons.py`, with macOS's margin), a link to Applications and `installer/macos/README.txt`. A release is signed
+    with the hardened runtime and notarized (`GEOTIFFY_SIGN_IDENTITY`, and `GEOTIFFY_NOTARY_PROFILE` or a key of App Store Connect), and the
+    answer of the notary service is read, not only its exit; a trial is signed ad hoc. Tried: the trial image mounts, its signature is
+    valid, and the application opens a file and shows "Geotiffy" in the menu bar. Signed and notarized for real in item 19.
+17. Done, **never run**: the job `macos` in `release.yml` again (taken out in `b0fa2f7`), with `.github/get-tools.sh` as it was, signing from
+    secrets (named in `CLAUDE.md`), `spctl` and `stapler validate` on the result, and the counts in `release.yml` and `pypi.yml`. The variable
+    `RELEASE_WITHOUT_MACOS`, or the input `macos`, leaves it out; then the skill `macos-release-by-hand` makes the image on a Mac. A build
+    there names no user folder with `--remap-path-prefix`, `-ffile-prefix-map` and a target folder outside the home folder (GDAL keeps the
+    folder of its build). Linted with actionlint 1.7.12 and shellcheck 0.12.0.
+18. Run by hand on this branch without macOS (run 50372037360, 2026-12-18): Windows, Linux, the installer and the checksums pass, so the
+    quit code compiles and passes on Windows, and a release without macOS goes through. The first run had failed on the test of the
+    application's contents, which cannot run on Windows (now only on Unix).
+19. Done: the secrets are in GitHub (the Developer ID Application certificate had to be made on developer.apple.com: Xcode refused it as
+    "only the Account Holder", though the user is the only member; the notary key is a Team key). Run by hand with macOS (run 50465299953,
+    2026-12-19): every job passes. The image is notarized and stapled, and on this Mac `spctl` accepts the downloaded image as
+    "Notarized Developer ID". Merged into `main`.
+
+**Written for macOS, and never tried**
+
 - GDAL's C++ runtime is linked in `crates/gdal-src/build.rs`. `.cargo/config.toml` builds for macOS 11 and later, which GDAL may not allow.
+- `GTIFFSetMaxZError` is called by its name in C++ (`crates/core/src/raster.rs`), in the form for Linux. macOS should have the same.
 - `cargo xtask package` makes a tarball for Apple silicon, and refuses libraries that are not part of macOS (`crates/xtask/src/package.rs`).
 - A job for GitHub's Macs: `macos` in `.github/workflows/release.yml` and the tools in `.github/get-tools.sh`, both as of commit `d7f3099`. It never ran:
   on 2026-12-16 GitHub had no free machine within 15 minutes, twice. `release.yml` and `pypi.yml` count the files of a release, so they change with it.
 
-**To look at:** shortcuts with Cmd, file dialogs, the trackpad, sharp text on Retina screens, tests that need a graphics card, dark and light
-mode, and where settings and tiles go.
+**Likely faults,** from reading our code and that of the libraries on 2026-12-17
 
-**To decide with the user:** an app for the Dock with file associations, or only the bare program; Apple's approval (a paid developer
-account). Without it macOS blocks a download until it is allowed under System Settings > Privacy & Security, or with
-`xattr -d com.apple.quarantine`.
+- Fixed (item 10 above): **Cmd+Q lost edits.**
+- **A double-click on a file in the Finder** comes as an event (`application:openURLs:`) that winit leaves to the program. It needs an app bundle, and code of ours.
+- Fixed (item 8 above): **hints said Ctrl** where the keys are Cmd.
+- **File dialogs** are opened from a thread of their own. `rfd` 0.18.0 hands them to the main thread, so the window stands still while one is open.
+  Tried (item 12): the dialog covers the window as one that waits for an answer, so this shows nothing wrong.
+- Left as it is (item 9 above): **small and capital letters** in file names.
+
+**To look at:** the trackpad (two fingers, pinching), light mode, where settings and tiles go, files on iCloud and on other drives, memory with
+large files. Done: sharp text and lines on Retina, the tests that need a graphics card (they pass), dark mode, full screen.
+
+**Decided with the user (2026-12-18):**
+
+- **An application bundle,** `Geotiffy.app`, with the command line inside it. It shows Geotiffy in the menu bar and the Dock, and opens .tif
+  files from the Finder (`application:openURLs:`, code of ours).
+- **Signed and notarized:** the user has an Apple Developer account. The release workflow will need its Developer ID certificate and a key
+  for the notary service as secrets, which the user puts in GitHub.
+- **The Mac App Store,** asked about by the user: possible, but not with the program as it is. Apple's review guidelines (updated 2026-10-16):
+  2.4.5(i) store apps "must be appropriately sandboxed", 2.5.2 no reading or writing "outside the designated container area". A sandboxed app
+  gets the file that the user chose, not its folder, so these would need work: saving (a new file beside the original, then swapped in:
+  `NSItemReplacementDirectory` instead), the files GDAL reads and writes beside a raster (`.ovr`, `.aux.xml`, world files, a Shapefile's
+  other files: related items in `Info.plist`, or overviews kept elsewhere), and projects and "Opened last" (security-scoped bookmarks). The
+  command line inside would be sandboxed too, so the store's version is the window only (2.4.5(ii): one self-contained bundle). 5.2.2: the
+  basemaps need their services' permission, shown on request. Updates only through the store (2.4.5(vii)). No rule names open-source
+  licences; ours have no copyleft beyond the GCC runtime's exception. **The user decided against the store:** a DMG with the release's files,
+  whose `Geotiffy.app` registers the file types, is enough.
+
+**When it works:** `README.md`, `docs/python.md`, `crates/python/README.md` and `docs/command-line.md` say that there is no version for macOS yet, or where its files go.
 
 ## Open phases: proposed content
 
@@ -2267,7 +2473,7 @@ Each is planned in detail with the user before it is built.
 3. **macOS.** See [below](#macos-for-the-session-on-the-users-mac).
 4. **The phases with features of ArcGIS** (1 and 3 to 7 in the list at the top): contents, sources and what is left to decide are in
    [docs/arcgis-features.md](docs/arcgis-features.md).
-5. **Vector layers: viewing.** Second in the list at the top.
+5. **Vector layers: viewing.** Begun: see [above](#next-vector-layers-viewing).
 6. **Vector layers: editing and analysis.** Needs GEOS, which is LGPL and left out today, or a replacement. Decide
    before this phase.
 7. **Remote files.** Reading by HTTP range. Needs limits on where it may connect, since a file or project could name

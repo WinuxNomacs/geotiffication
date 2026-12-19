@@ -11,13 +11,15 @@ then says so. What comes next is in [upcoming-changes.md](upcoming-changes.md).
 ## Install
 
 The files are on the page of the [latest release](https://github.com/WinuxNomacs/geotiffy/releases/latest). All of them hold the same
-single program, with nothing else to install. They are for 64-bit Intel and AMD processors. There is no version for macOS yet.
+single program, with nothing else to install. Those for Windows and Linux are for 64-bit Intel and AMD processors, that for macOS (from the
+release after 0.1.0 on) for Apple silicon.
 
 | File | For |
 |---|---|
 | `geotiffy-...-windows-x64.msi` | Windows, with an installer: shortcuts, the file types, and the command `geotiffy` in every terminal |
 | `geotiffy-...-windows-x64.zip` | Windows, without installing: unpack it anywhere and start `geotiffy.exe` |
 | `geotiffy-...-linux-x64.tar.gz` | Linux with glibc 2.34 or newer, as in Ubuntu 22.04, Debian 12, Fedora 35 and RHEL 9 |
+| `geotiffy-...-macos-arm64.dmg` | macOS 11 or newer on a Mac with Apple silicon: the application, signed and notarized by Apple |
 | `pip install geotiffy` | Python 3.11 and later, on the same systems. It brings the library, not the program |
 
 **Windows warns at the first start** ("Windows protected your PC"), since the files are not signed yet. Check the download as below if you
@@ -39,6 +41,15 @@ update-desktop-database ~/.local/share/applications
 ```
 
 To remove it there, delete the files that `tar -tzf geotiffy-0.1.0-linux-x64.tar.gz` lists.
+
+**On macOS,** open the disk image and drag Geotiffy to Applications. Projects then open with it from the Finder; for a `.tif`, choose
+"Open With" and Geotiffy, or "Get Info", Geotiffy under "Open with" and "Change All". The commands are inside the application; to have
+`geotiffy` in Terminal, link it onto your PATH:
+
+```
+sudo mkdir -p /usr/local/bin
+sudo ln -s /Applications/Geotiffy.app/Contents/MacOS/geotiffy /usr/local/bin/geotiffy
+```
 
 **To check a download,** compare it with the file `SHA256SUMS` of the release (`sha256sum --check --ignore-missing SHA256SUMS`, or
 `Get-FileHash` in PowerShell). With [GitHub's command line](https://cli.github.com), this proves that it was built from the code here:
@@ -91,7 +102,7 @@ style, and "Find the file" brings it back. The window asks before it opens files
 
 The window remembers its size and place, where its panels are, the folder each file dialog was last in, and the 10 files and
 projects opened last ("Recent" in the menu "File", and a list on the empty map). They are kept in `%APPDATA%\geotiffy\data` on
-Windows and `~/.local/share/geotiffy` on Linux; deleting that folder starts afresh. To carry them
+Windows, `~/.local/share/geotiffy` on Linux and `~/Library/Application Support/geotiffy` on macOS; deleting that folder starts afresh. To carry them
 along with the program, for example on a USB stick, make a folder `geotiffy-settings` beside it: everything that Geotiffy keeps
 then goes there. The variable `GEOTIFFY_SETTINGS` can name any other file for them.
 
@@ -235,15 +246,17 @@ cargo build --release
 The first command downloads the source code of GDAL and PROJ, and the correction grids. The first build compiles them, which
 takes several minutes. The program is then in `target/release`. `pip install ./crates/python` builds and installs the Python package.
 
-`cargo xtask package --trial` puts it into a zip and an installer on Windows (which needs the .NET runtime 8 or later), and into a
-tarball on Linux, all in `dist`. Without `--trial` it makes the files of a release, and refuses a program that names
-the folders of whoever built it.
+`cargo xtask package --trial` puts it into a zip and an installer on Windows (which needs the .NET runtime 8 or later), into a
+tarball on Linux, and into a disk image with `Geotiffy.app` on macOS, all in `dist`. Without `--trial` it makes the files of a release,
+and refuses a program that names the folders of whoever built it; on macOS a release is also signed with a Developer ID and notarized,
+as `GEOTIFFY_SIGN_IDENTITY` and `GEOTIFFY_NOTARY_PROFILE` say (or `GEOTIFFY_NOTARY_KEY`, `GEOTIFFY_NOTARY_KEY_ID` and
+`GEOTIFFY_NOTARY_ISSUER` for a key of App Store Connect).
 
 ## Goals
 
 - **One file to run.** No GDAL, Python or runtime to install first.
 - **Three ways in, one engine.** Anything the app can do to a raster is also available to scripts.
-- **Platforms, in order of priority:** Windows and Linux. macOS comes with the next release.
+- **Platforms, in order of priority:** Windows and Linux, then macOS on Apple silicon.
 
 ## Licence
 

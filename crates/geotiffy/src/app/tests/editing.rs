@@ -1133,7 +1133,7 @@ fn edits_made_while_others_are_saved_are_asked_about_too() {
     assert!(!app(&mut window).may_close);
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 #[test]
 fn logging_off_asks_before_edits_are_lost() {
     let (_folder, path) = file(|path| test_files::write(path, "ZSTD"));

@@ -7,7 +7,7 @@ pip install geotiffy
 ```
 
 It needs Python 3.11 or later, on Windows or on Linux with glibc 2.34 or newer (such as Ubuntu 22.04, Debian 12, Fedora 35 or
-RHEL 9), with a 64-bit Intel or AMD processor. There is no version for macOS yet, and no source package.
+RHEL 9) with a 64-bit Intel or AMD processor, or on macOS 11 or newer with Apple silicon. There is no source package.
 
 ```python
 import geotiffy

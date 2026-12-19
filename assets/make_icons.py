@@ -19,9 +19,21 @@ def drawn(size: int) -> Image.Image:
     return Image.open(io.BytesIO(bytes(png))).convert("RGBA")
 
 
+def framed(size: int) -> Image.Image:
+    """As icons of macOS are drawn: the shape in 824 of 1024 points, with room around it."""
+    inner = round(size * 824 / 1024)
+    picture = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    picture.paste(drawn(inner), ((size - inner) // 2, (size - inner) // 2))
+    return picture
+
+
 pictures = [drawn(size) for size in SIZES]
 pictures[-1].save(HERE / "icon.png", optimize=True)
 pictures[-1].save(HERE / "icon.ico", sizes=[(size, size) for size in SIZES], append_images=pictures[:-1])
+
+# macOS picks from these by the size and the scale of the screen, up to 512 points at twice the scale.
+mac = [framed(size) for size in [16, 32, 64, 128, 256, 512, 1024]]
+mac[-1].save(HERE / "icon.icns", append_images=mac[:-1])
 
 # The pictures of the installer for Windows: one behind the headings of its pages, one on its first and last.
 banner = Image.new("RGB", (493, 58), "white")

@@ -41,9 +41,8 @@ pub(crate) struct Sheet<'a> {
     pub(crate) opacity: Option<usize>,
     /// Between two of its values lies no meaning.
     pub(crate) has_classes: bool,
-    /// The file on the new grid: its colours, then a band that is 0 where a pixel is hidden, if there is one. It reads from
-    /// the second raster, so it is closed first. `None` when the pixels of the file are those of the grid.
-    pub(crate) warped: Option<(Dataset, Dataset)>,
+    /// The file on the new grid. `None` when the pixels of the file are those of the grid.
+    pub(crate) warped: Option<Warped>,
     /// The pixels of the grid that it covers.
     pub(crate) place: Window,
 }
@@ -99,7 +98,7 @@ impl<'a> Sheet<'a> {
         let count = window.width * window.height;
         let (dataset, bands): (_, Vec<usize>) = match &self.warped {
             // All at once, which is when GDAL uses several processors.
-            Some((warped, _)) => (warped, (1..=warped.raster_count()).collect()),
+            Some(Warped { new, .. }) => (new, (1..=new.raster_count()).collect()),
             None => {
                 let bands = self.colours.iter().chain(&self.opacity);
                 (self.source.dataset(), bands.copied().collect())
@@ -262,6 +261,25 @@ pub(crate) struct Warping<'a> {
 }
 
 /// The grid to warp to.
+/// A file on a new grid, with the raster it reads from.
+pub(crate) struct Warped {
+    /// Its colours, then a band that is 0 where a pixel is hidden, if there is one.
+    pub(crate) new: Dataset,
+    /// What `new` reads. Fields are dropped in the order they are declared, so it is closed after `new`, which uses it
+    /// while it closes. The other way round, closing `new` reads freed memory: on macOS that crashed.
+    _source: Dataset,
+}
+
+impl Warped {
+    /// The grid that `new` has.
+    pub(crate) fn new_grid(&self) -> Result<Grid> {
+        Ok(Grid {
+            transform: self.new.geo_transform()?,
+            size: self.new.raster_size(),
+        })
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum Target {
     /// Where the file lies, with pixels of about the same size.
@@ -273,8 +291,8 @@ pub(crate) enum Target {
 }
 
 impl Warping<'_> {
-    /// The source on the new grid, and the raster that reads its bands. The first one is to be closed first.
-    pub(crate) fn run(&self, method: Resampling, target: Target) -> Result<(Dataset, Dataset)> {
+    /// The source on the new grid.
+    pub(crate) fn run(&self, method: Resampling, target: Target) -> Result<Warped> {
         let info = self.source.info();
         // What hides pixels comes last, where GDAL looks for it. It would pass over a mask beside a nodata value, but not
         // over a band of opacity.
@@ -331,16 +349,15 @@ impl Warping<'_> {
             arguments.extend(["-srcnodata", "nan", "-dstnodata", "nan"].map(String::from));
         }
         let new = warp(&chosen, &arguments)?;
-        Ok((new, chosen))
+        Ok(Warped {
+            new,
+            _source: chosen,
+        })
     }
 
     /// The grid that GDAL chooses, with pixels of about the size they have now.
     pub(crate) fn natural(&self) -> Result<Grid> {
-        let (natural, _chosen) = self.run(Resampling::Nearest, Target::Natural)?;
-        Ok(Grid {
-            transform: natural.geo_transform()?,
-            size: natural.raster_size(),
-        })
+        self.run(Resampling::Nearest, Target::Natural)?.new_grid()
     }
 
     /// How many times as large as before the sides of pixels become.
