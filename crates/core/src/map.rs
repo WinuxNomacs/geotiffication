@@ -168,6 +168,18 @@ impl Map {
         self.is_from_vector = false;
     }
 
+    /// Gives a map that has no coordinate system that of a layer, as when the layer is added: for a layer whose file
+    /// names one only since it was read again.
+    pub fn follow(&mut self, id: LayerId) {
+        let layer = self.layers.iter().find(|layer| layer.id == id);
+        if let (None, Some(layer)) = (&self.crs, layer)
+            && let Some(crs) = layer.data.crs()
+        {
+            self.crs = Some(crs.clone());
+            self.is_from_vector = matches!(layer.data, LayerData::Vector(_));
+        }
+    }
+
     /// Whether the first raster with a coordinate system will replace that of the map, which a vector layer set.
     pub fn will_follow_a_raster(&self) -> bool {
         self.crs.is_some() && self.is_from_vector
@@ -252,6 +264,27 @@ mod tests {
             style: VectorStyle::nth(0),
             assumed: None,
         }))
+    }
+
+    #[test]
+    fn a_layer_whose_file_got_a_coordinate_system_gives_it_to_a_map_without_one() {
+        let epsg = |map: &Map| map.crs().and_then(|crs| crs.epsg);
+        let mut map = Map::default();
+        let roads = map.add("roads", vector(None));
+        let scan = map.add("scan", data(None));
+        map.follow(roads);
+        assert_eq!(epsg(&map), None, "it still names none");
+        // Read again, the file names one.
+        map.layer_mut(roads).unwrap().data = vector(Some(4326));
+        map.follow(scan);
+        assert_eq!(epsg(&map), None, "the other layer has none");
+        map.follow(roads);
+        assert_eq!(epsg(&map), Some(4326));
+        // As when it was added so: a raster replaces what a vector layer set.
+        assert!(map.will_follow_a_raster());
+        map.layer_mut(scan).unwrap().data = data(Some(32631));
+        map.follow(scan);
+        assert_eq!(epsg(&map), Some(4326), "the map has one already");
     }
 
     #[test]

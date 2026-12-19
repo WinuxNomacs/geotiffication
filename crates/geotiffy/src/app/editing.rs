@@ -485,7 +485,7 @@ impl Editor {
         // Until the panel shows that it can paint on this layer.
         self.brush = None;
         if rasters.is_empty() {
-            ui.weak("No layers yet.");
+            ui.weak("No raster layers yet.");
             return;
         }
         self.pick.choose_layer(ui, "Layer:", rasters, None);

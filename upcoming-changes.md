@@ -283,14 +283,26 @@ On the branch `vector-map`, in the worktree `../geotiffy-vector` on the Mac. Not
   them. Tests in `crates/python/tests/test_vectors.py` and `crates/geotiffy/tests/command_line.rs`, each seen to fail once. The guides, README and CHANGELOG say so.
   - A look that makes no sense is now refused when a picture is drawn too, not only when a project is written or read (`VectorStyle::is_possible`).
   - Seen on the way, and left: where a layer above draws nothing, a see-through pixel of the picture gets black as its hidden colour instead of white. Nothing shows.
-- **A second review (2026-12-19, 8 agents) of the window step confirmed faults that are being repaired next,** listed in the file
-  `review2.json` of the session only, so here in short: a reload that gives a file a coordinate system leaves the map without one; a failed reload can leave a layer
-  "being placed" for ever; a change of the map's system drops a running reload; tiles of the old layout are taken in after the first raster changes it, and a raster
-  that is placed late or has no system never takes the layout over; contours written as DXF lie wrong when the map has another system than the lines; a project without
-  a system counts as changed right after opening; "Find the file" with a file of the wrong kind forgets the old name; the limit of zooming of a map of vector layers; an
-  extent of almost no size; widths of lines that change with the zoom and the screen; weak assertions and four missing tests; "No layers yet." in panels for rasters.
-- **To look at in the real window:** tiles are drawn for a level of zoom and stretched in between, so a line of 1.5 pixels is between 0.75 and 1.5 wide on the screen. If that
-  shows, vector layers get levels in smaller steps.
+- **A second review (2026-12-19, 8 agents: four read the window step, four tried to refute them) confirmed these faults. All are repaired, each with a test that
+  was seen to fail without the repair** (`app/tests/vectors.rs`, `app/tests/analysing.rs`, and beside `map.rs` and `placed.rs` in the core):
+  - A file that names a coordinate system only when read again left the map without one, and a raster that came later left the layer at its degrees. The map now
+    follows such a layer (`Map::follow`).
+  - Reading a file again and placing it lost each other: a change of the map's system ended a reload without a word, and a failed reload left a layer "being placed" for
+    ever. Jobs now say which of the two they are (`VectorJob`).
+  - Tiles drawn for the layout of vector layers alone were taken in after a raster changed the layout, and a raster that got its place late, or has no coordinate
+    system, never took the layout over. The layout is now given up in the frame a raster first has a place (`lay_tiles_anew`), with new numbers for all tiles.
+  - Contours written as DXF lay wrong on a map in another system than the lines. The layer now takes the system they were written in as its assumed one.
+  - A project that names no coordinate system counted as changed right after opening when a raster replaced what a vector layer below it had set.
+  - "Find the file" with a file of the wrong kind, and stopping it, replaced the name that a missing layer remembered. The layer now stays as it was, with a message.
+  - A map of vector layers could be zoomed in only to a millionth of all of them. Now to 20 levels of tiles below the one that shows all, a few millimetres of a country.
+  - Points that differ only in their last digits gave a view of no size. One rule in the core now gives such an extent a size (`Area::with_a_size`), for the window
+    and for pictures.
+  - Lines were between half as wide as asked and as wide, by the zoom, and half as wide again on a screen with two pixels to a point. Widths and sizes are points in
+    the window now, and a tile is drawn so that a line is as wide as asked in the middle of the sizes it is shown at: between 0.7 and 1.4 times. Saved pictures follow
+    the pixels of the screen too. If the rest shows in the real window, vector layers get levels in smaller steps.
+  - "No layers yet." in the panels that work on rasters reads "No raster layers yet.".
+  - Tests that could not fail were replaced (tiles are counted only when something was drawn in them; a tool is refused a vector layer's file by that reason), and
+    tests were added for a file that cannot be read, a stopped reading in a project, a raster without a system, and a system changed while a file is read.
 
 | | Upkeep | Comes with |
 |---|---|---|

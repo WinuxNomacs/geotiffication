@@ -512,7 +512,7 @@ fn draw_placed(
         .map(|raster| raster.extent())
         .chain(of_features)
         .reduce(|all, extent| all.with(&extent))
-        .map(with_a_size);
+        .map(Area::with_a_size);
     let Some(area) = area.or(everything) else {
         return Err(Error::new("the project shows nothing to draw"));
     };
@@ -587,37 +587,6 @@ fn draw_placed(
         credits,
         notes,
     })
-}
-
-/// A single point, or a level line, has no width or height to draw. This gives it some: a part of its coordinates, or 1
-/// around nothing.
-fn with_a_size(area: Area) -> Area {
-    let least = |centre: f64| (centre.abs() * 1e-6).max(1e-6);
-    let (x, y) = area.centre();
-    let grown = |from: f64, to: f64, centre: f64| match to - from > 0.0 {
-        true => (from, to),
-        false => (centre - least(centre), centre + least(centre)),
-    };
-    let ((west, east), (south, north)) = (
-        grown(area.west, area.east, x),
-        grown(area.south, area.north, y),
-    );
-    // As wide as it is high, when one of them was nothing.
-    let side = (east - west).max(north - south);
-    let wider = |from: f64, to: f64, was: f64| match was > 0.0 {
-        true => (from, to),
-        false => ((from + to - side) / 2.0, (from + to + side) / 2.0),
-    };
-    let ((west, east), (south, north)) = (
-        wider(west, east, area.width()),
-        wider(south, north, area.height()),
-    );
-    Area {
-        west,
-        south,
-        east,
-        north,
-    }
 }
 
 fn read(file: &Path) -> Result<Project> {

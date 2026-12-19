@@ -149,7 +149,13 @@ struct App {
     /// And about each layer of points, lines and polygons.
     vectors: HashMap<LayerId, vectors::VectorShown>,
     /// Vector layers that are being read again, or placed again on the map.
-    vector_jobs: Vec<(LayerId, Job<Result<vectors::OpenedVector, String>>)>,
+    vector_jobs: Vec<vectors::VectorJob>,
+    /// Files that tools wrote without a word of their coordinate system in them, such as contours in DXF.
+    written_in: Vec<(PathBuf, Crs)>,
+    /// Whether the tiles are laid out for vector layers alone.
+    division_is_of_vectors: bool,
+    /// Of the screen, as when the vector layers were last drawn.
+    pixels_per_point: f32,
     reader: Reader,
     tiles: Tiles,
     basemaps: Basemaps,
@@ -318,6 +324,9 @@ impl App {
             shown: HashMap::new(),
             vectors: HashMap::new(),
             vector_jobs: Vec::new(),
+            written_in: Vec::new(),
+            division_is_of_vectors: false,
+            pixels_per_point: 1.0,
             opening_vector: None,
             reader: Reader::new(context),
             tiles: Tiles::default(),
@@ -395,6 +404,7 @@ impl App {
         self.waiting.extend(dropped);
         #[cfg(target_os = "macos")]
         self.waiting.extend(macos::files::take());
+        self.follow_pixels(context.pixels_per_point());
         self.receive(&context);
         self.prepare_ruler();
 
@@ -687,7 +697,7 @@ impl App {
             };
             match (failed, self.opening_layer.take()) {
                 // A layer of a project keeps its place.
-                (Some(message), Some(queued)) => self.add_missing(queued, message),
+                (Some(message), Some(queued)) => self.not_opened(queued, message),
                 (Some(message), None) => {
                     self.forget(&file);
                     self.messages.push(message);
@@ -892,14 +902,9 @@ impl App {
             self.place_vectors_again(context);
             self.follow_crs(shown_before, &now, context);
         }
-        if self.shown.is_empty() && !self.vectors.is_empty() {
-            // The tiles were laid out for vector layers alone. From now on they follow the pixels of this raster.
-            self.tiles.clear();
-            self.division = None;
-            let vectors: Vec<LayerId> = self.vectors.keys().copied().collect();
-            for vector in vectors {
-                self.draw_vector_anew(vector);
-            }
+        if opened.info.crs.is_none() {
+            // Without a coordinate system it lies at its own numbers on any map, so it is placed as the map is now.
+            opened.map = self.map.crs().cloned();
         }
         let shown = Shown {
             file: opened.file.clone(),
@@ -1046,7 +1051,7 @@ impl App {
                 self.opening = None;
                 self.give_up_vector();
                 if let Some(queued) = self.opening_layer.take() {
-                    self.add_missing(queued, "Its opening was stopped.".into());
+                    self.not_opened(queued, "Its opening was stopped.".into());
                 }
             }
             Action::FindFile(layer) => self.find_file(layer, context, frame),
@@ -1516,7 +1521,8 @@ impl App {
                 }
                 LayerData::Vector(vector) => {
                     let placed = self.vectors.get(&layer.id())?.placed.as_ref().ok()?;
-                    saving::Content::Vector(placed.clone(), vector.style)
+                    let style = vectors::in_pixels(vector.style, pixels_per_point);
+                    saving::Content::Vector(placed.clone(), style)
                 }
                 _ => return None,
             };
@@ -1735,8 +1741,10 @@ impl App {
                     (self.messages).push(format!("{wrote} {}.", file.display()));
                     self.waiting.push_back(file);
                 }
-                Some(Some(Made::Drawn(file, contours))) => {
+                Some(Some(Made::Drawn(file, contours, crs))) => {
                     self.messages.push(making::drawn_text(&file, &contours));
+                    self.written_in.retain(|(written, _)| *written != file);
+                    self.written_in.extend(crs.map(|crs| (file.clone(), crs)));
                     self.waiting.push_back(file);
                 }
                 Some(Some(Made::Nothing)) => {}

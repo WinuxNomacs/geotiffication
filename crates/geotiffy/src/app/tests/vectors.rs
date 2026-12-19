@@ -45,9 +45,12 @@ fn a_vector_file_alone_is_shown_whole_with_its_description() {
     assert_eq!(layers(&mut window), ["areas"]);
     window
         .get_by_label("GeoJSON, 3 features, 1 with points, 1 with lines, 1 with polygons, WGS 84");
+    let layer = vector(&mut window, 0);
     let app = app(&mut window);
     assert_eq!(app.map.crs().unwrap().epsg, Some(4326));
-    assert!(app.tiles.count() > 0);
+    // Drawn, and not only asked for.
+    assert!(app.tiles.pictures(layer) > 0);
+    assert!(app.vectors[&layer].problem.is_none());
     let view = app.view.unwrap().area(app.canvas);
     let all = app.everything().unwrap();
     assert!((all.west, all.north) == (3.005, 44.995), "{all:?}");
@@ -72,7 +75,8 @@ fn a_single_point_gets_a_view_and_is_drawn() {
     assert!(view.scale.is_finite() && view.scale > 0.0, "{view:?}");
     // Far closer than the whole earth, which a point without a size would give.
     assert!(view.area(app.canvas).width() < 0.01);
-    assert!(app.tiles.count() > 0);
+    let layer = app.map.layers()[0].id();
+    assert!(app.tiles.pictures(layer) > 0);
 }
 
 #[test]
@@ -191,7 +195,13 @@ fn a_saved_picture_holds_the_vector_layers_and_never_replaces_their_files() {
     ));
     saving::save(&order, &at("map.png"), false).unwrap();
     let with_it = fs::read(at("map.png")).unwrap();
-    assert!(saving::save(&order, &at("areas.geojson"), true).is_err());
+    // A screen with two pixels to a point has lines of twice as many pixels.
+    let width = |order: &saving::Order| match &order.layers[1].content {
+        saving::Content::Vector(_, style) => (style.width, style.size),
+        _ => panic!("not a vector"),
+    };
+    let fine = app(&mut window).order(2.0).unwrap();
+    assert_eq!(width(&fine), (2.0 * width(&order).0, 2.0 * width(&order).1));
 
     click(&mut window, "Show areas");
     let order = app(&mut window).order(1.0).unwrap();
@@ -325,4 +335,238 @@ fn a_vector_layer_whose_file_is_missing_keeps_its_look_until_the_file_is_found()
     );
     assert_eq!(layer.opacity, 0.75);
     assert_eq!(extent(&mut window, 0).west, 500_100.0);
+}
+
+#[test]
+fn a_tile_is_drawn_with_lines_as_wide_as_asked_in_the_middle_of_its_sizes() {
+    let style = VectorStyle::nth(0);
+    let drawn = crate::app::vectors::for_tiles(style, 2.0);
+    // A tile is shown at between half its size and all of it.
+    let (narrowest, widest) = (drawn.width * 0.5, drawn.width);
+    let asked = style.width * 2.0;
+    assert!((narrowest * widest - asked * asked).abs() < 1e-3);
+    assert!((drawn.size / drawn.width - style.size / style.width).abs() < 1e-6);
+    assert_eq!((drawn.colour, drawn.fill), (style.colour, style.fill));
+}
+
+#[test]
+fn a_vector_file_that_cannot_be_read_is_a_message_and_no_layer() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("broken.geojson");
+    fs::write(&file, "{").unwrap();
+    let mut window = open(&[&file]);
+    assert!(layers(&mut window).is_empty());
+    window.get_by_label_contains("broken.geojson");
+    let app = app(&mut window);
+    assert_eq!(app.messages.len(), 1);
+    assert!(app.recent.is_empty() && app.vectors.is_empty());
+}
+
+fn degrees() -> [(f64, f64); 3] {
+    [(3.005, 44.985), (3.02, 44.985), (3.02, 44.995)]
+}
+
+#[test]
+fn a_reloaded_file_that_names_a_coordinate_system_gives_it_to_the_map() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = |name: &str| folder.path().join(name);
+    test_files::write_shapefile(&at("areas.shp"), &[&degrees()], None);
+    test_files::write(&at("heights.tif"), "ZSTD");
+    let mut window = open(&[&at("areas.shp")]);
+    assert!(app(&mut window).map.crs().is_none());
+    window.get_by_label_contains("no coordinate system");
+
+    for ending in ["shp", "shx", "dbf"] {
+        fs::remove_file(at(&format!("areas.{ending}"))).unwrap();
+    }
+    test_files::write_shapefile(&at("areas.shp"), &[&degrees()], Some(4326));
+    click(&mut window, "More for areas");
+    click(&mut window, "Reload");
+    wait(&mut window, "the file", is_quiet);
+    assert_eq!(app(&mut window).map.crs().unwrap().epsg, Some(4326));
+    assert_eq!(extent(&mut window, 0).west, 3.005);
+
+    // A raster takes the map over, and the layer follows to where its degrees are in metres.
+    app(&mut window).waiting.push_back(at("heights.tif"));
+    wait(&mut window, "the raster", is_quiet);
+    assert_eq!(app(&mut window).map.crs().unwrap().epsg, Some(32631));
+    let west = extent(&mut window, 1).west;
+    assert!((500_000.0..503_000.0).contains(&west), "{west}");
+}
+
+#[test]
+fn reading_a_file_again_and_placing_it_do_not_lose_each_other() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("areas.geojson");
+    write_geojson(&file, &[SQUARE]);
+    let mut window = open(&[&file]);
+    let context = window.ctx.clone();
+    let layer = vector(&mut window, 0);
+
+    // Read again while the map changes: the file is read all the same, and placed.
+    write_geojson(&file, &[SQUARE, POINT]);
+    app(&mut window).reload_vector(layer, &context);
+    app(&mut window).place_vectors_again(&context);
+    wait(&mut window, "the file", is_quiet);
+    let shown = &app(&mut window).vectors[&layer];
+    assert_eq!(shown.features.info().features, 2);
+    assert!(shown.placed.is_ok() && shown.problem.is_none());
+
+    // Read again in vain while it is being placed: what is in memory gets its place, and the reason stays.
+    fs::write(&file, "{").unwrap();
+    app(&mut window).place_vectors_again(&context);
+    app(&mut window).reload_vector(layer, &context);
+    wait(&mut window, "the file", is_quiet);
+    let shown = &app(&mut window).vectors[&layer];
+    assert!(shown.placed.is_ok(), "it is still being placed");
+    assert!(shown.problem.is_some());
+    assert_eq!(shown.features.info().features, 2);
+}
+
+#[test]
+fn a_file_placed_while_the_map_changes_ends_where_the_map_is() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("areas.geojson");
+    write_geojson(&file, &[SQUARE]);
+    let other = folder.path().join("first.geojson");
+    write_geojson(&other, &[POINT]);
+    let mut window = open(&[&other]);
+    let context = window.ctx.clone();
+    app(&mut window).open_vector(file, None, &context);
+    app(&mut window).change_crs(Crs::from_epsg(3857).unwrap(), &context);
+    wait(&mut window, "the places", is_quiet);
+    assert_eq!(layers(&mut window), ["areas", "first"]);
+    let square = extent(&mut window, 0);
+    assert!((square.west - 334_500.0).abs() < 1000.0, "{square:?}");
+}
+
+#[test]
+fn a_raster_without_a_coordinate_system_takes_the_tiles_over_too() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = |name: &str| folder.path().join(name);
+    let outline = [(1.0, -1.0), (3.0, -1.0), (3.0, -3.0)];
+    test_files::write_shapefile(&at("areas.shp"), &[&outline], None);
+    test_files::write_numbers(&at("scan.tif"), (4, 4), &[7_u8; 16]);
+    let mut window = open(&[&at("areas.shp")]);
+    assert_eq!(app(&mut window).division.unwrap().corner, (1.0, -1.0));
+    app(&mut window).waiting.push_back(at("scan.tif"));
+    wait(&mut window, "the raster", is_quiet);
+    let app = app(&mut window);
+    assert!(app.map.crs().is_none());
+    let division = app.division.unwrap();
+    assert_eq!((division.corner, division.unit), ((0.0, 0.0), 1.0));
+    let layer = app.map.layers()[1].id();
+    assert!(app.tiles.pictures(layer) > 0);
+}
+
+#[test]
+fn a_small_layer_far_from_another_can_be_seen_large() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = |name: &str| folder.path().join(name);
+    let near = [
+        (500_000.0, 4_000_000.0),
+        (500_100.0, 4_000_000.0),
+        (500_100.0, 4_000_100.0),
+    ];
+    let far = [
+        (1_500_000.0, 4_000_000.0),
+        (1_500_100.0, 4_000_000.0),
+        (1_500_100.0, 4_000_100.0),
+    ];
+    test_files::write_shapefile(&at("near.shp"), &[&near], Some(32631));
+    test_files::write_shapefile(&at("far.shp"), &[&far], Some(32631));
+    let mut window = open(&[&at("near.shp"), &at("far.shp")]);
+    let app = app(&mut window);
+    let (finest, coarsest) = app.scales(app.canvas).unwrap();
+    // A centimetre in a point, where a hundred metres are all there is to one of them.
+    assert!(finest < 0.01, "{finest}");
+    assert!(coarsest > 1000.0, "{coarsest}");
+}
+
+#[test]
+fn a_project_without_a_coordinate_system_is_unchanged_once_a_raster_has_set_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let (file, mut project, _) = project(folder.path());
+    // The raster on top, so that the vector layer below is opened first and sets the system for a moment.
+    project.layers.reverse();
+    project.crs = None;
+    let LayerContent::Vector {
+        file: areas,
+        assumed,
+        ..
+    } = &mut project.layers[1].content
+    else {
+        panic!("not a vector")
+    };
+    *assumed = None;
+    test_files::write_shapefile(areas, &[&degrees()], Some(4326));
+    project.save(&file, true).unwrap();
+    let mut window = window();
+    app(&mut window).waiting.push_back(file);
+    wait(&mut window, "the project", is_quiet);
+    assert_eq!(layers(&mut window), ["Hills", "Fields"]);
+    assert_eq!(app(&mut window).map.crs().unwrap().epsg, Some(32617));
+    assert!(!app(&mut window).project_has_changes());
+}
+
+#[test]
+fn a_file_of_the_wrong_kind_leaves_a_missing_layer_as_it_was() {
+    let folder = tempfile::tempdir().unwrap();
+    let (file, _, style) = project(folder.path());
+    let at = |name: &str| folder.path().join(name);
+    fs::remove_file(at("areas.shp")).unwrap();
+    let mut window = window();
+    app(&mut window).waiting.push_back(file);
+    wait(&mut window, "the project", is_quiet);
+    let missing = app(&mut window).map.layers()[0].id();
+    let context = window.ctx.clone();
+    // A raster, under a name that vector files have.
+    fs::copy(at("hills.tif"), at("wrong.geojson")).unwrap();
+    let found = at("wrong.geojson");
+    app(&mut window).find_file_with(missing, &context, move || Ok(Some(found)));
+    wait(&mut window, "the file", is_quiet);
+    assert_eq!(layers(&mut window), ["Fields", "Hills"]);
+    let LayerData::Missing(data) = &app(&mut window).map.layers()[0].data else {
+        panic!("not missing");
+    };
+    assert_eq!(data.file, at("areas.shp"));
+    let MissingLook::Vector {
+        style: kept,
+        assumed,
+    } = &data.look
+    else {
+        panic!("not the look of a vector layer")
+    };
+    assert_eq!(
+        (*kept, assumed.as_ref().unwrap().epsg),
+        (style, Some(32617))
+    );
+    window.get_by_label_contains("wrong.geojson");
+    assert!(!app(&mut window).project_has_changes());
+}
+
+#[test]
+fn a_vector_layer_of_a_project_whose_reading_is_stopped_keeps_its_place() {
+    let folder = tempfile::tempdir().unwrap();
+    let (file, project, _) = project(folder.path());
+    let mut window = window();
+    let context = window.ctx.clone();
+    app(&mut window).waiting.push_back(file);
+    // Not `wait`, whose last step would take the file in.
+    for _ in 0..2000 {
+        if app(&mut window).opening_vector.is_some() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+        window.step();
+    }
+    assert!(app(&mut window).opening_vector.is_some());
+    app(&mut window).act(Action::GiveUpOpening, &context, None);
+    wait(&mut window, "the project", is_quiet);
+    assert_eq!(layers(&mut window), ["Fields", "Hills"]);
+    let LayerData::Missing(data) = &app(&mut window).map.layers()[0].data else {
+        panic!("not missing");
+    };
+    assert_eq!(data.reason, "Its opening was stopped.");
+    assert_eq!(app(&mut window).current_project().layers, project.layers);
 }

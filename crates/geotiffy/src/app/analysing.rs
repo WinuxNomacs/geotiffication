@@ -361,7 +361,7 @@ impl Analysing {
     ) {
         if rasters.is_empty() {
             self.computing.making.rest();
-            ui.weak("No layers yet.");
+            ui.weak("No raster layers yet.");
             return;
         }
         let before = self.tool;
@@ -570,7 +570,7 @@ impl Analysing {
             }
             _ => {
                 ui.weak(match self.tool {
-                    _ if rasters.is_empty() => "No layers yet.",
+                    _ if rasters.is_empty() => "No raster layers yet.",
                     Tool::Profile if self.drawn().and_then(Measuring::line).is_none() => {
                         "Draw a line on the map to see the values along it."
                     }

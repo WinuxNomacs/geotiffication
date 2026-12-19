@@ -40,6 +40,8 @@ pub struct Opening {
     pub job: Job<Result<OpenedVector, String>>,
     /// How a project says the layer looks, and what its numbers are taken to be in.
     pub look: Option<(VectorStyle, Option<Crs>)>,
+    /// What this program wrote the file in, for a file that cannot say so itself.
+    pub written_in: Option<Crs>,
 }
 
 /// Reads a file whole and places it on a map. Not for the thread of the window.
@@ -64,28 +66,25 @@ pub fn place(features: Arc<Features>, assumed: Option<&Crs>, map: Option<&Crs>) 
     }
 }
 
-/// An extent that a view or a tile can show: a single point, or a level line, gets a size.
-pub fn with_a_size(area: Area) -> Area {
-    let (x, y) = area.centre();
-    let side = area.width().max(area.height());
-    // Of nothing at all, a part of its coordinates: about a metre at a million metres, and far less than a second in degrees.
-    let side = match side > 0.0 {
-        true => side,
-        false => (x.abs().max(y.abs()) * 1e-6).max(1e-6),
-    };
-    let grown = |from: f64, to: f64, centre: f64| match to > from {
-        true => (from, to),
-        false => (centre - side / 2.0, centre + side / 2.0),
-    };
-    let ((west, east), (south, north)) = (
-        grown(area.west, area.east, x),
-        grown(area.south, area.north, y),
-    );
-    Area {
-        west,
-        south,
-        east,
-        north,
+/// A job that reads the file of a layer again, or only places its features again.
+pub struct VectorJob {
+    pub layer: LayerId,
+    pub is_reload: bool,
+    pub job: Job<Result<OpenedVector, String>>,
+}
+
+/// The look of a layer as a tile is drawn in. The window counts widths and sizes in points, a tile has the pixels of the
+/// screen, and is shown at between half its size and all of it: so that a line is as wide as asked in the middle of that.
+pub fn for_tiles(style: VectorStyle, pixels_per_point: f32) -> VectorStyle {
+    in_pixels(style, pixels_per_point * std::f32::consts::SQRT_2)
+}
+
+/// The look of a layer in a picture that has so many pixels to a point.
+pub fn in_pixels(style: VectorStyle, pixels_per_point: f32) -> VectorStyle {
+    VectorStyle {
+        width: style.width * pixels_per_point,
+        size: style.size * pixels_per_point,
+        ..style
     }
 }
 
@@ -99,7 +98,13 @@ impl App {
     ) {
         let progress = Progress::default();
         let (path, map, watched) = (file.clone(), self.map.crs().cloned(), progress.clone());
-        let assumed = look.as_ref().and_then(|look| look.1.clone());
+        let written_in = (self.written_in.iter())
+            .find(|(written, _)| look.is_none() && *written == file)
+            .map(|(_, crs)| crs.clone());
+        let assumed = match &look {
+            Some(look) => look.1.clone(),
+            None => written_in.clone(),
+        };
         let job = Job::start(context, move || {
             open(&path, assumed.as_ref(), map.as_ref(), &watched)
         });
@@ -108,6 +113,7 @@ impl App {
             progress,
             job,
             look,
+            written_in,
         });
     }
 
@@ -119,7 +125,7 @@ impl App {
         let failed = match opening.job.result() {
             None => return self.opening_vector = Some(opening),
             Some(Some(Ok(opened))) => {
-                let added = self.add_vector(opened, opening.look, context);
+                let added = self.add_vector(opened, opening.look, opening.written_in, context);
                 match self.opening_layer.take() {
                     Some(queued) => self.opened_queued(queued, Some(added)),
                     None => self.opened(&opening.file),
@@ -131,7 +137,7 @@ impl App {
         };
         match self.opening_layer.take() {
             // A layer of a project keeps its place.
-            Some(queued) => self.add_missing(queued, failed),
+            Some(queued) => self.not_opened(queued, failed),
             None => {
                 self.forget(&opening.file);
                 self.messages.push(failed);
@@ -155,6 +161,7 @@ impl App {
         &mut self,
         opened: OpenedVector,
         look: Option<(VectorStyle, Option<Crs>)>,
+        written_in: Option<Crs>,
         context: &egui::Context,
     ) -> LayerId {
         let info = opened.features.info().clone();
@@ -167,7 +174,9 @@ impl App {
         }
         let is_vector = |layer: &&geotiffy_core::Layer| matches!(layer.data, LayerData::Vector(_));
         let others = self.map.layers().iter().filter(is_vector).count();
-        let (style, assumed) = look.unwrap_or((VectorStyle::nth(others), None));
+        // A file that names its coordinate system needs no other.
+        let written_in = written_in.filter(|_| info.crs.is_none());
+        let (style, assumed) = look.unwrap_or((VectorStyle::nth(others), written_in));
         let data = LayerData::Vector(Box::new(VectorLayer {
             info,
             style,
@@ -181,19 +190,28 @@ impl App {
             problem: None,
         };
         self.vectors.insert(layer, shown);
-        self.refresh_vector(layer, opened, context);
+        self.refresh_vector(layer, opened, true, context);
         layer
     }
 
     /// Shows a vector layer as its file has just been read, or as it has just been placed.
-    fn refresh_vector(&mut self, layer: LayerId, opened: OpenedVector, context: &egui::Context) {
-        let map = self.map.crs().cloned();
+    /// `is_read` says that the file was read, and not only placed again: then what was wrong with it is over.
+    fn refresh_vector(
+        &mut self,
+        layer: LayerId,
+        opened: OpenedVector,
+        is_read: bool,
+        context: &egui::Context,
+    ) {
         let Some(LayerData::Vector(vector)) = self.map.layer_mut(layer).map(|it| &mut it.data)
         else {
             return;
         };
         vector.info = opened.features.info().clone();
         let own = vector.crs().cloned();
+        // A file that names a coordinate system only now gives it to a map that has none, as a first layer does.
+        self.map.follow(layer);
+        let map = self.map.crs().cloned();
         // A layer that set the system of the map was placed before the map had one, at its own numbers, which are those of
         // the map now.
         let is_placed_here = opened.map == map || (opened.map.is_none() && own == map);
@@ -201,7 +219,9 @@ impl App {
             return;
         };
         shown.features = opened.features;
-        shown.problem = None;
+        if is_read {
+            shown.problem = None;
+        }
         shown.placed = match is_placed_here {
             true => opened.placed.map(Arc::new),
             // The map has got another system while the file was being read.
@@ -227,6 +247,7 @@ impl App {
         };
         self.last_number += 1;
         shown.version.style = self.last_number;
+        let style = for_tiles(style, self.pixels_per_point);
         let source = shown.placed.as_ref().ok().map(|features| Source {
             version: shown.version,
             what: What::Vector {
@@ -246,6 +267,12 @@ impl App {
 
     /// Places a vector layer on the map as it is now, from the features that are in memory.
     fn place_vector_again(&mut self, layer: LayerId, context: &egui::Context) {
+        // A file that is being read again is read once more, and placed on the map as it is now: placing alone would end
+        // the reading without a word.
+        let is_reloading = |job: &VectorJob| job.layer == layer && job.is_reload;
+        if self.vector_jobs.iter().any(is_reloading) {
+            return self.reload_vector(layer, context);
+        }
         let Some(shown) = self.vectors.get(&layer) else {
             return;
         };
@@ -254,8 +281,12 @@ impl App {
         let job = Job::start(context, move || {
             Ok(place(features, assumed.as_ref(), map.as_ref()))
         });
-        self.vector_jobs.retain(|(other, _)| *other != layer);
-        self.vector_jobs.push((layer, job));
+        self.vector_jobs.retain(|other| other.layer != layer);
+        self.vector_jobs.push(VectorJob {
+            layer,
+            is_reload: false,
+            job,
+        });
     }
 
     /// Places every vector layer again, after the map has got another coordinate system. Until then they are not shown.
@@ -282,25 +313,35 @@ impl App {
         let job = Job::start(context, move || {
             open(&file, assumed.as_ref(), map.as_ref(), &Progress::default())
         });
-        self.vector_jobs.retain(|(other, _)| *other != layer);
-        self.vector_jobs.push((layer, job));
+        self.vector_jobs.retain(|other| other.layer != layer);
+        self.vector_jobs.push(VectorJob {
+            layer,
+            is_reload: true,
+            job,
+        });
     }
 
     pub(super) fn receive_vector_jobs(&mut self, context: &egui::Context) {
         let mut finished = Vec::new();
-        self.vector_jobs.retain(|(layer, job)| match job.result() {
+        self.vector_jobs.retain(|job| match job.job.result() {
             None => true,
             Some(result) => {
-                finished.push((*layer, result));
+                finished.push((job.layer, job.is_reload, result));
                 false
             }
         });
-        for (layer, result) in finished {
+        for (layer, is_reload, result) in finished {
             match result.unwrap_or_else(|| Err("Reading it stopped unexpectedly".into())) {
-                Ok(opened) => self.refresh_vector(layer, opened, context),
+                Ok(opened) => self.refresh_vector(layer, opened, is_reload, context),
                 Err(message) => {
-                    if let Some(shown) = self.vectors.get_mut(&layer) {
-                        shown.problem = Some(message);
+                    let Some(shown) = self.vectors.get_mut(&layer) else {
+                        continue;
+                    };
+                    shown.problem = Some(message);
+                    // The reading took the place of a job that was placing the layer. What is in memory still has to
+                    // get its place.
+                    if is_reload && shown.placed.is_err() {
+                        self.place_vector_again(layer, context);
                     }
                 }
             }
@@ -310,13 +351,13 @@ impl App {
     /// Forgets a vector layer, with all its features.
     pub(super) fn forget_vector(&mut self, layer: LayerId) {
         self.vectors.remove(&layer);
-        self.vector_jobs.retain(|(other, _)| *other != layer);
+        self.vector_jobs.retain(|other| other.layer != layer);
     }
 
     /// Where the features of a vector layer lie on the map. `None` when it has no place there, or holds nothing to show.
     pub(super) fn vector_extent(&self, layer: LayerId) -> Option<Area> {
         let placed = self.vectors.get(&layer)?.placed.as_ref().ok()?;
-        placed.extent().map(with_a_size)
+        placed.extent().map(Area::with_a_size)
     }
 
     /// The part of the map that holds every vector layer.
@@ -335,5 +376,36 @@ impl App {
                 LayerData::Vector(vector) => Some((layer.name.clone(), vector.info.path.clone())),
                 _ => None,
             })
+    }
+}
+
+impl App {
+    /// Has every tile laid out and drawn anew. The tiles of vector layers alone begin where their features do; once a
+    /// raster has a place they begin where it does, so that its pixels are shown as they are.
+    pub(super) fn lay_tiles_anew(&mut self) {
+        self.tiles.clear();
+        self.division = None;
+        // What is asked for names tiles of the old layout, and what is drawn of it must not be taken in.
+        self.reader.want(Vec::new());
+        let layers: Vec<LayerId> = self.vectors.keys().copied().collect();
+        for layer in layers {
+            if let Some(shown) = self.vectors.get_mut(&layer) {
+                self.last_number += 1;
+                shown.version.file = self.last_number;
+            }
+            self.draw_vector_anew(layer);
+        }
+    }
+
+    /// Draws the vector layers anew when the screen has got more or fewer pixels to a point.
+    pub(super) fn follow_pixels(&mut self, pixels_per_point: f32) {
+        if self.pixels_per_point == pixels_per_point {
+            return;
+        }
+        self.pixels_per_point = pixels_per_point;
+        let layers: Vec<LayerId> = self.vectors.keys().copied().collect();
+        for layer in layers {
+            self.draw_vector_anew(layer);
+        }
     }
 }

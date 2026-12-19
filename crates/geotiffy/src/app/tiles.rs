@@ -125,6 +125,15 @@ impl Tiles {
         self.kept.len()
     }
 
+    /// How many tiles of a layer hold something that was drawn.
+    #[cfg(test)]
+    pub fn pictures(&self, layer: LayerId) -> usize {
+        let of_layer = self.kept.iter().filter(|(key, _)| key.layer == layer);
+        of_layer
+            .filter(|(_, tile)| matches!(tile.picture, Content::Picture(_)))
+            .count()
+    }
+
     pub fn clear(&mut self) {
         self.kept.clear();
     }

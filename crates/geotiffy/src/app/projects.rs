@@ -30,6 +30,8 @@ pub struct Current {
     pub file: PathBuf,
     /// As it was saved, or as its file says, with the styles that the layers really opened in.
     pub saved: Project,
+    /// Its file names no coordinate system, so the map takes that of its layers while they open.
+    pub follows_layers: bool,
 }
 
 /// A layer of a project that waits to be opened.
@@ -99,7 +101,13 @@ impl App {
                     let is_same = saving.map_number == self.map_number;
                     if is_same {
                         let saved = project;
-                        self.set_project(Some(Current { file, saved }), context);
+                        let follows_layers = false;
+                        let current = Current {
+                            file,
+                            saved,
+                            follows_layers,
+                        };
+                        self.set_project(Some(current), context);
                     }
                     match saving.then {
                         Some(leaving) if is_same => self.leave_at_once(leaving, context),
@@ -206,7 +214,21 @@ impl App {
         {
             layer.content = content;
             let crs = &mut current.saved.crs;
-            *crs = crs.take().or_else(|| self.map.crs().cloned());
+            // A project that names no coordinate system has that of its layers, which is settled once all are open: a
+            // raster replaces what a vector layer below it set.
+            match current.follows_layers {
+                true => *crs = self.map.crs().cloned(),
+                false => *crs = crs.take().or_else(|| self.map.crs().cloned()),
+            }
+        }
+    }
+
+    /// A layer of a project whose file could not be opened stays in its place as a missing one. A file that was chosen
+    /// for a missing layer and is not what the layer shows leaves that layer as it was, with the name it had.
+    pub(super) fn not_opened(&mut self, queued: Queued, reason: String) {
+        match queued.replaces {
+            Some(_) => self.messages.push(reason),
+            None => self.add_missing(queued, reason),
         }
     }
 
@@ -517,7 +539,13 @@ impl App {
             });
         }
         let file = next.file;
-        self.set_project(Some(Current { file, saved }), context);
+        let follows_layers = saved.crs.is_none();
+        let current = Current {
+            file,
+            saved,
+            follows_layers,
+        };
+        self.set_project(Some(current), context);
     }
 
     fn set_project(&mut self, project: Option<Current>, context: &egui::Context) {

@@ -13,6 +13,9 @@ use super::tiles::{Division, Seen};
 use super::view::View;
 use super::{ANALYSE, App, EDIT, EXPORT, Leaving, background, measuring};
 
+/// Without a raster, all vector layers together are so many pixels of level 0 along their longer side: a few tiles.
+const VECTOR_UNITS: f64 = 2048.0;
+
 impl App {
     pub(super) fn show_map(&mut self, ui: &mut Ui, frame: Option<&eframe::Frame>) {
         let window = ui.max_rect();
@@ -34,7 +37,15 @@ impl App {
         if self.view.is_none() {
             self.view = (self.everything()).map(|area| View::of(&area, window.size()));
         }
+        let has_raster = |app: &Self| {
+            let mut layers = app.map.layers().iter();
+            layers.any(|layer| app.position(layer.id()).is_some())
+        };
+        if self.division_is_of_vectors && has_raster(self) {
+            self.lay_tiles_anew();
+        }
         if self.division.is_none() {
+            self.division_is_of_vectors = false;
             // Tiles that begin where the lowest layer does show its pixels, and its overviews, as they are.
             let mut layers = self.map.layers().iter().rev();
             let lowest = layers.find_map(|layer| self.position(layer.id()));
@@ -46,8 +57,9 @@ impl App {
             if let (None, Some(all)) = (self.division, self.everything_of_vectors()) {
                 self.division = Some(Division {
                     corner: (all.west, all.north),
-                    unit: all.width().max(all.height()) / 2048.0,
+                    unit: all.width().max(all.height()) / VECTOR_UNITS,
                 });
+                self.division_is_of_vectors = true;
             }
         }
         // Also when the last layer has gone, and the view with it.
@@ -278,29 +290,9 @@ impl App {
         view: &mut View,
         is_held: bool,
     ) {
-        let Some(all) = self.everything() else {
+        let Some(scales) = self.scales(window) else {
             return;
         };
-        let smallest = (self.map.layers().iter())
-            .filter_map(|layer| self.position(layer.id()))
-            .map(|position| position.pixel_size)
-            .fold(f64::INFINITY, f64::min);
-        // Vector layers have no pixels: as far in as a millionth of all of them, which shows a metre of a country.
-        let finest = (self.everything_of_vectors()).map_or(f64::INFINITY, |all| {
-            all.width().max(all.height()) / 1e6 * 200.0
-        });
-        let smallest = smallest.min(finest);
-        // From a pixel that is 200 points wide, to all layers together in 20 points.
-        let mut largest = all.width().max(all.height()) / 20.0;
-        let mut smallest = smallest / 200.0;
-        if let Some(world) = self.world() {
-            let side = world.width().max(world.height());
-            // Until everything that the coordinate system is made for is seen.
-            largest = largest.max(side / f64::from(window.width().min(window.height()).max(1.0)));
-            // Without a raster, as far as the finest tiles that a service can have.
-            smallest = smallest.min(side / 256.0 / f64::from(1 << FINEST_LEVEL));
-        }
-        let scales = (smallest, largest.max(smallest));
         // The left button paints while the brush is chosen.
         let is_painting = map.dragged_by(egui::PointerButton::Primary) && self.brush().is_some();
         if map.dragged() && !is_painting && !is_held {
@@ -335,9 +327,37 @@ impl App {
         if pressed(Key::Minus) {
             view.zoom(window, window.center(), 0.5, scales);
         }
-        if pressed(Key::Home) {
+        if pressed(Key::Home)
+            && let Some(all) = self.everything()
+        {
             *view = View::of(&all, window.size());
         }
+    }
+
+    /// How far the map can be zoomed in and out: the least and the most of the map in a point of the window.
+    pub(super) fn scales(&self, window: Rect) -> Option<(f64, f64)> {
+        let all = self.everything()?;
+        let smallest = (self.map.layers().iter())
+            .filter_map(|layer| self.position(layer.id()))
+            .map(|position| position.pixel_size)
+            .fold(f64::INFINITY, f64::min);
+        // Vector layers have no pixels. Their tiles go 20 levels below the one that shows all of them, which is a few
+        // millimetres of a country, and a small layer beside a far one can still be seen large.
+        let finest = (self.everything_of_vectors()).map_or(f64::INFINITY, |all| {
+            all.width().max(all.height()) / VECTOR_UNITS / f64::from(1 << 20) * 200.0
+        });
+        let smallest = smallest.min(finest);
+        // From a pixel that is 200 points wide, to all layers together in 20 points.
+        let mut largest = all.width().max(all.height()) / 20.0;
+        let mut smallest = smallest / 200.0;
+        if let Some(world) = self.world() {
+            let side = world.width().max(world.height());
+            // Until everything that the coordinate system is made for is seen.
+            largest = largest.max(side / f64::from(window.width().min(window.height()).max(1.0)));
+            // Without a raster, as far as the finest tiles that a service can have.
+            smallest = smallest.min(side / 256.0 / f64::from(1 << FINEST_LEVEL));
+        }
+        Some((smallest, largest.max(smallest)))
     }
 
     /// One pixel of the layer for each pixel of the screen.

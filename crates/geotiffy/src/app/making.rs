@@ -103,7 +103,7 @@ pub enum Made {
     Nothing,
     Done(PathBuf),
     /// Lines, which become a vector layer.
-    Drawn(PathBuf, Contours),
+    Drawn(PathBuf, Contours, Option<Crs>),
     Failed(String),
 }
 
@@ -214,8 +214,10 @@ impl Order {
                 }
                 Recipe::Contours { band, levels, .. } => {
                     let source = &sources[0];
+                    // As the engine draws them: in the system asked for, or else in that of the raster.
+                    let crs = (options.crs.clone()).or_else(|| source.info().crs.clone());
                     return write_contours(source, *band, levels, result, options, on_progress)
-                        .map(|contours| Made::Drawn(result.to_owned(), contours));
+                        .map(|contours| Made::Drawn(result.to_owned(), contours, crs));
                 }
             }
             .map(|()| Made::Done(result.to_owned()))
