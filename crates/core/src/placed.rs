@@ -397,7 +397,7 @@ impl PlacedRaster {
 }
 
 /// The most pixels in one drawing.
-const MAX_DRAWING: usize = 16 * 1024 * 1024;
+pub(crate) const MAX_DRAWING: usize = 16 * 1024 * 1024;
 
 fn quarters(part: Window) -> [Window; 4] {
     // Cut between cells, so that no cell is drawn by halves.

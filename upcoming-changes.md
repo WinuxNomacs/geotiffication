@@ -229,9 +229,28 @@ Planned 2026-12-17 with the user, from reading the code and GDAL's source.
 
 ### What can draw them, checked 2026-12-17 from crates.io and GitHub
 
-Our own was chosen at the start of part 2, if its speed holds: in lines with corners close together, the cover of a pixel is best taken from its distance to the nearest
-piece, and fills need only a small pass over the rows. It is written (`ink.rs` on the branch `vector-map`), but not timed yet. Next: draw a placed `Features` into a tile, and time one with
-a million corners.
+Our own was chosen at the start of part 2, and its speed holds: in lines with corners close together, the cover of a pixel is best taken from its distance to the
+nearest piece, and fills need only a small pass over the rows (`ink.rs`).
+
+### Results of part 2, so far
+
+On the branch `vector-map`, in the worktree `../geotiffy-vector` on the Mac. Not merged.
+
+- **Built and tested (2026-12-19):** features placed on a map and drawn into a tile (`PlacedFeatures` and `VectorStyle` in `crates/core/src/placed_features.rs`, tests beside
+  it). The corners are converted to the coordinate system of the map once. A tile finds its shapes in a tree of boxes, and of a ring with more than 256 corners it reads only
+  the runs of 16 that lie in it. For a fill, a run outside the tile counts as one side from its first corner to its last, which adds the same to every row. Runs smaller than
+  half a pixel are drawn as one piece. What lies far outside is cut off before the numbers are shortened, so that a field of a million kilometres is as exact as a small one.
+- **Measured on the Mac (Apple silicon), a tile of 256 pixels, 100 rings of 10,000 corners each:**
+
+  | What the tile shows | As lines | As filled polygons |
+  |---|---|---|
+  | All of them, a million corners | 10 ms | 27 ms |
+  | A tenth of the width | 1.3 ms | 8.9 ms |
+  | A hundredth of the width | 0.1 ms | 5.2 ms |
+
+  Placing them takes 5 to 8 ms. The measurement is the ignored test `time_a_million_corners`.
+- PROJ gives even the poles a place in Web Mercator. Only a point that no system holds, such as a latitude of 100 degrees, is counted as missing.
+- **Next:** a vector layer as a kind of layer of the map (`LayerData` in `map.rs`, `Drawn` in `map_picture.rs`), then projects and `picture`, then the window, `view` and Python.
 
 | | Upkeep | Comes with |
 |---|---|---|

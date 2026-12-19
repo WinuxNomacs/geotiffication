@@ -114,15 +114,15 @@ pub struct FeatureShape<'a> {
 #[derive(Debug)]
 pub struct Features {
     info: VectorInfo,
-    corners: Vec<(f64, f64)>,
+    pub(crate) corners: Vec<(f64, f64)>,
     /// One for each corner, or none at all. NaN for a corner without a height.
     heights: Vec<f64>,
     /// Where each run of corners ends.
-    rings: Vec<u32>,
+    pub(crate) rings: Vec<u32>,
     /// What each shape is, and where its rings end.
-    shapes: Vec<(ShapeKind, u32)>,
+    pub(crate) shapes: Vec<(ShapeKind, u32)>,
     /// Where the shapes of each feature end.
-    ends: Vec<u32>,
+    pub(crate) ends: Vec<u32>,
     /// In the order of the columns.
     entries: Vec<Entries>,
 }
@@ -178,7 +178,7 @@ impl Features {
 }
 
 /// From where to where the parts of one of them go, when each only says where its own end.
-fn between<T>(all: &[T], index: usize, end: impl Fn(&T) -> u32) -> (usize, usize) {
+pub(crate) fn between<T>(all: &[T], index: usize, end: impl Fn(&T) -> u32) -> (usize, usize) {
     let first = index.checked_sub(1).map_or(0, |before| end(&all[before]));
     (first as usize, end(&all[index]) as usize)
 }
@@ -313,6 +313,60 @@ fn open(path: &Path, on_progress: OnProgress) -> Result<Features> {
     }
     report(on_progress, 1, 1)?;
     Ok(reading.finish())
+}
+
+/// The shapes of one feature made in memory: the kind of each, and its rings.
+#[cfg(test)]
+pub(crate) type Shapes = Vec<(ShapeKind, Vec<Vec<(f64, f64)>>)>;
+
+#[cfg(test)]
+impl Features {
+    /// Features made in memory: for each one its shapes, and for each shape its rings.
+    pub(crate) fn from_shapes(crs: Option<Crs>, features: &[Shapes]) -> Features {
+        let mut reading = Reading {
+            found: Features {
+                info: VectorInfo {
+                    path: PathBuf::new(),
+                    format: "memory",
+                    file_size: 0,
+                    crs,
+                    extent: None,
+                    features: 0,
+                    points: 0,
+                    lines: 0,
+                    polygons: 0,
+                    without_place: 0,
+                    corners: 0,
+                    heights: None,
+                    columns: Vec::new(),
+                },
+                corners: Vec::new(),
+                heights: Vec::new(),
+                rings: Vec::new(),
+                shapes: Vec::new(),
+                ends: Vec::new(),
+                entries: Vec::new(),
+            },
+            shared: Vec::new(),
+            memory: 0,
+            kinds: [0; 3],
+            without_place: 0,
+        };
+        for shapes in features {
+            for (kind, rings) in shapes {
+                for ring in rings {
+                    let found = &mut reading.found;
+                    found.corners.extend(ring);
+                    found.rings.push(found.corners.len() as u32);
+                }
+                reading.end_shape(*kind).unwrap();
+                reading.kinds[*kind as usize] += 1;
+            }
+            reading.without_place += usize::from(shapes.is_empty());
+            reading.found.ends.push(reading.found.shapes.len() as u32);
+        }
+        reading.finish()
+    }
 }
 
 /// Features as they come from the file.

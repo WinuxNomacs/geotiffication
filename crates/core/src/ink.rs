@@ -138,17 +138,17 @@ impl Ink {
             // Each pixel gets what it has more than the one to the left of it.
             let per_pixel = tall / (right - left);
             let mut before = 0.0;
-            for column in first..=(right as usize).min(self.width) {
+            let last = (right as usize).min(self.width);
+            for (column, sum) in (first..).zip(&mut sums[first..=last]) {
                 // What lies to the right of the side, from its beginning up to the end of this pixel.
                 let edge = (column as f32 + 1.0).min(right) - left;
                 let beyond = (column as f32 + 1.0 - right).max(0.0);
                 let before_edge = (column as f32 - left).max(0.0);
                 let area =
                     (edge * edge - before_edge * before_edge) / 2.0 * per_pixel + beyond * tall;
-                sums[column] += area - before;
+                *sum += area - before;
                 before = area;
             }
-            let last = (right as usize).min(self.width);
             if last < self.width {
                 sums[last + 1] += tall - before;
             }

@@ -40,6 +40,7 @@ mod picture;
 mod pieces;
 mod pixels;
 mod placed;
+mod placed_features;
 mod profile;
 mod project;
 mod ramps;
@@ -102,6 +103,7 @@ pub use patches::Patches;
 pub use picture::Picture;
 pub use pixels::{Blank, NewRaster, Stored};
 pub use placed::{Area, Drawing, PlacedRaster};
+pub use placed_features::{PlacedFeatures, VectorStyle};
 pub use profile::{Profile, ProfilePoint, ProfileValues};
 pub use project::{
     LayerContent, MOST_LAYERS, MapPicture, PROJECT_ENDING, PictureSize, Project, ProjectLayer,
