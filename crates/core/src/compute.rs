@@ -5,7 +5,7 @@ use std::iter;
 use std::num::NonZero;
 use std::panic::resume_unwind;
 use std::path::Path;
-use std::thread;
+use std::thread::{self, ScopedJoinHandle};
 
 use gdal::cpl::CslStringList;
 use gdal::raster::{ColorInterpretation, RasterBand};
@@ -170,8 +170,9 @@ impl Work {
                 let share = rows * inner.width;
                 let values = &*values;
                 thread::scope(|scope| {
+                    let mut threads = Vec::new();
                     for (index, worked) in worked.chunks_mut(share).enumerate() {
-                        scope.spawn(move || match rule {
+                        threads.push(scope.spawn(move || match rule {
                             WorkRule::Formula(program) => {
                                 program.run(values, index * share, worked);
                             }
@@ -185,13 +186,23 @@ impl Work {
                                 survey.run(values, around, inner, index * rows, worked);
                             }
                             WorkRule::Colours(_) | WorkRule::Same => unreachable!("done above"),
-                        });
+                        }));
                     }
+                    join_all(threads);
                 });
             }
         }
         std::mem::swap(values, worked);
     }
+}
+
+/// Waits for threads by joining each, which waits in the system's own way. At its end, `thread::scope` would park the
+/// thread that waits instead, and on macOS that waits on a semaphore the thread makes once: a process forked after the
+/// first wait is stopped by the system when it parks on its copy. Python's `multiprocessing` forks on Linux, and can on macOS.
+pub(crate) fn join_all<T>(threads: Vec<ScopedJoinHandle<'_, T>>) -> Vec<T> {
+    (threads.into_iter())
+        .map(|thread| thread.join().unwrap_or_else(|panic| resume_unwind(panic)))
+        .collect()
 }
 
 /// Paints this many rows at a time in threads of their own. `worked` takes one colour after the other, then the opacity.

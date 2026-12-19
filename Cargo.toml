@@ -28,10 +28,12 @@ windows-sys = { version = "=0.61.2", features = [
 clap = { version = "=4.6.10", features = ["derive", "string"] }
 flate2 = "=1.1.11"
 libc = "=0.2.191"
+objc2 = "=0.6.5"
 log = "=0.4.35"
 png = "=0.18.1"
 # "abi3-py311": one build for Python 3.11 and all later versions.
 pyo3 = { version = "=0.30.1", features = ["abi3-py311"] }
+pyo3-build-config = "=0.30.1"
 rfd = { version = "=0.18.0", default-features = false, features = ["xdg-portal"] }
 serde = { version = "=1.0.230", features = ["derive"] }
 # Without "float_roundtrip" the last digit of a number can change when it is read.

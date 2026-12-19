@@ -1553,6 +1553,7 @@ dependencies = [
  "geotiffy-core",
  "libc",
  "log",
+ "objc2 0.6.5",
  "png",
  "rfd",
  "serde",
@@ -1586,6 +1587,7 @@ version = "0.1.0"
 dependencies = [
  "geotiffy-core",
  "pyo3",
+ "pyo3-build-config",
 ]
 
 [[package]]

@@ -69,6 +69,18 @@ def test_a_fork_converts_after_its_parent_did(tmp_path, source):
     geotiffy.open(source).convert(tmp_path / "after.tif", crs=4326)
 
 
+def test_a_fork_calculates_after_its_parent_did(tmp_path, source):
+    # Threads of its own read the coordinate system first in the fork, then the thread that forked reads it again.
+    geotiffy.calculate("A * 2", [source], tmp_path / "parent.tif")
+
+    def work(number):
+        result = tmp_path / f"{number}.tif"
+        geotiffy.calculate("A * 2", [source], result)
+        assert geotiffy.open(result).stats().highest == pytest.approx(2 * geotiffy.open(source).stats().highest)
+
+    assert in_forks(work) == [0, 0, 0, 0]
+
+
 def test_a_file_opened_before_a_fork_is_refused_in_it(source):
     raster = geotiffy.open(source)
 

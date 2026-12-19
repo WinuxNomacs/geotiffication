@@ -25,8 +25,8 @@ pip install geotiffy
 ```
 
 There are packages for Windows, and for Linux with glibc 2.34 or newer (such as Ubuntu 22.04, Debian 12, Fedora 35 and RHEL 9), both for
-64-bit Intel and AMD processors. There is none for macOS yet, and no source package: elsewhere, [prepare the
-build](../README.md#build-it) and run `pip install ./crates/python` in the folder of the repository.
+64-bit Intel and AMD processors, and from the release after 0.1.0 on for macOS 11 or newer on Apple silicon. There is no source package:
+elsewhere, [prepare the build](../README.md#build-it) and run `pip install ./crates/python` in the folder of the repository.
 
 This brings numpy along, and only the library: the program with its window and commands is a separate file. `geotiffy.licences()` gives
 the licences of Geotiffy and of everything inside the package.

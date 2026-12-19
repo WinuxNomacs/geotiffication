@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- What macOS knows of Geotiffy.app. VERSION is filled in by cargo xtask package. The identifier must never change: macOS keys the
+     file types, permissions and notarization to it. -->
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key>
+  <string>io.github.winuxnomacs.geotiffy</string>
+  <key>CFBundleName</key>
+  <string>Geotiffy</string>
+  <key>CFBundleDisplayName</key>
+  <string>Geotiffy</string>
+  <key>CFBundleExecutable</key>
+  <string>geotiffy</string>
+  <key>CFBundleIconFile</key>
+  <string>Geotiffy</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>VERSION</string>
+  <key>CFBundleVersion</key>
+  <string>VERSION</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>11.0</string>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.graphics-design</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <key>NSSupportsAutomaticGraphicsSwitching</key>
+  <true/>
+  <!-- Rasters open with Geotiffy when chosen, as on Windows and Linux, but stay with the program the user has for them. -->
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key>
+      <string>TIFF image</string>
+      <key>CFBundleTypeRole</key>
+      <string>Editor</string>
+      <key>LSHandlerRank</key>
+      <string>Alternate</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>public.tiff</string>
+      </array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key>
+      <string>Geotiffy project</string>
+      <key>CFBundleTypeRole</key>
+      <string>Editor</string>
+      <key>LSHandlerRank</key>
+      <string>Owner</string>
+      <key>CFBundleTypeIconFile</key>
+      <string>Geotiffy</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>io.github.winuxnomacs.geotiffy.project</string>
+      </array>
+    </dict>
+  </array>
+  <key>UTExportedTypeDeclarations</key>
+  <array>
+    <dict>
+      <key>UTTypeIdentifier</key>
+      <string>io.github.winuxnomacs.geotiffy.project</string>
+      <key>UTTypeDescription</key>
+      <string>Geotiffy project</string>
+      <key>UTTypeIconFile</key>
+      <string>Geotiffy</string>
+      <key>UTTypeConformsTo</key>
+      <array>
+        <string>public.json</string>
+      </array>
+      <key>UTTypeTagSpecification</key>
+      <dict>
+        <key>public.filename-extension</key>
+        <array>
+          <string>geotiffy</string>
+        </array>
+      </dict>
+    </dict>
+  </array>
+</dict>
+</plist>

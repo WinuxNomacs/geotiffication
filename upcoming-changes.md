@@ -18,7 +18,6 @@ The user's priorities of 2026-12-17: comparing surveys, seeing while changing, w
 
 **Before the next release** (the user, 2026-12-17)
 
-- macOS: full support, built, tested and searched for faults with the user on their Mac, in a session there ([what is known](#macos-for-the-session-on-the-users-mac))
 - Signed programs for Windows: the user applies to the SignPath Foundation, which takes only projects that have been released. Starts once they accept.
 
 **Later**
@@ -33,12 +32,15 @@ The user's priorities of 2026-12-17: comparing surveys, seeing while changing, w
 
 2 to 6 come from research into ArcGIS: [docs/arcgis-features.md](docs/arcgis-features.md).
 
-**Where to go on** (2026-12-17, from a Windows computer to the user's Mac): **macOS is next**, [with all that is known](#macos-for-the-session-on-the-users-mac).
-Vector viewing waits meanwhile. Its part 1 is in `main`. Its part 2 has only begun, on the branch `vector-map`: `crates/core/src/ink.rs` draws lines and fills with smooth
-edges, its tests pass, and nothing uses it yet. [How it goes on](#next-vector-layers-viewing).
+**Where to go on** (2026-12-19): macOS is merged into `main`, not released yet. Next: vector layers (1 above). Still to try on the Mac by a
+person: the trackpad and light mode.
 
 **Done**
 
+- macOS (2026-12-19): Geotiffy builds, passes its tests and runs on Apple silicon, as `Geotiffy.app` in a signed and notarized disk image made by
+  the release workflow, or by hand with the skill `macos-release-by-hand`. Cmd+Q and logging out ask before edits are lost, files open from the
+  Finder, the menu bar has the usual items. Not released yet. Code in `crates/geotiffy/src/app/macos` and `app/shutdown`, packaging in
+  `crates/xtask/src/package.rs` and `installer/macos`, checks in the skill `check-window`, results [below](#macos-for-the-session-on-the-users-mac).
 - Compare two layers (2026-12-17): a line between two layers on the map, the space bar, "Same colours", the command `compare`, "Compare" in the panel
   "Analyse" and `compare` in Python. Not released yet. Code in `comparing.rs` of `crates/core/src` and of `crates/geotiffy/src/app`, and
   `crates/geotiffy/src/compare.rs`, tests in the files named `comparing.rs`, plan and results [below](#done-compare-two-layers).
@@ -2355,6 +2357,74 @@ Nothing else has to come along: the tests make their own data. Not in the reposi
   out of the range of a byte were clamped on ARM and wrapped on Intel.
 - Not run yet: the Python tests, clippy, the window.
 
+**Progress on the branch `macos`** (2026-12-17)
+
+1. Done: `crates/python/build.rs` links the Python package with `-undefined dynamic_lookup`, through PyO3's own helper.
+2. Done: the crash. `Warping::natural` in `crates/core/src/sheets.rs` bound the warped VRT and its source as `let (natural, _chosen)`, which Rust drops in
+   reverse: the source was closed first, and closing the VRT released it again (`VRTWarpedDataset::CloseDependentDatasets`, seen in a crash report).
+   `run` now returns `Warped`, whose fields drop in a fixed order. Windows and Linux had the same fault, without a crash.
+3. Done: LERC. Its `TypeCode` cast a block's lowest value to smaller types and back to see whether it fits, undefined in C++ when it does not; Apple's clang
+   took 258 for a byte. `repair_lerc` in `crates/gdal-src/build.rs`. rasterio's GDAL, with LERC of its own, wrote the same data right.
+4. Done: all 746 Rust tests pass, `cargo clippy --all-targets -D warnings`, `fmt` and `deny` pass.
+5. Done: **the check after writing missed a wrong block.** When values are worked out (here because the nodata value changes), `Computed::check`
+   only read the blocks back. Rounded results now go the way of cloud-optimized ones: written beside the result without loss, then copied with
+   LERC, which compares every value (`Plan::write` in `convert.rs`). Shown with the build before `repair_lerc`: it wrote the bad file with exit 0,
+   and with this change refuses it.
+6. Done: **forked processes** (Python's `multiprocessing`, `test_forked.py`). Three faults, each seen as a crash on the Mac:
+   - Waiting for tiles with a channel, and the end of `thread::scope`, park the thread on a libdispatch semaphore that it makes once. A child
+     forked after the parent waited is stopped with SIGTRAP when it waits on its copy. Now a `Condvar` in `web.rs`, and `join_all` in
+     `compute.rs` and `gaps.rs`. Linux parks on futexes, so only macOS.
+   - GDAL asks only the first thread that uses PROJ after a fork to close its database (`ogr_proj_p.cpp`), so the thread that forked keeps its
+     own, and PROJ opens it again by itself. For the database inside the program it did so by a name that points at memory closed just before,
+     and read through a null pointer (SIGSEGV): `reopen_after_fork` in `crates/gdal-src/build.rs`. Probably on Linux too, being checked in the
+     container. Test: `test_a_fork_calculates_after_its_parent_did`, which failed before.
+   Rust tests: 746 pass. Python: 157 pass, 1 skipped (Windows only). Lints pass.
+   On Linux (the container, amd64 under emulation) the new fork test passes also without `reopen_after_fork`: the crash is not seen there, and why
+   is not known. The repair stays, since macOS needs it.
+7. Done: **the window** opens on macOS, stays open and draws as on Windows, sharp on Retina (`check-macos.sh` in the skill `check-window`, with
+   `window-macos.swift`). It needs the permission to record the screen.
+8. Done: **hints** name Cmd on macOS (`shortcut` in `crates/geotiffy/src/app/canvas.rs`), Redo there is Cmd+Shift+Z.
+9. Left as it is: **small and capital letters** in `relative` of `project.rs`. On macOS a file typed in other letters than its project's folder is
+   kept by its full name, and still found; ignoring the difference would be wrong on volumes that tell letters apart.
+10. Done: **quitting lost edits.** macOS sends Cmd+Q, Quit in the Dock and logging out to the program, as `terminate:`, and winit lets AppKit end
+    it at once: no question, settings not written, GDAL's and PROJ's global data taken away by `exit()`. `shutdown/macos.rs` adds
+    `applicationShouldTerminate:` to winit's delegate: with work at risk it refuses and asks as when closing the window; otherwise it refuses
+    and closes the window, so the program ends in its own way; only when the system ends the session (the event's `kAEQuitReason`) with
+    nothing at risk does it let AppKit end it, since a refusal stops the logging out. Answering "later" was tried: AppKit then waits in a loop
+    of its own and the program never ends. `shutdown/mod.rs` now holds what Windows and macOS share; the Windows part is unchanged in what it
+    does, and **not yet compiled on Windows**. Checked with `keys-macos.sh` in the skill `check-window` (through Accessibility).
+    The CHANGELOG's entry for macOS should say that quitting asks before edits are lost.
+11. Seen on Linux in the container under emulation (amd64 on this Mac), on `main` too: `a_desktop_without_a_file_dialog_is_not_taken_for_a_user_who_chose_nothing`
+    in `open_dialog.rs` gets "nothing chosen" with no error logged by `rfd`. Not on the branch's account; check on a native Linux machine.
+12. Done: **the file dialogs** open over the window, open and save as they should, and start in the folder used last.
+13. Done: **the menu bar** (`mac_menu.rs`). winit's named the program "geotiffy" in its items and had no Window menu: Cmd+M, Cmd+W and
+    Ctrl+Cmd+F did nothing. Ours has Hide, Quit, Minimize, Zoom, Full Screen and Close; `keys-macos.sh` checks the keys. Full screen draws right.
+    The name in bold, first in the bar, stays "geotiffy": macOS takes it from the file, or from the bundle (`CFBundleName`), when the program
+    starts, and setting the process name later shows nothing. An application bundle would fix it.
+14. Not tried: light mode (the system is in dark mode, and switching it is the user's setting; egui follows it), the trackpad (pinch and
+    two-finger scrolling need a person).
+15. Done: **files from the Finder** (`app/macos/files.rs`): `application:openURLs:` taken like files dropped on the window. A file that starts
+    the program comes before eframe hands over, so the delegate learns its answers at `NSApplicationWillFinishLaunchingNotification`
+    (`macos::prepare`, before `run_native`). Paths are read back from the disk: an NSURL decomposes accented letters. Tried with a bundle:
+    at launch, and while running.
+16. Done: **packaging** (`cargo xtask package` on macOS): `geotiffy-VERSION-macos-arm64.dmg` with `Geotiffy.app` (`installer/macos/Info.plist`,
+    `assets/icon.icns` from `make_icons.py`, with macOS's margin), a link to Applications and `installer/macos/README.txt`. A release is signed
+    with the hardened runtime and notarized (`GEOTIFFY_SIGN_IDENTITY`, and `GEOTIFFY_NOTARY_PROFILE` or a key of App Store Connect), and the
+    answer of the notary service is read, not only its exit; a trial is signed ad hoc. Tried: the trial image mounts, its signature is
+    valid, and the application opens a file and shows "Geotiffy" in the menu bar. Signed and notarized for real in item 19.
+17. Done, **never run**: the job `macos` in `release.yml` again (taken out in `b0fa2f7`), with `.github/get-tools.sh` as it was, signing from
+    secrets (named in `CLAUDE.md`), `spctl` and `stapler validate` on the result, and the counts in `release.yml` and `pypi.yml`. The variable
+    `RELEASE_WITHOUT_MACOS`, or the input `macos`, leaves it out; then the skill `macos-release-by-hand` makes the image on a Mac. A build
+    there names no user folder with `--remap-path-prefix`, `-ffile-prefix-map` and a target folder outside the home folder (GDAL keeps the
+    folder of its build). Linted with actionlint 1.7.12 and shellcheck 0.12.0.
+18. Run by hand on this branch without macOS (run 50372037360, 2026-12-18): Windows, Linux, the installer and the checksums pass, so the
+    quit code compiles and passes on Windows, and a release without macOS goes through. The first run had failed on the test of the
+    application's contents, which cannot run on Windows (now only on Unix).
+19. Done: the secrets are in GitHub (the Developer ID Application certificate had to be made on developer.apple.com: Xcode refused it as
+    "only the Account Holder", though the user is the only member; the notary key is a Team key). Run by hand with macOS (run 50465299953,
+    2026-12-19): every job passes. The image is notarized and stapled, and on this Mac `spctl` accepts the downloaded image as
+    "Notarized Developer ID". Merged into `main`.
+
 **Written for macOS, and never tried**
 
 - GDAL's C++ runtime is linked in `crates/gdal-src/build.rs`. `.cargo/config.toml` builds for macOS 11 and later, which GDAL may not allow.
@@ -2365,20 +2435,31 @@ Nothing else has to come along: the tests make their own data. Not in the reposi
 
 **Likely faults,** from reading our code and that of the libraries on 2026-12-17
 
-- **Cmd+Q may lose edits.** winit 0.30.13 only hears of it when the program is ending already (`applicationWillTerminate`), so the question about unsaved edits may never come. Try it
-  first. Windows had a similar fault at shutdown, see `shutdown.rs` in the app.
+- Fixed (item 10 above): **Cmd+Q lost edits.**
 - **A double-click on a file in the Finder** comes as an event (`application:openURLs:`) that winit leaves to the program. It needs an app bundle, and code of ours.
-- **Hints say Ctrl** where the keys are Cmd: "Ctrl+O" in `canvas.rs`, "Ctrl+Z", "Ctrl+Y" and "Ctrl+S" in `editing.rs`. The keys themselves follow the system
-  (`Modifiers::COMMAND`).
+- Fixed (item 8 above): **hints said Ctrl** where the keys are Cmd.
 - **File dialogs** are opened from a thread of their own. `rfd` 0.18.0 hands them to the main thread, so the window stands still while one is open.
-- **Small and capital letters** are the same in most file names on macOS, as on Windows, but `project.rs` ignores the difference only on Windows.
+  Tried (item 12): the dialog covers the window as one that waits for an answer, so this shows nothing wrong.
+- Left as it is (item 9 above): **small and capital letters** in file names.
 
-**To look at:** the trackpad (two fingers, pinching), sharp text and lines on Retina screens, tests that need a graphics card, dark and light mode, full screen, where settings and
-tiles go, files on iCloud and on other drives, memory with large files.
+**To look at:** the trackpad (two fingers, pinching), light mode, where settings and tiles go, files on iCloud and on other drives, memory with
+large files. Done: sharp text and lines on Retina, the tests that need a graphics card (they pass), dark mode, full screen.
 
-**To decide with the user:** an app for the Dock with file associations, or only the bare program; Apple's approval (a paid developer
-account). Without it macOS blocks a download until it is allowed under System Settings > Privacy & Security, or with
-`xattr -d com.apple.quarantine`.
+**Decided with the user (2026-12-18):**
+
+- **An application bundle,** `Geotiffy.app`, with the command line inside it. It shows Geotiffy in the menu bar and the Dock, and opens .tif
+  files from the Finder (`application:openURLs:`, code of ours).
+- **Signed and notarized:** the user has an Apple Developer account. The release workflow will need its Developer ID certificate and a key
+  for the notary service as secrets, which the user puts in GitHub.
+- **The Mac App Store,** asked about by the user: possible, but not with the program as it is. Apple's review guidelines (updated 2026-10-16):
+  2.4.5(i) store apps "must be appropriately sandboxed", 2.5.2 no reading or writing "outside the designated container area". A sandboxed app
+  gets the file that the user chose, not its folder, so these would need work: saving (a new file beside the original, then swapped in:
+  `NSItemReplacementDirectory` instead), the files GDAL reads and writes beside a raster (`.ovr`, `.aux.xml`, world files, a Shapefile's
+  other files: related items in `Info.plist`, or overviews kept elsewhere), and projects and "Opened last" (security-scoped bookmarks). The
+  command line inside would be sandboxed too, so the store's version is the window only (2.4.5(ii): one self-contained bundle). 5.2.2: the
+  basemaps need their services' permission, shown on request. Updates only through the store (2.4.5(vii)). No rule names open-source
+  licences; ours have no copyleft beyond the GCC runtime's exception. **The user decided against the store:** a DMG with the release's files,
+  whose `Geotiffy.app` registers the file types, is enough.
 
 **When it works:** `README.md`, `docs/python.md`, `crates/python/README.md` and `docs/command-line.md` say that there is no version for macOS yet, or where its files go.
 

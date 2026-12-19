@@ -1,10 +1,7 @@
-//! Keeps Windows from ending the program while work would be lost, when the user logs off or the computer shuts down.
-//!
-//! Windows asks every window first. Nobody answers for ours otherwise, and the program is ended without a question. An
-//! installer that replaces the program asks in the same way.
+//! Windows asks every window first, when the user logs off or the computer shuts down. Nobody answers for ours otherwise, and the
+//! program is ended without a question. An installer that replaces the program asks in the same way.
 
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use eframe::egui;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -22,11 +19,9 @@ struct Watched {
 }
 
 static WATCHED: OnceLock<Watched> = OnceLock::new();
-static IS_AT_RISK: AtomicBool = AtomicBool::new(false);
-static WAS_ASKED: AtomicBool = AtomicBool::new(false);
 
 /// Answers for this window from now on. It has to be one of the current thread.
-pub(super) fn watch(window: HWND, context: &egui::Context) {
+pub(in crate::app) fn watch(window: HWND, context: &egui::Context) {
     if WATCHED.get().is_some() {
         return;
     }
@@ -42,11 +37,8 @@ pub(super) fn watch(window: HWND, context: &egui::Context) {
     }
 }
 
-/// Tells Windows whether work would be lost now. Call it in the thread of the window.
-pub(super) fn set_at_risk(is_at_risk: bool) {
-    if IS_AT_RISK.swap(is_at_risk, Ordering::Relaxed) == is_at_risk {
-        return;
-    }
+/// Tells Windows whether work would be lost now.
+pub(super) fn tell(is_at_risk: bool) {
     let Some(watched) = WATCHED.get() else {
         return;
     };
@@ -64,16 +56,6 @@ pub(super) fn set_at_risk(is_at_risk: bool) {
     }
 }
 
-/// Whether Windows has been told to wait since this was asked last. Then the user is to say what becomes of the work.
-pub(super) fn was_refused() -> bool {
-    WAS_ASKED.swap(false, Ordering::Relaxed)
-}
-
-#[cfg(test)]
-pub(super) fn refuse() {
-    WAS_ASKED.store(true, Ordering::Relaxed);
-}
-
 unsafe extern "system" fn answer(
     window: HWND,
     message: u32,
@@ -81,11 +63,8 @@ unsafe extern "system" fn answer(
     lparam: LPARAM,
 ) -> LRESULT {
     let watched = WATCHED.get();
-    if message == WM_QUERYENDSESSION && IS_AT_RISK.load(Ordering::Relaxed) {
-        WAS_ASKED.store(true, Ordering::Relaxed);
-        if let Some(watched) = watched {
-            watched.context.request_repaint();
-        }
+    if message == WM_QUERYENDSESSION && super::has_to_wait(watched.map(|watched| &watched.context))
+    {
         return 0;
     }
     // SAFETY: the message goes on as it came.
@@ -105,6 +84,7 @@ mod tests {
         CreateWindowExW, GetWindowTextLengthW, SendMessageW, WM_SETTEXT,
     };
 
+    use super::super::{set_at_risk, was_refused};
     use super::*;
 
     #[test]
