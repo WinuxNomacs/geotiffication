@@ -11,7 +11,8 @@ are in the first release, are in [docs/qgis-raster-features.md](docs/qgis-raster
 The user's priorities of 2026-12-17: comparing surveys, seeing while changing, water and sight, and vector viewing, in the order that the design asks for
 ([why this order](#why-this-order)).
 
-1. Vector layers: viewing, with points from CSV files ([plan](#next-vector-layers-viewing))
+1. Vector layers: viewing, with points from CSV files ([plan](#next-vector-layers-viewing)). Parts 1 and 2 of 8 are done and merged; part 3 (clicks, style,
+   colour by column or height) is next, to be planned with the user.
 2. See it while you change it: histogram to drag, light from several sides, values between two limits, indices, live layers
 3. What changed between two surveys: change map, numbered areas of cut and fill, lining up
 4. Water and sight: fill with water, viewshed, watershed
@@ -198,8 +199,8 @@ Planned 2026-12-17 with the user, from reading the code and GDAL's source.
 
 ### Parts
 
-1. Measurements, reader, limits, `info`
-2. Drawing in one colour, coordinate system, window, projects, `picture`, `view`, Python
+1. Measurements, reader, limits, `info` (done)
+2. Drawing in one colour, coordinate system, window, projects, `picture`, `view`, Python (done, merged 2026-12-19)
 3. Clicks, style, colour by column or height
 4. Points from CSV
 5. Labels, the same in window, pictures and Python
@@ -232,7 +233,7 @@ Planned 2026-12-17 with the user, from reading the code and GDAL's source.
 Our own was chosen at the start of part 2, and its speed holds: in lines with corners close together, the cover of a pixel is best taken from its distance to the
 nearest piece, and fills need only a small pass over the rows (`ink.rs`).
 
-### Results of part 2, so far
+### Results of part 2
 
 On the branch `vector-map`, in the worktree `../geotiffy-vector` on the Mac. Not merged.
 
@@ -279,7 +280,7 @@ On the branch `vector-map`, in the worktree `../geotiffy-vector` on the Mac. Not
   screen, the layer's line under "Layers", WGS 84 at the bottom right, an empty log. With a project of the hills and the shapes: the shapes lie on the hills in the
   raster's system (UTM 31N), in the colour and widths of the project, and under the raster they show through its hole. `check-macos.sh` looked for a window called
   exactly "Geotiffy", and now finds that of a project too ("both - Geotiffy"); both were captured again after the third review's repairs. Not seen: zooming and the trackpad, which need a person.
-- **Linux (el9 container on the Mac, 2026-12-19):** 792 of 793 tests pass, and Python's 163. The one that fails,
+- **Linux (el9 container on the Mac, 2026-12-19):** after the third review's repairs, 797 of 798 tests pass, and Python's 166. The one that fails,
   `a_desktop_without_a_file_dialog_is_not_taken_for_a_user_who_chose_nothing`, fails the same way on `main` there (the dialog answers with no files and no error), so it
   is not of this branch: to look into on its own branch. Two checkouts must not share the container's cache without touching the sources: cargo took `main`'s newer
   build of the core for the branch's.
