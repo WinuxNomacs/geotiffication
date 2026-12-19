@@ -718,7 +718,7 @@ fn parse(text: &[u8], folder: &Path) -> Result<Project> {
                         wrong(&format!("shows a basemap that cannot be used: {error}"))
                     })?)
                 }
-                _ => return Err(wrong("is neither a file with its style nor a basemap")),
+                _ => return Err(wrong("is neither a raster with its style, nor a vector file with its look, nor a basemap")),
             };
             Ok(ProjectLayer {
                 name: printable(&entry.name),

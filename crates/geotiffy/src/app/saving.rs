@@ -2,10 +2,11 @@
 
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use geotiffy_core::{
-    Area, Basemap, Crs, Drawn, LineFile, PROJECT_ENDING, Picture, PlacedRaster, STYLE_SUFFIX,
-    Service, Style, Tiles, draw_map,
+    Area, Basemap, Crs, Drawn, LineFile, PROJECT_ENDING, Picture, PlacedFeatures, PlacedRaster,
+    STYLE_SUFFIX, Service, Style, Tiles, VectorStyle, draw_map,
 };
 
 use super::downloads::SharedWeb;
@@ -38,6 +39,8 @@ pub enum Content {
     Raster(LayerFile, Box<Style>),
     /// With the level of the tiles that the window shows.
     Basemap(Service, u8),
+    /// Features as the window has placed them on the map.
+    Vector(Arc<PlacedFeatures>, VectorStyle),
 }
 
 /// A layer that is ready to be drawn.
@@ -48,6 +51,7 @@ enum Ready<'a> {
         _in_use: InUse,
     },
     Basemap(Basemap, u8, Tiles),
+    Vector(&'a PlacedFeatures, &'a VectorStyle),
 }
 
 /// The size of a picture with the pixels of the screen, and the part of the map in it. `size` is in points.
@@ -191,6 +195,7 @@ pub fn save(order: &Order, file: &Path, overwrite: bool) -> Result<String, Strin
                 }
                 Ready::Basemap(basemap, *level, tiles)
             }
+            Content::Vector(features, style) => Ready::Vector(features, style),
         };
         ready.push((placed, part.opacity));
         withins.push(part.within);
@@ -208,6 +213,11 @@ pub fn save(order: &Order, file: &Path, overwrite: bool) -> Result<String, Strin
                 tiles,
                 opacity: *opacity,
             },
+            Ready::Vector(features, style) => Drawn::Vector {
+                features,
+                style,
+                opacity: *opacity,
+            },
         })
         .collect();
     let layers: Vec<Drawn> = (whole.iter().zip(withins))
@@ -220,6 +230,7 @@ pub fn save(order: &Order, file: &Path, overwrite: bool) -> Result<String, Strin
     }
     let files = order.layers.iter().filter_map(|part| match &part.content {
         Content::Raster(file, _) => Some(file.path()),
+        Content::Vector(features, _) => Some(features.features().info().path.as_path()),
         Content::Basemap(..) => None,
     });
     let sources: Vec<&Path> = files.collect();

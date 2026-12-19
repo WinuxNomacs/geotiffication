@@ -102,7 +102,7 @@ pub enum Made {
     /// No file was chosen, or the user stopped it.
     Nothing,
     Done(PathBuf),
-    /// Lines, which no layer can show yet.
+    /// Lines, which become a vector layer.
     Drawn(PathBuf, Contours),
     Failed(String),
 }

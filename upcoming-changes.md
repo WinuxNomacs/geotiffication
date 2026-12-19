@@ -264,17 +264,22 @@ On the branch `vector-map`, in the worktree `../geotiffy-vector` on the Mac. Not
   - The window set the coordinate system of the map past the mark of "a vector layer set it", so a raster could replace what the user chose. The system is now private to the
     map, with `crs()` and `set_crs()`, and `set_crs` takes the mark away, also when the user chooses the system the map has.
   - Sorting tens of millions of shapes by their place copied all their boxes twice. Now only their numbers are sorted.
-- **For now, until the next step: the window leaves a vector layer of a project out with a message, and saving that project then loses the layer** (the fifth finding of the
-  review). The Python package refuses such a project by name. The window step replaces both.
-- **The window step has a list** of 165 places that tell kinds of layers apart, of which the compiler flags only three, made by three agents that read every file of the
-  window. The ones that decide whether anything shows: a vector file is opened as a raster (`receive` in `app/mod.rs`), `everything()` has no extent and so there is no view,
-  no division of tiles without a raster (`show_map` in `canvas.rs`), drawn tiles are dropped without a version (`tiles.take`), zooming with only vector layers sets the scale
-  to infinity (`follow_input`), an extent of one point has no size (`View::of`, `Division::seen`), what lies beyond the extent by half a line's width is cut off, a raster
-  that comes while a vector layer's system is still that of the map is placed in the wrong one, tiles are enlarged without smoothing, and a file written by a tool could
-  replace the file of a vector layer (`order_for`, `save_edits_as`). Clicks on features, and the look in the panel "Style", are part 3.
-- **Next:** the window: opening vector files (GeoJSON, Shapefile, DXF) from the menu, by dropping and from the Finder, drawing them on the threads that draw (a source that
-  is either a raster or placed features), the list of layers, "Zoom to", the change of the map's coordinate system, projects, a missing file, and saved pictures. Then `view`
-  and `picture` of a vector file, and Python.
+- **Built and tested (2026-12-19): vector layers in the window.** `crates/geotiffy/src/app/vectors.rs`, with tests in `app/tests/vectors.rs`, each seen to fail once with
+  its code broken. A vector file opens from "File, Open", by dropping, from the list of files opened last, and with `geotiffy view`. Its features are read and placed by a job
+  that can be stopped, and drawn by the threads that draw rasters (`What::Vector` in `reader.rs`), smoothed when a tile is shown larger.
+  - Alone, vector layers give the map its view and its tiles (2048 units along their longer side). The first raster takes the tiles over, so its pixels show as they are.
+  - A raster that replaces the system a vector layer had set has every vector layer placed again, and the view, the measurement and the drawings follow. A system that the
+    user chose stays.
+  - The row of a layer says what the file holds, in its colour, and offers "Zoom to layer", moving, "Reload", "Rename" and "Remove". A file that cannot be read again leaves
+    what was shown, with the reason. "Style", "Export", "Edit", "Analyse" and "Compare" are not offered: the look is part 3.
+  - Projects keep vector layers, also one whose file is missing (`MissingLook` in `map.rs`), which "Find the file" brings back as it looked. This ends the loss that the review
+    had found. Saved pictures hold them, and neither a picture, nor a tool, nor "Save as" of edits writes over their files.
+  - The lines that "Contours" writes become a layer.
+- **Still open of the window: nobody has seen it.** On 2026-12-19 the screen of the Mac was locked, so every capture of `check-window` was blank, of the program from
+  `main` as well. To do with the screen on: `check-macos.sh` with a GeoJSON alone and with a project of a raster and a vector layer, then the next point.
+- **The Python package still refuses a project with a vector layer** by name.
+- **Next:** `picture` of a vector file, `docs/command-line.md` (`view`, `picture`, vector layers in projects), Python (`open_vector`, vector layers of projects), README and
+  CHANGELOG.
 - **To look at in the real window:** tiles are drawn for a level of zoom and stretched in between, so a line of 1.5 pixels is between 0.75 and 1.5 wide on the screen. If that
   shows, vector layers get levels in smaller steps.
 

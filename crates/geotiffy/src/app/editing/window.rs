@@ -204,6 +204,8 @@ impl App {
             let shown = self.shown.get(&layer.id())?;
             Some((layer.name.clone(), shown.file.path().to_owned()))
         });
+        // Nor over the file of a vector layer.
+        let layers = layers.chain(self.vector_files());
         let step = Step::SaveAs {
             ask: Box::new(ask),
             layers: layers.collect(),

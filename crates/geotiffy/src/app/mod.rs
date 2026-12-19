@@ -35,6 +35,7 @@ mod summing;
 #[cfg(test)]
 mod tests;
 mod tiles;
+mod vectors;
 mod view;
 
 use std::collections::{HashMap, VecDeque};
@@ -46,7 +47,7 @@ use std::time::Duration;
 
 use eframe::egui::{self, Key, Rect, Ui};
 use geotiffy_core::{
-    Area, Channel, Crs, LayerData, LayerId, Map, PROJECT_ENDING, Project, RasterLayer,
+    Area, Channel, Crs, Features, LayerData, LayerId, Map, PROJECT_ENDING, Project, RasterLayer,
     Reclassification, Row, Ruler, STYLE_SUFFIX, Style, Table, Within,
 };
 
@@ -63,7 +64,7 @@ use layers::{Action, CrsChoice, PolygonsFor};
 use making::{Around, Made, Maker, Making, Polygons};
 use measuring::{Measured, Measuring};
 use panels::Panel;
-use reader::{Reader, Source, Version};
+use reader::{Reader, Source, Version, What};
 use sources::candidates;
 use styling::Styling;
 use tiles::{Division, Tiles};
@@ -143,8 +144,12 @@ fn choose_graphics(options: &mut eframe::NativeOptions) {
 
 struct App {
     map: Map,
-    /// What the window knows about each layer of the map.
+    /// What the window knows about each raster layer of the map.
     shown: HashMap<LayerId, Shown>,
+    /// And about each layer of points, lines and polygons.
+    vectors: HashMap<LayerId, vectors::VectorShown>,
+    /// Vector layers that are being read again, or placed again on the map.
+    vector_jobs: Vec<(LayerId, Job<Result<vectors::OpenedVector, String>>)>,
     reader: Reader,
     tiles: Tiles,
     basemaps: Basemaps,
@@ -158,6 +163,8 @@ struct App {
 
     waiting: VecDeque<PathBuf>,
     opening: Option<(PathBuf, Job<Result<Opened, String>>)>,
+    /// A vector file that is being opened, in the place of `opening`.
+    opening_vector: Option<vectors::Opening>,
     /// The layers of a project that are opened next, before what waits.
     project_layers: VecDeque<projects::Queued>,
     /// The layer of a project that is being opened.
@@ -309,6 +316,9 @@ impl App {
         App {
             map: Map::default(),
             shown: HashMap::new(),
+            vectors: HashMap::new(),
+            vector_jobs: Vec::new(),
+            opening_vector: None,
             reader: Reader::new(context),
             tiles: Tiles::default(),
             basemaps: Basemaps::new(),
@@ -503,6 +513,7 @@ impl App {
             name.to_string_lossy().into_owned()
         };
         let opening = self.opening.iter().map(|(file, _)| file.as_path());
+        let opening = opening.chain(self.opening_vector.iter().map(|it| it.file.as_path()));
         let of_project = (self.project_layers.iter()).filter_map(|queued| queued.layer.file());
         let lent = self.lent_styles();
         layers::Panel {
@@ -514,6 +525,7 @@ impl App {
                 .collect(),
             map: &mut self.map,
             shown: &self.shown,
+            vectors: &self.vectors,
             basemaps: &self.basemaps,
             building: self.building.as_ref(),
             editing: &self.editing,
@@ -598,11 +610,17 @@ impl App {
         let news = self.tiles.take(
             context,
             || self.reader.next_drawn(),
-            |layer| self.shown.get(&layer).map(|shown| shown.version),
+            |layer| {
+                let raster = self.shown.get(&layer).map(|shown| shown.version);
+                raster.or_else(|| self.vectors.get(&layer).map(|shown| shown.version))
+            },
         );
         for (layer, problem) in news.problems {
             if let Some(shown) = self.shown.get_mut(&layer) {
                 let problem = || format!("Part of it cannot be read: {problem}");
+                shown.problem.get_or_insert_with(problem);
+            } else if let Some(shown) = self.vectors.get_mut(&layer) {
+                let problem = || format!("Part of it cannot be drawn: {problem}");
                 shown.problem.get_or_insert_with(problem);
             }
         }
@@ -612,6 +630,7 @@ impl App {
         self.basemaps.receive(context);
         self.receive_moved(context);
         self.receive_reloaded(context);
+        self.receive_vector_jobs(context);
         self.receive_overviews(context);
         self.receive_edits(context);
         self.receive_styles();
@@ -676,9 +695,11 @@ impl App {
                 (None, queued) => self.opening_layer = queued,
             }
         }
+        self.receive_opened_vector(context);
         // While the map moves to another coordinate system, a new layer would be placed in the old one. A project replaces
         // the map, so what comes after it waits.
         let is_free = self.opening.is_none()
+            && self.opening_vector.is_none()
             && self.moving.is_none()
             && self.loading_project.is_none()
             && self.next_project.is_none();
@@ -691,7 +712,10 @@ impl App {
             if Project::is_project(&file) {
                 return self.load_project(file, context);
             }
-            let (path, map) = (file.clone(), self.map.crs().cloned());
+            if Features::is_named_so(&file) {
+                return self.open_vector(file, None, context);
+            }
+            let (path, map) = (file.clone(), self.crs_for_a_raster());
             let job = Job::start(context, move || {
                 jobs::open(&LayerFile::new(path), map.as_ref(), None)
             });
@@ -793,31 +817,47 @@ impl App {
                     }
                     self.reload(layer, context);
                 }
-                if let Some(old) = &old {
-                    if let Some(measuring) = &mut self.measuring {
-                        measuring.move_to(old, &crs);
-                    }
-                    for maker in Maker::ALL {
-                        if let Some(drawing) = &mut self.making(maker).drawing {
-                            drawing.move_to(old, &crs);
-                        }
-                    }
-                    if let Some(drawing) = &mut self.editing.drawing {
-                        drawing.move_to(old, &crs);
-                    }
-                    for drawing in self.analysing.drawings().into_iter().flatten() {
-                        drawing.move_to(old, &crs);
-                    }
-                    let identified = self.identified.take();
-                    self.identified = identified.and_then(|it| it.moved(old, &crs));
-                }
-                self.view = self.view.and_then(|view| view.moved(&old?, &crs));
-                if let Some((identified, view)) = self.identified.as_mut().zip(self.view) {
-                    identified.name_place(view.scale);
-                }
-                self.history = History::default();
-                context.request_repaint();
+                self.place_vectors_again(context);
+                self.follow_crs(old, &crs, context);
             }
+        }
+    }
+
+    /// Takes the view, and what was drawn or clicked on the map, from the coordinate system that the map was shown in to
+    /// the one it has now.
+    fn follow_crs(&mut self, old: Option<Crs>, crs: &Crs, context: &egui::Context) {
+        if let Some(old) = &old {
+            if let Some(measuring) = &mut self.measuring {
+                measuring.move_to(old, crs);
+            }
+            for maker in Maker::ALL {
+                if let Some(drawing) = &mut self.making(maker).drawing {
+                    drawing.move_to(old, crs);
+                }
+            }
+            if let Some(drawing) = &mut self.editing.drawing {
+                drawing.move_to(old, crs);
+            }
+            for drawing in self.analysing.drawings().into_iter().flatten() {
+                drawing.move_to(old, crs);
+            }
+            let identified = self.identified.take();
+            self.identified = identified.and_then(|it| it.moved(old, crs));
+        }
+        self.view = self.view.and_then(|view| view.moved(&old?, crs));
+        if let Some((identified, view)) = self.identified.as_mut().zip(self.view) {
+            identified.name_place(view.scale);
+        }
+        self.history = History::default();
+        context.request_repaint();
+    }
+
+    /// The coordinate system to place a raster in that is about to be opened. `None` while a vector layer set that of the
+    /// map: a raster that has one replaces it, and so lies at its own coordinates.
+    fn crs_for_a_raster(&self) -> Option<Crs> {
+        match self.map.will_follow_a_raster() {
+            true => None,
+            false => self.map.crs().cloned(),
         }
     }
 
@@ -837,8 +877,30 @@ impl App {
             self.start_over();
         }
         let data = LayerData::Raster(Box::new(RasterLayer { info, style }));
+        let before = self.map.crs().cloned();
+        let shown_before = self.shown_crs().cloned();
         let layer = self.map.add(name, data);
-        let opened = Opened { file, ..opened };
+        let mut opened = Opened { file, ..opened };
+        if let (Some(_), Some(now)) = (&before, self.map.crs().cloned())
+            && before.as_ref() != Some(&now)
+        {
+            // This raster replaced what a vector layer had set. It was placed at its own coordinates, which are those of
+            // the map now, and everything else follows.
+            opened.map = Some(now.clone());
+            self.tiles.clear();
+            self.division = None;
+            self.place_vectors_again(context);
+            self.follow_crs(shown_before, &now, context);
+        }
+        if self.shown.is_empty() && !self.vectors.is_empty() {
+            // The tiles were laid out for vector layers alone. From now on they follow the pixels of this raster.
+            self.tiles.clear();
+            self.division = None;
+            let vectors: Vec<LayerId> = self.vectors.keys().copied().collect();
+            for vector in vectors {
+                self.draw_vector_anew(vector);
+            }
+        }
         let shown = Shown {
             file: opened.file.clone(),
             overviews: Overviews::Fine,
@@ -945,10 +1007,12 @@ impl App {
         shown.version.style = self.last_number;
         let source = shown.position.is_ok().then(|| Source {
             version: shown.version,
-            file: shown.file.clone(),
-            style,
-            map: self.map.crs().cloned(),
-            has_wide_blocks: shown.has_wide_blocks,
+            what: What::Raster {
+                file: shown.file.clone(),
+                style: Box::new(style),
+                map: self.map.crs().cloned(),
+                has_wide_blocks: shown.has_wide_blocks,
+            },
         });
         // While the file is being replaced it stays closed. Then the layer is read anew.
         let gate = shown.file.gate().clone();
@@ -958,8 +1022,8 @@ impl App {
     fn act(&mut self, action: Action, context: &egui::Context, frame: Option<&eframe::Frame>) {
         match action {
             Action::ZoomTo(layer) => {
-                if let Some(position) = self.position(layer) {
-                    self.view = Some(View::of(&position.extent, self.canvas.size()));
+                if let Some(extent) = self.extent(layer) {
+                    self.view = Some(View::of(&extent, self.canvas.size()));
                 }
             }
             Action::ActualSize(layer) => self.show_actual_size(layer, context),
@@ -980,6 +1044,7 @@ impl App {
             }
             Action::GiveUpOpening => {
                 self.opening = None;
+                self.give_up_vector();
                 if let Some(queued) = self.opening_layer.take() {
                     self.add_missing(queued, "Its opening was stopped.".into());
                 }
@@ -1045,7 +1110,7 @@ impl App {
 
     fn reload(&mut self, layer: LayerId, context: &egui::Context) {
         let Some(shown) = self.shown.get(&layer) else {
-            return;
+            return self.reload_vector(layer, context);
         };
         let file = shown.file.clone();
         let (map, style) = (self.map.crs().cloned(), self.style(layer).cloned());
@@ -1062,6 +1127,7 @@ impl App {
         self.map.remove(layer);
         self.basemaps.forget(layer);
         self.shown.remove(&layer);
+        self.forget_vector(layer);
         self.analysing.forget(layer);
         self.reader.set_source(layer, None);
         self.tiles.remove(layer);
@@ -1370,15 +1436,21 @@ impl App {
         }
     }
 
+    /// Where a raster layer lies on the map, and how large its pixels are there.
     fn position(&self, layer: LayerId) -> Option<Position> {
         self.shown.get(&layer)?.position.as_ref().ok().copied()
+    }
+
+    /// The part of the map that a layer of a file covers, whatever kind of file it is.
+    fn extent(&self, layer: LayerId) -> Option<Area> {
+        let raster = self.position(layer).map(|position| position.extent);
+        raster.or_else(|| self.vector_extent(layer))
     }
 
     /// The part of the map that holds every layer.
     fn everything(&self) -> Option<Area> {
         (self.map.layers().iter())
-            .filter_map(|layer| self.position(layer.id()))
-            .map(|position| position.extent)
+            .filter_map(|layer| self.extent(layer.id()))
             .reduce(|all, extent| all.with(&extent))
             .or_else(|| basemaps::is_bare(&self.map).then(|| self.world())?)
     }
@@ -1441,6 +1513,10 @@ impl App {
                     hidden
                         .is_none()
                         .then_some(saving::Content::Basemap(service, level))?
+                }
+                LayerData::Vector(vector) => {
+                    let placed = self.vectors.get(&layer.id())?.placed.as_ref().ok()?;
+                    saving::Content::Vector(placed.clone(), vector.style)
                 }
                 _ => return None,
             };
@@ -1528,7 +1604,8 @@ impl App {
             let shown = self.shown.get(&layer.id())?;
             Some((layer.name.clone(), shown.file.path().to_owned()))
         });
-        order.layers = layers.collect();
+        // Those of vector layers too: contours are written as such a file, and must not replace one that the map shows.
+        order.layers = layers.chain(self.vector_files()).collect();
         Some(order)
     }
 
@@ -1660,6 +1737,7 @@ impl App {
                 }
                 Some(Some(Made::Drawn(file, contours))) => {
                     self.messages.push(making::drawn_text(&file, &contours));
+                    self.waiting.push_back(file);
                 }
                 Some(Some(Made::Nothing)) => {}
                 Some(Some(Made::Failed(message))) => self.messages.push(message),
@@ -1673,9 +1751,10 @@ impl App {
             return;
         }
         let mut endings = projects::raster_endings();
+        endings.extend(projects::vector_endings());
         endings.extend([PROJECT_ENDING.to_owned(), PROJECT_ENDING.to_uppercase()]);
         let mut dialog = rfd::FileDialog::new()
-            .add_filter("Rasters and projects", &endings)
+            .add_filter("Rasters, vector files and projects", &endings)
             .add_filter("All files", &["*"]);
         if let Some(frame) = frame {
             dialog = dialog.set_parent(frame);
@@ -1724,6 +1803,10 @@ impl App {
         }
         self.reloading.clear();
         self.shown.clear();
+        // Nothing of these writes, so there is nothing to wait for.
+        self.give_up_vector();
+        self.vector_jobs.clear();
+        self.vectors.clear();
     }
 }
 

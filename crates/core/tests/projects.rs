@@ -168,13 +168,13 @@ fn damaged_or_hostile_projects_are_refused_with_the_reason() {
             changed(&|it| {
                 it["layers"][0]["basemap"] = serde_json::json!({"service": "openstreetmap"})
             }),
-            "layer 1 is neither a file with its style nor a basemap",
+            "layer 1 is neither a raster with its style, nor a vector file with its look, nor a basemap",
         ),
         (
             changed(&|it| {
                 it["layers"][0] = serde_json::json!({"name": "", "shown": true, "opacity": 1.0})
             }),
-            "layer 1 is neither a file with its style nor a basemap",
+            "layer 1 is neither a raster with its style, nor a vector file with its look, nor a basemap",
         ),
         (
             changed(&|it| it["layers"][0] = basemap(serde_json::json!({"service": "esri"}))),

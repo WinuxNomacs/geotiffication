@@ -4,13 +4,14 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use eframe::egui::{self, Color32, DragAndDrop, Id, RichText, Ui};
-use geotiffy_core::{Crs, LayerData, LayerId, Map, RasterInfo, Style, Table};
+use geotiffy_core::{Crs, LayerData, LayerId, Map, RasterInfo, Style, Table, VectorInfo};
 
 use super::basemaps::{self, Basemaps};
 use super::editing::{Editor, Step};
 use super::jobs::Build;
 use super::making::Maker;
 use super::panels::name;
+use super::vectors::VectorShown;
 use super::{Overviews, Shown, legend};
 
 /// What the polygons of a file are for.
@@ -93,6 +94,7 @@ pub type Renaming = Option<(LayerId, String)>;
 pub struct Panel<'a> {
     pub map: &'a mut Map,
     pub shown: &'a HashMap<LayerId, Shown>,
+    pub vectors: &'a HashMap<LayerId, VectorShown>,
     pub basemaps: &'a Basemaps,
     pub building: Option<&'a Build>,
     pub editing: &'a Editor,
@@ -149,6 +151,7 @@ impl Panel<'_> {
         };
         let is_missing = matches!(layer.data, LayerData::Missing(_));
         let is_raster = matches!(layer.data, LayerData::Raster(_));
+        let is_vector = matches!(layer.data, LayerData::Vector(_));
         ui.horizontal(|ui| {
             let handle = Id::unique(("handle", id));
             ui.dnd_drag_source(handle, id, show_handle)
@@ -164,10 +167,19 @@ impl Panel<'_> {
                     let up = place.checked_sub(1).map(|place| Action::Move(id, place));
                     let down = (!is_last).then_some(Action::Move(id, place + 1));
                     let file = is_raster.then_some(id);
-                    let has_file = is_raster || is_missing;
+                    let any_file = (is_raster || is_vector).then_some(id);
+                    let has_file = is_raster || is_missing || is_vector;
+                    // What works on pixels is not offered for points, lines and polygons.
+                    let for_vectors = [
+                        "Zoom to layer",
+                        "Move up",
+                        "Move down",
+                        "Reload",
+                        "Remove from the map",
+                    ];
                     for (text, action) in [
                         ("Find the file", is_missing.then_some(Action::FindFile(id))),
-                        ("Zoom to layer", file.map(Action::ZoomTo)),
+                        ("Zoom to layer", any_file.map(Action::ZoomTo)),
                         ("Actual size", file.map(Action::ActualSize)),
                         ("Style", file.map(Action::ShowStyle)),
                         ("Analyse", file.map(Action::ShowAnalysis)),
@@ -175,11 +187,14 @@ impl Panel<'_> {
                         ("Export", file.map(Action::ShowExport)),
                         ("Move up", up),
                         ("Move down", down),
-                        ("Reload", file.map(Action::Reload)),
+                        ("Reload", any_file.map(Action::Reload)),
                         ("Remove from the map", Some(Action::Remove(id))),
                     ] {
                         let is_for_files =
                             !["Move up", "Move down", "Remove from the map"].contains(&text);
+                        if is_vector && !for_vectors.contains(&text) {
+                            continue;
+                        }
                         if (text == "Find the file" && !is_missing) || (is_for_files && !has_file) {
                             continue;
                         }
@@ -241,6 +256,47 @@ impl Panel<'_> {
             LayerData::Basemap(basemap) => {
                 let service = &basemap.service;
                 basemaps::show_row(ui, id, service, self.basemaps, crs.as_ref(), self.actions);
+            }
+            LayerData::Vector(vector) => {
+                ui.horizontal(|ui| {
+                    let [red, green, blue] = vector.style.colour;
+                    let size = egui::vec2(12.0, 12.0);
+                    let (place, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                    let colour = Color32::from_rgb(red, green, blue);
+                    ui.painter().rect_filled(place, 2.0, colour);
+                    let text = RichText::new(vector_summary(&vector.info)).weak().small();
+                    ui.add(egui::Label::new(text).wrap())
+                        .on_hover_text(vector.info.path.display().to_string());
+                });
+                let is_placed_as_the_map = vector.crs().is_none() && crs.is_some();
+                if let Some(shown) = self.vectors.get(&id) {
+                    match &shown.placed {
+                        Err(reason) => warning(ui, &format!("Not shown: {reason}")),
+                        Ok(placed) if placed.missing() > 0 => {
+                            let missing = placed.missing();
+                            warning(
+                                ui,
+                                &format!(
+                                    "{missing} of its features are not shown: the coordinate system of the map cannot \
+                                     show them."
+                                ),
+                            );
+                        }
+                        Ok(_) => {}
+                    }
+                    if is_placed_as_the_map {
+                        note(
+                            ui,
+                            "The file names no coordinate system. It is placed as if it had that of the map.",
+                        );
+                    }
+                    if let Some(problem) = &shown.problem {
+                        warning(ui, problem);
+                        if ui.small_button("Reload").clicked() {
+                            self.actions.push(Action::Reload(id));
+                        }
+                    }
+                }
             }
             _ => {}
         }
@@ -417,6 +473,35 @@ pub fn warning(ui: &mut Ui, text: &str) {
         false => Color32::from_rgb(160, 80, 0),
     };
     ui.add(egui::Label::new(RichText::new(text).small().color(colour)).wrap());
+}
+
+/// The kind of file, how many features of which kinds, and the coordinate system.
+fn vector_summary(info: &VectorInfo) -> String {
+    let crs = match &info.crs {
+        Some(crs) => crs.name.as_str(),
+        None => "no coordinate system",
+    };
+    let features = match info.features {
+        1 => "1 feature".to_owned(),
+        count => format!("{count} features"),
+    };
+    let kinds: Vec<String> = [
+        (info.points, "points"),
+        (info.lines, "lines"),
+        (info.polygons, "polygons"),
+    ]
+    .iter()
+    .filter(|(count, _)| *count > 0)
+    .map(|(count, kind)| match *count == info.features {
+        // All of them: a file of nothing but lines says so in a word.
+        true => (*kind).to_owned(),
+        false => format!("{count} with {kind}"),
+    })
+    .collect();
+    let mut parts = vec![info.format.to_owned(), features];
+    parts.extend(kinds);
+    parts.push(crs.to_owned());
+    parts.join(", ")
 }
 
 fn summary(info: &RasterInfo) -> String {

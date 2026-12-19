@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use eframe::egui::{self, Id, Key, KeyboardShortcut, Modifiers, Rect, RichText, Ui, vec2};
-use geotiffy_core::{FINEST_LEVEL, LayerData, LayerId};
+use geotiffy_core::{Area, FINEST_LEVEL, LayerData, LayerId};
 
 use super::about::About;
 use super::measuring::{Kind, Measuring};
@@ -42,6 +42,13 @@ impl App {
                 corner: (position.extent.west, position.extent.north),
                 unit: position.pixel_size,
             });
+            // Without a raster there are no pixels to follow: all vector layers together take a few tiles of level 0.
+            if let (None, Some(all)) = (self.division, self.everything_of_vectors()) {
+                self.division = Some(Division {
+                    corner: (all.west, all.north),
+                    unit: all.width().max(all.height()) / 2048.0,
+                });
+            }
         }
         // Also when the last layer has gone, and the view with it.
         self.check_comparing();
@@ -62,6 +69,7 @@ impl App {
             self.basemaps.want(&[], &context);
         }
         let is_opening = self.opening.is_some()
+            || self.opening_vector.is_some()
             || !self.waiting.is_empty()
             || !self.project_layers.is_empty()
             || self.loading_project.is_some();
@@ -214,6 +222,25 @@ impl App {
                     under: std::mem::take(&mut under),
                     part: (self.comparing.as_ref()).and_then(|it| it.part(id, window)),
                 });
+            } else if let (LayerData::Vector(vector), Some(extent), Some(shown)) =
+                (&layer.data, self.vector_extent(id), self.vectors.get(&id))
+            {
+                // Half a line, or half a point, lies beyond the extent. A tile has pixels no larger than two of the window.
+                let beyond = f64::from(vector.style.width.max(vector.style.size)) + 4.0;
+                let beyond = beyond * view.scale;
+                seen.push(Seen {
+                    layer: id,
+                    extent: Area {
+                        west: extent.west - beyond,
+                        south: extent.south - beyond,
+                        east: extent.east + beyond,
+                        north: extent.north + beyond,
+                    },
+                    opacity,
+                    version: shown.version,
+                    under: std::mem::take(&mut under),
+                    part: None,
+                });
             }
         }
         // Without a division no layer has a place, so there is none to draw.
@@ -258,6 +285,11 @@ impl App {
             .filter_map(|layer| self.position(layer.id()))
             .map(|position| position.pixel_size)
             .fold(f64::INFINITY, f64::min);
+        // Vector layers have no pixels: as far in as a millionth of all of them, which shows a metre of a country.
+        let finest = (self.everything_of_vectors()).map_or(f64::INFINITY, |all| {
+            all.width().max(all.height()) / 1e6 * 200.0
+        });
+        let smallest = smallest.min(finest);
         // From a pixel that is 200 points wide, to all layers together in 20 points.
         let mut largest = all.width().max(all.height()) / 20.0;
         let mut smallest = smallest / 200.0;
@@ -525,8 +557,9 @@ fn show_hint(context: &egui::Context, window: Rect, recent: &[PathBuf]) -> Optio
         .pivot(egui::Align2::CENTER_CENTER)
         .interactable(!recent.is_empty())
         .show(context, |ui| {
-            let text = RichText::new("Drop raster files or a project here, or choose File, Open")
-                .size(16.0);
+            let text =
+                RichText::new("Drop rasters, vector files or a project here, or choose File, Open")
+                    .size(16.0);
             egui::Frame::popup(ui.style())
                 .inner_margin(16.0)
                 .show(ui, |ui| {

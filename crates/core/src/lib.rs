@@ -95,7 +95,8 @@ pub use job::OnProgress;
 pub use licences::LICENCES;
 pub use lines::LineFile;
 pub use map::{
-    BasemapLayer, Layer, LayerData, LayerId, Map, MissingLayer, RasterLayer, VectorLayer,
+    BasemapLayer, Layer, LayerData, LayerId, Map, MissingLayer, MissingLook, RasterLayer,
+    VectorLayer,
 };
 pub use map_picture::{Drawn, draw_map};
 pub use numbers::Numbers;

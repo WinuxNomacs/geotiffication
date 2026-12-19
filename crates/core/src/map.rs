@@ -78,9 +78,20 @@ pub struct RasterLayer {
 #[derive(Debug, Clone)]
 pub struct MissingLayer {
     pub file: PathBuf,
-    pub style: Style,
+    pub look: MissingLook,
     /// Why it cannot be opened.
     pub reason: String,
+}
+
+/// How a layer whose file cannot be opened would be shown, by the kind of file it is.
+#[derive(Debug, Clone)]
+pub enum MissingLook {
+    Raster(Style),
+    /// With the coordinate system its numbers are taken to be in, as [`VectorLayer::assumed`].
+    Vector {
+        style: VectorStyle,
+        assumed: Option<Crs>,
+    },
 }
 
 impl Layer {

@@ -640,7 +640,9 @@ fn contours_are_written_to_a_file_of_lines_and_counted() {
         lines.display()
     );
     window.get_by_label(&text);
-    assert_eq!(layers(&mut window), ["map"]);
+    // The lines are a layer of the map now.
+    wait(&mut window, "the lines", is_quiet);
+    assert_eq!(layers(&mut window), ["lines", "map"]);
 
     choose(&mut window, "Lines:", "At typed heights");
     window.get_by_label("Type the heights of the lines.");
